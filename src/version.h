@@ -1,9 +1,10 @@
 #pragma once
 
 // Single source of truth for the version shown in the title bar and in
-// Help > About. Bump EMU_VERSION, EMU_CODENAME and add the matching changelog
+// Help > About. Bump EMU_VERSION and add the matching changelog entry for every
+// change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.4.0"
+#define EMU_VERSION "0.4.4"
 #define EMU_CODENAME "Picture"
 
 namespace version {
@@ -14,6 +15,12 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.4.4", "Version number and changelog now track every change."},
+    {"0.4.3", "PPU: VMDATAH writes only the high byte, VMAIN word access, colour math bits."},
+    {"0.4.3", "DMA modes 0-7 address the B bus like the hardware."},
+    {"0.4.2", "DMA channels: $420B uploads tiles, tilemaps and palettes to the PPU."},
+    {"0.4.2", "APU boot link: ARAM, the four ports and the IPL $BBAA handshake."},
+    {"0.4.1", "PPU tests found a dark DAC expansion and a swapped M7A byte order."},
     {"0.4.0", "PPU: 32 KiB VRAM, CGRAM and OAM with the $2100-$213F register map."},
     {"0.4.0", "Background modes 0-7: 2/4/8bpp tiles, flips, palettes, scroll, mosaic and mode 7."},
     {"0.4.0", "128 sprites with the OBJSEL size pairs, the x-high bit, palettes and flips."},
