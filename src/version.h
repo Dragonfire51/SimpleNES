@@ -3,8 +3,8 @@
 // Single source of truth for the version shown in the title bar and in
 // Help > About. Bump EMU_VERSION, EMU_CODENAME and add the matching changelog
 // entries when cutting a release.
-#define EMU_VERSION "0.3.0"
-#define EMU_CODENAME "Bus and CPU"
+#define EMU_VERSION "0.4.0"
+#define EMU_CODENAME "Picture"
 
 namespace version {
 
@@ -14,6 +14,12 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.4.0", "PPU: 32 KiB VRAM, CGRAM and OAM with the $2100-$213F register map."},
+    {"0.4.0", "Background modes 0-7: 2/4/8bpp tiles, flips, palettes, scroll, mosaic and mode 7."},
+    {"0.4.0", "128 sprites with the OBJSEL size pairs, the x-high bit, palettes and flips."},
+    {"0.4.0", "Windows and colour math (add, subtract, halving and COLDATA)."},
+    {"0.4.0", "H/V counters answer $2137 and $213C-$213F so games stop waiting for them."},
+    {"0.4.0", "The window shows the PPU frame as soon as the ROM stops force-blanking."},
     {"0.3.0", "65816 core: all 256 opcodes, every addressing mode, emulation and native modes."},
     {"0.3.0", "Address bus: 128 KiB WRAM with mirrors, SRAM, I/O register file, LoROM and HiROM."},
     {"0.3.0", "NMI/IRQ/BRK/COP vectoring, WAI and STP, and cycle counts per instruction."},
@@ -39,8 +45,8 @@ inline constexpr ChangelogEntry kChangelog[] = {
 };
 
 inline constexpr const char* kPending[] = {
-    "PPU core (the video output is still a status screen or a test pattern)",
-    "APU (audio output is not wired yet)",
+    "APU: SPC700 and DSP (audio output is not wired yet)",
+    "Hi-res modes 5/6 at 512 pixels wide and interlace",
     "DirectDraw",
     "Direct3D 11",
     "Vulkan",

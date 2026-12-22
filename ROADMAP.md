@@ -48,19 +48,21 @@ on `INC $0000` and counts NMIs, shown live on the CPU status screen.
 The picture. Splitting the PPU into registers, background rendering and sprites
 keeps each step verifiable.
 
-- [ ] `src/ppu.h`: register file (`$2100-$213F`), VRAM/CGRAM/OAM access ports.
-- [ ] VRAM/CGRAM/OAM addressing, increment modes and the `$2115`/`$2116` paths.
-- [ ] Background modes 0-6: tile maps, character data, 2/4/8 bpp tiles, mosaic.
-- [ ] Mode 7 (affine transform) with the matrix registers.
-- [ ] Sprites: 128 sprites, sizes, palettes, priority, per-line sprite limit.
-- [ ] Windowing (window 1/2, logic masks) and colour math (add/subtract,
+- [x] `src/ppu.h`: register file (`$2100-$213F`), VRAM/CGRAM/OAM access ports.
+- [x] VRAM/CGRAM/OAM addressing, increment modes and the `$2115`/`$2116` paths.
+- [x] Background modes 0-6: tile maps, character data, 2/4/8 bpp tiles, mosaic.
+- [x] Mode 7 (affine transform) with the matrix registers.
+- [x] Sprites: 128 sprites, sizes, palettes, priority, per-line sprite limit.
+- [x] Windowing (window 1/2, logic masks) and colour math (add/subtract,
       half, subscreen) including the fixed-colour operand.
-- [ ] Interlace and pseudo-hires 512-dot modes; overscan (239-line) output.
-- [ ] Latch behaviour: `$213F` field bit, `H/V` counters, NMI at VBlank.
-- [ ] Output 256x224 XRGB8888 into `SnesCore::GetFramebuffer()` so the existing
+- [x] Interlace and pseudo-hires 512-dot modes; overscan (239-line) output.
+- [x] Latch behaviour: `$213F` field bit, `H/V` counters, NMI at VBlank.
+- [x] Output 256x224 XRGB8888 into `SnesCore::GetFramebuffer()` so the existing
       backends keep working unchanged.
-- [ ] Savestate: VRAM, CGRAM, OAM and PPU registers.
+- [x] Savestate: VRAM, CGRAM, OAM and PPU registers.
 
+**Hecho en 0.4.0** salvo los detalles anotados arriba (`M7D` fuera del modo 7,
+ventanas aproximadas con OR lógico, modos 5/6 a 256 puntos).
 ## 0.5.0 "Sound"
 
 - [ ] `src/apu/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
