@@ -47,6 +47,9 @@ private:
     uint64_t m_dmaStarts = 0;
     uint64_t m_hdmaWrites = 0;
     uint64_t m_nmiEnables = 0;
+    struct Reg4200Write { uint8_t value; uint32_t pc; };
+    Reg4200Write m_reg4200[16] = {};
+    int m_reg4200Count = 0;
     uint8_t m_last420B = 0;
     uint8_t m_last420C = 0;
     bool m_cartridgeAttached = false;
@@ -260,7 +263,14 @@ public:
             const uint32_t offset = address & 0xFFFF;
             if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
             if (offset >= 0x2140 && offset <= 0x217F) m_apu.WritePort(int((offset - 0x2140) & 3), value);
-            if (offset == 0x4200 && (value & 0x80)) ++m_nmiEnables;
+            if (offset == 0x4200) {
+                if (value & 0x80) ++m_nmiEnables;
+                if (m_reg4200Count < 16) {
+                    m_reg4200[m_reg4200Count].value = value;
+                    m_reg4200[m_reg4200Count].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
+                    ++m_reg4200Count;
+                }
+            }
             if (offset == 0x420B) { ++m_dmaStarts; m_last420B = value; RunDma(); }
             if (offset == 0x420C) { ++m_hdmaWrites; m_last420C = value; }
             if (offset >= 0x2100 && offset <= 0x213F) ++m_ppuWrites[offset - 0x2100];
@@ -303,7 +313,9 @@ public:
                 for (int r = 0; r < 7; ++r) m_dmaLogRegs[m_dmaLogCount][r] = m_bus.IoByte(base + r);
                 ++m_dmaLogCount;
             }
-            const bool decrement = (control & 0x08) != 0;
+            // DMAP bit 3: 0 steps the A-bus address, 1 keeps it fixed, which is
+            // how a ROM fills VRAM with a constant 2-byte pattern.
+            const bool fixedSource = (control & 0x08) != 0;
             for (uint32_t i = 0; i < size; ++i) {
                 int offset = 0;
                 switch (mode) {
@@ -314,7 +326,7 @@ public:
                     default: offset = 0; break;                  // 5-7: fixed address
                 }
                 m_ppu.Write(0x2100u + uint32_t((bbad + offset) & 0xFF), m_bus.Peek(source));
-                source = (source & 0xFF0000) | uint16_t(source + (decrement ? -1 : 1));
+                if (!fixedSource) source = (source & 0xFF0000) | uint16_t(source + 1);
             }
             m_bus.SetIoByte(base + 2, uint8_t(source));
             m_bus.SetIoByte(base + 3, uint8_t(source >> 8));
@@ -333,6 +345,9 @@ public:
     uint64_t DmaStarts() const { return m_dmaStarts; }
     uint64_t HdmaWrites() const { return m_hdmaWrites; }
     uint64_t NmiEnables() const { return m_nmiEnables; }
+    int Reg4200Count() const { return m_reg4200Count; }
+    uint8_t Reg4200Value(int i) const { return m_reg4200[i].value; }
+    uint32_t Reg4200Pc(int i) const { return m_reg4200[i].pc; }
     uint8_t Last420B() const { return m_last420B; }
     uint8_t Last420C() const { return m_last420C; }
     const uint64_t* PcHistogram() const { return m_pcHist; }
