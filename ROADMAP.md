@@ -1,0 +1,127 @@
+# Roadmap
+
+What is still missing between the current skeleton and an emulator that plays
+real cartridges. Every phase ends with something you can see working, and the
+version numbers match the milestones used by `src/version.h`.
+
+## Where 0.2.0 stands
+
+| Area | State |
+| --- | --- |
+| Cartridge loading | Done: `.smc/.sfc/.fig/.swc/.bin`, ROMs inside `.zip`, copier header, header parse, CRC32. |
+| Savestates | Container and 10 slots done, but the payload is only the frame counter and SRAM: there is no machine state to store yet. |
+| Settings | `simple_snes.ini` with sample rate, volume and both joypad maps. |
+| Video | GDI and OpenGL 1.1 backends, hot-swappable, resizable window. |
+| Audio | Settings only: nothing is generated or played. |
+| Input | Rebinding windows for Joy 1 and Joy 2, but the keys are not read by the emulation loop. |
+| Machine | No CPU, PPU or APU. `SnesCore` paints a test pattern. |
+
+So the emulator boots, shows a cartridge and remembers settings, and that is all
+it does with the cartridge.
+
+## 0.3.0 "Bus and CPU"
+
+The 65816 and the memory map. This is the phase that makes the emulator execute
+code; nothing is visible until the PPU lands in 0.4.0.
+
+- [ ] `src/bus.h`: 24-bit address bus with the SNES map (WRAM mirrors, I/O
+      registers at `$2100-$21FF`, `$4200-$43FF`, SRAM, ROM per cartridge mapping).
+- [ ] LoROM, HiROM, ExHiROM and SPC7110-style mapping from the cartridge header.
+- [ ] `src/cpu65816.h`: registers, status flags, emulation and native modes.
+- [ ] Full opcode table (256 opcodes, all addressing modes), including `MVN`,
+      `MVP`, `PEA`, `PER`, `XCE`, `WAI`, `STP`.
+- [ ] Interrupts: NMI, IRQ, and the `BRK`/`COP`/`ABORT` vectors.
+- [ ] Cycle-accurate instruction timing (base cycles plus memory and page-cross
+      penalties), enough for `H/V` counter reads and DMA to behave.
+- [ ] Reset vector fetch and a "rom runs without crashing" smoke test with a
+      homebrew ROM that only writes to the screen registers.
+- [ ] Serialise CPU registers and bus state into the savestate payload
+      (`SaveState::kVersion` bump).
+
+## 0.4.0 "PPU"
+
+The picture. Splitting the PPU into registers, background rendering and sprites
+keeps each step verifiable.
+
+- [ ] `src/ppu.h`: register file (`$2100-$213F`), VRAM/CGRAM/OAM access ports.
+- [ ] VRAM/CGRAM/OAM addressing, increment modes and the `$2115`/`$2116` paths.
+- [ ] Background modes 0-6: tile maps, character data, 2/4/8 bpp tiles, mosaic.
+- [ ] Mode 7 (affine transform) with the matrix registers.
+- [ ] Sprites: 128 sprites, sizes, palettes, priority, per-line sprite limit.
+- [ ] Windowing (window 1/2, logic masks) and colour math (add/subtract,
+      half, subscreen) including the fixed-colour operand.
+- [ ] Interlace and pseudo-hires 512-dot modes; overscan (239-line) output.
+- [ ] Latch behaviour: `$213F` field bit, `H/V` counters, NMI at VBlank.
+- [ ] Output 256x224 XRGB8888 into `SnesCore::GetFramebuffer()` so the existing
+      backends keep working unchanged.
+- [ ] Savestate: VRAM, CGRAM, OAM and PPU registers.
+
+## 0.5.0 "Sound"
+
+- [ ] `src/apu/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
+- [ ] IPL boot ROM transfer protocol so the game can upload its audio driver.
+- [ ] `src/apu/dsp.h`: 8 voices, BRR sample decoding, ADSR, gain, pitch
+      modulation, noise, echo buffer, master volume.
+- [ ] Mixer resampling from the 32 kHz DSP rate to the configured output rate
+      (22050/32000/44100/48000 Hz already selectable in the Audio menu).
+- [ ] `src/audio_out.h`: `waveOut` ring buffer (no external libraries) with the
+      0-200% volume applied, replacing the settings-only Audio menu.
+- [ ] Savestate: APU RAM, SPC700 registers, DSP registers.
+- [ ] Latency and drift handling: audio clock as the master clock, frame
+      pacing derived from it, silence when the buffer underruns.
+
+## 0.6.0 "Input and timing"
+
+- [ ] Read the configured keys (`Config::joyKeys`) every frame and drive the
+      `$4016`/`$4017` auto-joypad registers.
+- [ ] XInput gamepads (a system DLL, so the no-dependency rule still holds) and
+      a controller column next to the keyboard column in the input window.
+- [ ] Pause, frame advance, fast-forward (with a configurable speed) and
+      reset, wired into the menu bar and accelerators.
+- [ ] Frame skip and a stable 60.0988 Hz / 50.0 Hz (PAL) pacing loop.
+- [ ] Region detection from the header plus a manual override.
+
+## 0.7.0 "Compatibility and quality of life"
+
+- [ ] Recent ROM list and a ROM browser window.
+- [ ] Automatic SRAM load/save with a size taken from the header.
+- [ ] Cheats: Game Genie and Pro Action Replay codes.
+- [ ] IPS/BPS patch loading.
+- [ ] Screenshot to PNG/BMP, fullscreen, integer scaling and aspect-ratio lock.
+- [ ] Savestate thumbnails and a slot picker showing the ROM title and date.
+- [ ] `--help`/`--version` flags and per-ROM settings.
+
+## 1.0.0 "Playable"
+
+- [ ] Pass a compatibility suite of test ROMs (CPU, PPU, DMA, SPC700, timing).
+- [ ] DMA and HDMA channels with the full register set.
+- [ ] Cycle-level accuracy fixes found by the suite.
+- [ ] Direct3D 11 backend and the Vulkan placeholder replaced by a real backend
+      (DirectDraw stays as a legacy entry or is dropped).
+- [ ] Shader-based filters for the GL path (or a documented reason to stay
+      with `GL_NEAREST`).
+- [ ] Automated CI: build 32 and 64 bit, run the headless test ROMs under Wine.
+- [ ] Performance budget documented (target: 60 fps on a 2010-era CPU, single
+      core, no threads).
+
+## Cross-cutting work
+
+- [ ] Tests: the ZIP, cartridge and savestate tests exist; the CPU, PPU and APU
+      need golden-output tests (register traces, frame hashes).
+- [ ] Documentation: keep `README.md` and the About dialog in sync with each
+      release, and add a `docs/` page per subsystem.
+- [ ] Localisation: the UI is US English only; Spanish is the author's language,
+      so a resource-based string table is the prerequisite for translating it.
+- [ ] Packaging: keep both executables and `SHA256SUMS` in every release.
+
+## Suggested order
+
+```
+0.3.0 bus + CPU ──► 0.4.0 PPU ──► 0.6.0 input/timing ──► 1.0.0 playable
+                        │                    ▲
+                        └──► 0.5.0 APU ──────┘
+```
+
+The PPU is the first phase where the result is visible, so it is worth starting
+it as soon as the CPU can run a loop and write registers. The APU is independent
+of the rest and can be built in parallel.
