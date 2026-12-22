@@ -51,6 +51,11 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
         std::printf("\n");
     }
+    std::printf("A1 writes (%d):", core.A1LogCount());
+    for (int i = 0; i < core.A1LogCount(); ++i)
+        std::printf(" $43%02X=$%02X@%02X:%04X", core.A1LogOffset(i), core.A1LogValue(i),
+                    (core.A1LogPc(i) >> 16) & 0xFF, core.A1LogPc(i) & 0xFFFF);
+    std::printf("\n");
     std::printf("$4200 writes (%d):", core.Reg4200Count());
     for (int i = 0; i < core.Reg4200Count(); ++i)
         std::printf(" $%02X@%02X:%04X", core.Reg4200Value(i),
