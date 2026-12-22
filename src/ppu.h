@@ -135,6 +135,7 @@ public:
             RenderBg(out, 1, 4, 0x08, 0x0C);
             RenderBg(out, 2, 2, 0x09, 0x0D);
         }
+        RenderSprites(out);
         ++frames;
     }
 
@@ -160,6 +161,61 @@ public:
     }
 
 private:
+    static constexpr int kSpriteSizes[8][4] = {
+        {8, 8, 16, 16}, {8, 8, 32, 32}, {8, 8, 64, 64}, {16, 16, 32, 32},
+        {16, 16, 64, 64}, {32, 32, 64, 64}, {16, 32, 32, 64}, {16, 32, 32, 64},
+    };
+
+    void RenderSprites(uint32_t* out) {
+        if (!(regs[0x2C] & 0x10)) return;  // $212C bit 4: OBJ enabled
+        const uint8_t objsel = regs[0x01];
+        const int sizeCode = (objsel >> 5) & 0x07;
+        const int width = kSpriteSizes[sizeCode][(objsel >> 5) & 0 ? 0 : (objsel & 0x20 ? 2 : 0)];
+        (void)width;
+        const bool big = (objsel & 0x20) != 0;
+        const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
+        const int spriteH = kSpriteSizes[sizeCode][big ? 3 : 1];
+        const uint32_t charBase = uint32_t(objsel & 0x07) << 14;
+        const int tileStep = (objsel & 0x18) ? 1 : 0;
+        for (int i = 0; i < 128; ++i) {
+            const uint8_t base = uint8_t(i * 4);
+            const uint8_t attr = oam[base + 3];
+            const int xHigh = ((oam[0x200 + (i >> 2)] >> ((i & 3) * 2)) & 1) << 8;
+            const int x0 = int(oam[base]) + xHigh;
+            const int y0 = oam[base + 1] + 1;
+            if (x0 >= 256 && x0 < 512 - 256) continue;
+            const int tile = oam[base + 2];
+            const int palette = 128 + ((attr & 0x0E) << 3);
+            const bool flipX = (attr & 0x40) != 0;
+            const bool flipY = (attr & 0x80) != 0;
+            const int tilesX = (spriteW + 7) / 8;
+            const int tilesY = (spriteH + 7) / 8;
+            for (int ty = 0; ty < tilesY; ++ty) {
+                for (int tx = 0; tx < tilesX; ++tx) {
+                    const int sequence = ty * 16 + tx * (tileStep ? 2 : 1);
+                    const uint32_t address = charBase + uint32_t((tile + sequence) & 0xFF) * 32u;
+                    for (int py = 0; py < 8; ++py) {
+                        for (int px = 0; px < 8; ++px) {
+                            const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
+                            const int sy = y0 + ty * 8 + (flipY ? 7 - py : py);
+                            if (sx < 0 || sx >= kWidth || sy < 0 || sy >= kHeight) continue;
+                            int color = 0;
+                            for (int bit = 0; bit < 4; bit += 2) {
+                                const uint32_t plane = address + uint32_t(py * 2) + (bit ? 16u : 0u);
+                                const uint8_t low = vram[plane & 0x7FFF];
+                                const uint8_t high = vram[(plane + 1) & 0x7FFF];
+                                color |= ((low >> (7 - px)) & 1) << bit;
+                                color |= ((high >> (7 - px)) & 1) << (bit + 1);
+                            }
+                            if (color == 0) continue;
+                            out[sy * kWidth + sx] = Color(palette + color);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     void RenderBg(uint32_t* out, int layer, int bpp, uint8_t mapReg, uint8_t charReg) {
         (void)mapReg;
         if (!BgEnabled(layer)) return;
@@ -182,7 +238,8 @@ private:
                     color = ((low >> (7 - px)) & 1) | (((high >> (7 - px)) & 1) << 1);
                 } else {
                     for (int bit = 0; bit < bpp; bit += 2) {
-                        const uint32_t plane = tileAddress + uint32_t(py * 2 + bit);
+                        const uint32_t plane = tileAddress + uint32_t(py * 2) +
+                                               (bit ? 16u : 0u);
                         const uint8_t low = vram[plane & 0x7FFF];
                         const uint8_t high = vram[(plane + 1) & 0x7FFF];
                         color |= ((low >> (7 - px)) & 1) << bit;
