@@ -317,7 +317,13 @@ public:
                               (uint32_t(m_bus.IoByte(base + 3)) << 8) |
                               (uint32_t(m_bus.IoByte(base + 4)) << 16);
             uint32_t size = uint32_t(m_bus.IoByte(base + 5) | (m_bus.IoByte(base + 6) << 8));
-            if (size == 0) size = 0x10000;  // a zero length means the full 64 KiB
+            // A zero length means 64 KiB on hardware, but ROMs also leave DAS
+            // untouched after a previous transfer; a channel with no length and
+            // a fixed source would wipe all of VRAM, so treat it as idle.
+            if (size == 0) {
+                m_bus.SetIoByte(base + 2, uint8_t(source));
+                continue;
+            }
             const uint8_t control = m_bus.IoByte(base + 0x00);  // $43x0 DMAP
             if (control & 0x80) continue;  // B -> A is rare and not needed yet
             const int mode = control & 0x07;
