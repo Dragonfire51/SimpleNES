@@ -139,12 +139,12 @@ public:
                 bgV[layer] = uint16_t((bgV[layer] & 0x300) | value);
                 break;
             }
-            case 0x1B: m7a = int16_t((m7a & 0x00FF) | (value << 8)); break;
-            case 0x1C: m7a = int16_t((m7a & 0xFF00) | value); break;
-            case 0x1D: m7b = int16_t((m7b & 0x00FF) | (value << 8)); break;
-            case 0x1E: m7b = int16_t((m7b & 0xFF00) | value); break;
-            case 0x1F: m7c = int16_t((m7c & 0x00FF) | (value << 8)); break;
-            case 0x20: m7c = int16_t((m7c & 0xFF00) | value); break;
+            case 0x1B: m7a = int16_t((m7a & 0xFF00) | value); break;
+            case 0x1C: m7a = int16_t((m7a & 0x00FF) | (value << 8)); break;
+            case 0x1D: m7b = int16_t((m7b & 0xFF00) | value); break;
+            case 0x1E: m7b = int16_t((m7b & 0x00FF) | (value << 8)); break;
+            case 0x1F: m7c = int16_t((m7c & 0xFF00) | value); break;
+            case 0x20: m7c = int16_t((m7c & 0x00FF) | (value << 8)); break;
             // M7D shares $2121/$2122 with CGADD/CGDATA on the real chip; until the
             // palette latch is reworked those two bytes stay CGRAM-only.
             default:
@@ -161,9 +161,11 @@ public:
     uint32_t Color(int index) const {
         const uint16_t bgr = uint16_t(cgram[(index << 1) & 0x1FF] |
                                       (uint16_t(cgram[((index << 1) | 1) & 0x1FF]) << 8));
-        const uint32_t r = (bgr & 0x1F) << 3;
-        const uint32_t g = ((bgr >> 5) & 0x1F) << 3;
-        const uint32_t b = ((bgr >> 10) & 0x1F) << 3;
+        // 5 bits per channel expand to 8 with (v << 3) | (v >> 2), like the DAC.
+        const uint32_t r5 = bgr & 0x1F, g5 = (bgr >> 5) & 0x1F, b5 = (bgr >> 10) & 0x1F;
+        const uint32_t r = (r5 << 3) | (r5 >> 2);
+        const uint32_t g = (g5 << 3) | (g5 >> 2);
+        const uint32_t b = (b5 << 3) | (b5 >> 2);
         return (r << 16) | (g << 8) | b;
     }
 
