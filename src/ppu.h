@@ -26,6 +26,9 @@ public:
     uint8_t oamAddress = 0;
     uint8_t latch = 0;          // $2139/$213A style low/high latch
     uint8_t m7Latch = 0;
+    uint8_t latchedH = 0;
+    uint8_t latchedV = 0;
+    int16_t m7a = 0x0100, m7b = 0, m7c = 0, m7d = 0x0100;
     uint64_t frames = 0;
 
     void Reset() {
@@ -46,6 +49,21 @@ public:
     int Brightness() const { return regs[0x00] & 0x0F; }
     int BgMode() const { return regs[0x05] & 0x07; }
     bool BgEnabled(int layer) const { return (regs[0x2C] & (1u << layer)) != 0; }
+
+    // Only the H/V counters answer: everything else reads as open bus for now.
+    uint8_t Read(uint32_t address) {
+        switch (address & 0x3F) {
+            case 0x37:  // SLHV: latch the counters
+                latchedH = 0x01;
+                latchedV = 0x00;
+                return 0xFF;
+            case 0x38: return latchedH;  // OPHCT low
+            case 0x39: return 0;         // OPHCT high
+            case 0x3A: return latchedV;  // OPVCT low
+            case 0x3B: return 0;         // OPVCT high
+            default: return 0xFF;
+        }
+    }
 
     void Write(uint32_t address, uint8_t value) {
         const uint32_t offset = address & 0x3F;
@@ -92,9 +110,14 @@ public:
             case 0x04:
                 oamAddress = value;
                 break;
-            case 0x38:
-                m7Latch = value;
-                break;
+            case 0x1B: m7a = int16_t((m7a & 0x00FF) | (value << 8)); break;
+            case 0x1C: m7a = int16_t((m7a & 0xFF00) | value); break;
+            case 0x1D: m7b = int16_t((m7b & 0x00FF) | (value << 8)); break;
+            case 0x1E: m7b = int16_t((m7b & 0xFF00) | value); break;
+            case 0x1F: m7c = int16_t((m7c & 0x00FF) | (value << 8)); break;
+            case 0x20: m7c = int16_t((m7c & 0xFF00) | value); break;
+            // M7D shares $2121/$2122 with CGADD/CGDATA on the real chip; until the
+            // palette latch is reworked those two bytes stay CGRAM-only.
             default:
                 break;
         }
@@ -130,6 +153,8 @@ public:
             RenderBg(out, 1, 2, 0x08, 0x0C);
             RenderBg(out, 2, 2, 0x09, 0x0D);
             RenderBg(out, 3, 2, 0x0A, 0x0E);
+        } else if (mode == 7) {
+            RenderMode7(out);
         } else if (mode == 1) {
             RenderBg(out, 0, 4, 0x07, 0x0B);
             RenderBg(out, 1, 4, 0x08, 0x0C);
@@ -212,6 +237,36 @@ private:
                         }
                     }
                 }
+            }
+        }
+    }
+
+    void RenderMode7(uint32_t* out) {
+        if (!BgEnabled(0)) return;
+        const int centerX = 128, centerY = 112;
+        const bool wrap = (regs[0x1A] & 0x80) == 0;
+        const bool flipX = (regs[0x1A] & 0x01) != 0;
+        const bool flipY = (regs[0x1A] & 0x02) != 0;
+        for (int y = 0; y < kHeight; ++y) {
+            for (int x = 0; x < kWidth; ++x) {
+                const int dx = x - centerX;
+                const int dy = y - centerY;
+                int64_t px = (int64_t(m7a) * dx + int64_t(m7b) * dy) >> 8;
+                int64_t py = (int64_t(m7c) * dx + int64_t(m7d) * dy) >> 8;
+                px += 128;
+                py += 128;
+                px &= 0x3FF;
+                py &= 0x3FF;
+                if (!wrap && (px >= 1024 || py >= 1024)) continue;
+                const int tileX = int((px >> 3) & 0x7F);
+                const int tileY = int((py >> 3) & 0x7F);
+                const int fineX = int(px & 7) ^ (flipX ? 7 : 0);
+                const int fineY = int(py & 7) ^ (flipY ? 7 : 0);
+                const uint8_t tile = vram[(tileY * 128 + tileX) & 0x7FFF];
+                const uint32_t address = uint32_t(tile) * 128u + uint32_t(fineY) * 16u + uint32_t(fineX);
+                const uint8_t color = vram[address & 0x7FFF];
+                if (color == 0) continue;
+                out[y * kWidth + x] = Color(color);
             }
         }
     }

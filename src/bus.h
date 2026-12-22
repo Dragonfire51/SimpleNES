@@ -207,6 +207,10 @@ private:
             default:
                 break;
         }
+        if (m_onIoRead && (offset & 0x2100) == 0x2100) {
+            const uint8_t value = m_onIoRead(address);
+            if (value != 0xFF) return value;
+        }
         return m_io[address & (kIoWindow - 1)];
     }
 
@@ -220,4 +224,5 @@ private:
 
 public:
     std::function<void(uint32_t, uint8_t)> m_onIoWrite;
+    std::function<uint8_t(uint32_t)> m_onIoRead;
 };
