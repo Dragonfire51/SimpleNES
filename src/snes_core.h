@@ -40,6 +40,7 @@ private:
     uint32_t m_dmaLogSize[64] = {};
     uint32_t m_dmaLogSrc[64] = {};
     uint8_t m_dmaLogRegs[64][7] = {};
+    uint32_t m_dmaLogNonZero[64] = {};
     int m_dmaLogCount = 0;
     uint64_t m_pcHist[0x1000] = {};
     uint64_t m_pcSampleCount = 0;
@@ -333,6 +334,7 @@ public:
             // DMAP bit 3: 0 steps the A-bus address, 1 keeps it fixed, which is
             // how a ROM fills VRAM with a constant 2-byte pattern.
             const bool fixedSource = (control & 0x08) != 0;
+            uint32_t nonZero = 0;
             for (uint32_t i = 0; i < size; ++i) {
                 int offset = 0;
                 switch (mode) {
@@ -342,9 +344,12 @@ public:
                     case 4: offset = int(i & 3); break;          // four registers
                     default: offset = 0; break;                  // 5-7: fixed address
                 }
-                m_ppu.Write(0x2100u + uint32_t((bbad + offset) & 0xFF), m_bus.Peek(source));
+                const uint8_t byte = m_bus.Peek(source);
+                if (byte) ++nonZero;
+                m_ppu.Write(0x2100u + uint32_t((bbad + offset) & 0xFF), byte);
                 if (!fixedSource) source = (source & 0xFF0000) | uint16_t(source + 1);
             }
+            if (m_dmaLogCount > 0 && m_dmaLogCount <= 64) m_dmaLogNonZero[m_dmaLogCount - 1] = nonZero;
             m_bus.SetIoByte(base + 2, uint8_t(source));
             m_bus.SetIoByte(base + 3, uint8_t(source >> 8));
         }
@@ -381,6 +386,7 @@ public:
     uint32_t DmaLogSize(int i) const { return m_dmaLogSize[i]; }
     uint8_t DmaLogField(int i, int f) const { return m_dmaLog[i][f]; }
     uint8_t DmaLogReg(int i, int r) const { return m_dmaLogRegs[i][r]; }
+    uint32_t DmaLogNonZero(int i) const { return m_dmaLogNonZero[i]; }
     const Apu& GetApu() const { return m_apu; }
 
     void SerializeState(std::vector<uint8_t>& out) const {

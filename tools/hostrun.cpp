@@ -78,6 +78,7 @@ int main(int argc, char** argv) {
                     (core.DmaLogSrc(i) >> 16) & 0xFF, core.DmaLogSrc(i) & 0xFFFF,
                     core.DmaLogSize(i));
         for (int r = 0; r < 7; ++r) std::printf("%02X ", core.DmaLogReg(i, r));
+        std::printf("nz=%u", core.DmaLogNonZero(i));
         std::printf("\n");
     }
     std::printf("vram writes=%llu range=$%04X-$%04X\n",
