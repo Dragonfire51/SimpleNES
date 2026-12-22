@@ -24,6 +24,8 @@ savestates, settings and both video backends) is real.
 | `src/font6x8.h` | 6x8 bitmap font used by the on-screen display. |
 | `src/version.h` | Version, codename and changelog. |
 | `src/resource.h`, `src/snes.rc`, `src/snes.ico` | Icon and version resource embedded in the executables. |
+| `assets/super_famicom.jpg` | Source photo for the icon (public domain, Wikimedia Commons). |
+| `tools/make_icon.py` | Builds `src/snes.ico` from that photo: cut-out plus Frutiger Aero backdrop. |
 | `src/main.cpp` | Win32 window, menus, accelerators and the ~60.0988 Hz main loop. |
 
 The framebuffer is **XRGB8888** (`0x00RRGGBB`, stored as bytes B, G, R, X), which
