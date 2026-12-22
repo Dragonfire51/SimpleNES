@@ -103,6 +103,18 @@ private:
         }
     }
 
+    // Small hint instead of the full monitor: the ROM is still holding INIDISP
+    // in forced blank, so there is nothing to show yet.
+    void DrawBlankHint() {
+        DrawFilled(0, 0, WIDTH, 26, 0x000000);
+        DrawText(6, 8, "SCREEN FORCED BLANK", 0xFFD040);
+        const Cpu65816& cpu = m_cpu;
+        char line[64];
+        std::snprintf(line, sizeof(line), "PC %02X:%04X %s  CYC %llu", cpu.PB, cpu.PC,
+                      cpu.LastMnemonic(), static_cast<unsigned long long>(cpu.TotalCycles()));
+        DrawText(6, 18, line, 0x9FB8D0);
+    }
+
     void RunCpuFrame() {
         m_bus.SetVblankFlag(true);
         if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
@@ -189,11 +201,8 @@ public:
     void RunFrame() {
         if (m_cartridgeAttached) {
             RunCpuFrame();
-            if (m_ppu.ForcedBlank() || (m_ppu.BgMode() > 1 && m_ppu.BgMode() != 7)) {
-                DrawCpuMonitor();
-            } else {
-                m_ppu.Render(m_framebuffer.data());
-            }
+            m_ppu.Render(m_framebuffer.data());
+            if (m_ppu.ForcedBlank()) DrawBlankHint();
         } else {
             for (int y = 0; y < HEIGHT; ++y) {
                 for (int x = 0; x < WIDTH; ++x) {
@@ -217,6 +226,7 @@ public:
             const uint32_t offset = address & 0xFFFF;
             if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
             if (offset >= 0x2140 && offset <= 0x217F) m_apu.WritePort(int((offset - 0x2140) & 3), value);
+            if (offset == 0x420B) RunDma();
         };
         m_bus.m_onIoRead = [this](uint32_t address) -> uint8_t {
             const uint32_t offset = address & 0xFFFF;
@@ -228,9 +238,48 @@ public:
     }
 
     void ResetCpu() { m_cpu.Reset(m_bus); }
+
+    // $420B: copies every enabled channel from the A bus to the B bus (PPU
+    // registers). Games upload tiles, tilemaps and palettes this way, so without
+    // it VRAM stays empty and the screen stays black.
+    void RunDma() {
+        const uint8_t enable = m_bus.IoByte(0x420B);
+        for (int channel = 0; channel < 8; ++channel) {
+            if (!(enable & (1u << channel))) continue;
+            const uint32_t base = 0x4300 + uint32_t(channel) * 0x10;
+            uint16_t target = m_bus.IoByte(base + 1);
+            uint32_t source = uint32_t(m_bus.IoByte(base + 2)) |
+                              (uint32_t(m_bus.IoByte(base + 3)) << 8) |
+                              (uint32_t(m_bus.IoByte(base + 4)) << 16);
+            uint32_t size = uint32_t(m_bus.IoByte(base + 5) | (m_bus.IoByte(base + 6) << 8));
+            if (size == 0) size = 0x10000;  // a zero length means the full 64 KiB
+            const uint8_t control = m_bus.IoByte(base + 0x00);  // $43x0 DMAP
+            if (control & 0x80) continue;  // B -> A is rare and not needed yet
+            const int pattern = control & 0x07;
+            const bool decrement = (control & 0x08) != 0;
+            for (uint32_t i = 0; i < size; ++i) {
+                const uint32_t registerAddress = 0x2100u + (target & 0xFF);
+                if (pattern >= 1) {
+                    // Modes 1-4 step through $2100-$21FF in their own patterns;
+                    // modes 1/5 (A->B) and 3/7 are the ones games use most.
+                    const uint32_t fixed = 0x2100u + (m_bus.IoByte(base + 1) & 0xFF);
+                    m_ppu.Write((pattern == 3 || pattern == 7) ? fixed : registerAddress,
+                                m_bus.Peek(source));
+                } else {
+                    m_ppu.Write(registerAddress, m_bus.Peek(source));
+                }
+                source = (source & 0xFF0000) | uint16_t(source + (decrement ? -1 : 1));
+                if (pattern != 0) target = uint16_t(target + 1);
+            }
+            m_bus.SetIoByte(base + 2, uint8_t(source));
+            m_bus.SetIoByte(base + 3, uint8_t(source >> 8));
+        }
+        m_bus.SetIoByte(0x420B, 0);
+    }
     bool HasCartridge() const { return m_cartridgeAttached; }
     const Cpu65816& Cpu() const { return m_cpu; }
     const Bus& GetBus() const { return m_bus; }
+    Bus& GetBusMutable() { return m_bus; }
     const Ppu& GetPpu() const { return m_ppu; }
     const Apu& GetApu() const { return m_apu; }
 
