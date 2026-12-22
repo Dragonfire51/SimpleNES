@@ -36,6 +36,8 @@ private:
     Cpu65816 m_cpu;
     Ppu m_ppu;
     Apu m_apu;
+    uint64_t m_pcHist[0x1000] = {};
+    uint64_t m_pcSampleCount = 0;
     uint64_t m_ppuWrites[0x40] = {};
     uint64_t m_dmaStarts = 0;
     bool m_cartridgeAttached = false;
@@ -121,7 +123,10 @@ private:
         m_bus.SetVblankFlag(true);
         if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
         int budget = kCpuCyclesPerFrame;
-        while (budget > 0) budget -= m_cpu.Step(m_bus);
+        while (budget > 0) {
+            budget -= m_cpu.Step(m_bus);
+            if ((++m_pcSampleCount & 0x3F) == 0) ++m_pcHist[(m_cpu.PC >> 4) & 0xFFF];
+        }
         m_bus.SetVblankFlag(false);
     }
 
@@ -305,6 +310,7 @@ public:
     void SetButtons(uint16_t buttons) { m_bus.SetButtons(buttons); }
     uint64_t PpuWriteCount(int offset) const { return m_ppuWrites[offset & 0x3F]; }
     uint64_t DmaStarts() const { return m_dmaStarts; }
+    const uint64_t* PcHistogram() const { return m_pcHist; }
     const Apu& GetApu() const { return m_apu; }
 
     void SerializeState(std::vector<uint8_t>& out) const {
