@@ -7,6 +7,7 @@
 #include "bus.h"
 #include "cpu65816.h"
 #include "font6x8.h"
+#include "apu.h"
 #include "ppu.h"
 
 // Owns the machine: the 65816 plus its bus, and a stand-in PPU. Without a
@@ -34,6 +35,7 @@ private:
     Bus m_bus;
     Cpu65816 m_cpu;
     Ppu m_ppu;
+    Apu m_apu;
     bool m_cartridgeAttached = false;
     std::string m_bannerLine1;
     std::string m_bannerLine2;
@@ -210,11 +212,17 @@ public:
         m_bus.Reset();
         m_bus.SetCartridge(rom, bytes, mapping, sram);
         m_ppu.Reset();
+        m_apu.Reset();
         m_bus.m_onIoWrite = [this](uint32_t address, uint8_t value) {
             const uint32_t offset = address & 0xFFFF;
             if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
+            if (offset >= 0x2140 && offset <= 0x217F) m_apu.WritePort(int((offset - 0x2140) & 3), value);
         };
-        m_bus.m_onIoRead = [this](uint32_t address) { return m_ppu.Read(address); };
+        m_bus.m_onIoRead = [this](uint32_t address) -> uint8_t {
+            const uint32_t offset = address & 0xFFFF;
+            if (offset >= 0x2140 && offset <= 0x217F) return m_apu.ReadPort(int((offset - 0x2140) & 3));
+            return m_ppu.Read(address);
+        };
         m_cpu.Reset(m_bus);
         m_cartridgeAttached = true;
     }
@@ -224,6 +232,7 @@ public:
     const Cpu65816& Cpu() const { return m_cpu; }
     const Bus& GetBus() const { return m_bus; }
     const Ppu& GetPpu() const { return m_ppu; }
+    const Apu& GetApu() const { return m_apu; }
 
     void SerializeState(std::vector<uint8_t>& out) const {
         out.insert(out.end(), m_bus.Wram(), m_bus.Wram() + Bus::kWramBytes);
