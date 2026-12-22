@@ -51,6 +51,14 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
         std::printf("\n");
     }
+    std::printf("vram writes=%llu range=$%04X-$%04X\n",
+                (unsigned long long)core.GetPpu().vramWrites,
+                core.GetPpu().vramWriteMin, core.GetPpu().vramWriteMax);
+    for (int b = 0; b < 256; ++b) {
+        if (core.GetPpu().vramBlocks[b])
+            std::printf("  block $%04X-%04X: %llu\n", b << 7, (b << 7) + 127,
+                        (unsigned long long)core.GetPpu().vramBlocks[b]);
+    }
     std::printf("writes: VMDATAL=%llu VMDATAH=%llu CGADD=%llu CGDATA=%llu VMAIN=%llu dma=%llu\n",
                 (unsigned long long)core.PpuWriteCount(0x18), (unsigned long long)core.PpuWriteCount(0x19),
                 (unsigned long long)core.PpuWriteCount(0x21), (unsigned long long)core.PpuWriteCount(0x22),

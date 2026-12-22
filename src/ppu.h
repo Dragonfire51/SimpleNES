@@ -20,6 +20,10 @@ public:
     uint8_t cgram[kCgramBytes] = {};
     uint8_t oam[kOamBytes] = {};
     uint16_t vramAddress = 0;
+    uint64_t vramWrites = 0;
+    uint16_t vramWriteMin = 0xFFFF;
+    uint16_t vramWriteMax = 0;
+    uint64_t vramBlocks[256] = {};
     uint8_t vramStep = 1;     // 1, 32 or 128 units from VMAIN bits 0-1
     bool vramWord = false;    // VMAIN bit 7: step after $2119 instead of $2118
     uint16_t cgramAddress = 0;
@@ -91,6 +95,7 @@ public:
                 vramAddress = uint16_t((vramAddress & 0x00FF) | (value << 8));
                 break;
             case 0x18:
+                NoteVramWrite();
                 vram[vramAddress & 0x7FFF] = value;
                 if (!vramWord) AdvanceVram();
                 break;
@@ -98,6 +103,7 @@ public:
                 // $2119 is the high byte: it lands at address ^ 1 and does not
                 // touch the low byte (writing both here corrupted every word
                 // upload, which is how games send their tiles).
+                NoteVramWrite();
                 vram[vramAddress ^ 1] = value;
                 if (vramWord) AdvanceVram();
                 break;
@@ -159,6 +165,13 @@ public:
             oam[0x200 + (oamAddress & 0x1F)] = value;
             oamAddress = uint8_t(oamAddress + 1);
         }
+    }
+
+    void NoteVramWrite() {
+        ++vramWrites;
+        if (vramAddress < vramWriteMin) vramWriteMin = vramAddress;
+        if (vramAddress > vramWriteMax) vramWriteMax = vramAddress;
+        ++vramBlocks[(vramAddress >> 7) & 0xFF];
     }
 
     void AdvanceVram() {
