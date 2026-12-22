@@ -51,6 +51,8 @@ private:
     Reg4200Write m_reg4200[16] = {};
     struct A1Write { uint8_t offset; uint8_t value; uint32_t pc; };
     A1Write m_a1Log[24] = {};
+    A1Write m_bgLog[24] = {};
+    int m_bgLogCount = 0;
     int m_a1LogCount = 0;
     int m_reg4200Count = 0;
     uint8_t m_last420B = 0;
@@ -280,6 +282,12 @@ public:
                 m_a1Log[m_a1LogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
                 ++m_a1LogCount;
             }
+            if ((offset == 0x2107 || offset == 0x210B || offset == 0x2105) && m_bgLogCount < 24) {
+                m_bgLog[m_bgLogCount].offset = uint8_t(offset & 0xFF);
+                m_bgLog[m_bgLogCount].value = value;
+                m_bgLog[m_bgLogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
+                ++m_bgLogCount;
+            }
             if (offset == 0x420B) { ++m_dmaStarts; m_last420B = value; RunDma(); }
             if (offset == 0x420C) { ++m_hdmaWrites; m_last420C = value; }
             if (offset >= 0x2100 && offset <= 0x213F) ++m_ppuWrites[offset - 0x2100];
@@ -356,6 +364,10 @@ public:
     uint64_t NmiEnables() const { return m_nmiEnables; }
     int Reg4200Count() const { return m_reg4200Count; }
     int A1LogCount() const { return m_a1LogCount; }
+    int BgLogCount() const { return m_bgLogCount; }
+    uint8_t BgLogOffset(int i) const { return m_bgLog[i].offset; }
+    uint8_t BgLogValue(int i) const { return m_bgLog[i].value; }
+    uint32_t BgLogPc(int i) const { return m_bgLog[i].pc; }
     uint8_t A1LogOffset(int i) const { return m_a1Log[i].offset; }
     uint8_t A1LogValue(int i) const { return m_a1Log[i].value; }
     uint32_t A1LogPc(int i) const { return m_a1Log[i].pc; }
