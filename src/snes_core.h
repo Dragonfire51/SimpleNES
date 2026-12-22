@@ -187,7 +187,7 @@ public:
     void RunFrame() {
         if (m_cartridgeAttached) {
             RunCpuFrame();
-            if (m_ppu.ForcedBlank() || m_ppu.BgMode() > 1) {
+            if (m_ppu.ForcedBlank() || (m_ppu.BgMode() > 1 && m_ppu.BgMode() != 7)) {
                 DrawCpuMonitor();
             } else {
                 m_ppu.Render(m_framebuffer.data());
@@ -214,6 +214,7 @@ public:
             const uint32_t offset = address & 0xFFFF;
             if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
         };
+        m_bus.m_onIoRead = [this](uint32_t address) { return m_ppu.Read(address); };
         m_cpu.Reset(m_bus);
         m_cartridgeAttached = true;
     }
