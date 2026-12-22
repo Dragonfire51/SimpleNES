@@ -1,0 +1,197 @@
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+// S-PPU: registers, VRAM/CGRAM/OAM and a scanline renderer. First slice of
+// 0.4.0: BG modes 0 and 1 with 4bpp/2bpp tiles, backdrop colour, forced blank.
+// Sprites, modes 2-7 and windows come next. No Windows headers: testable.
+class Ppu {
+public:
+    static constexpr int kWidth = 256;
+    static constexpr int kHeight = 224;
+    static constexpr uint32_t kVramBytes = 0x8000;
+    static constexpr uint32_t kCgramBytes = 0x200;
+    static constexpr uint32_t kOamBytes = 0x220;
+
+    uint8_t regs[0x40] = {};
+    uint8_t vram[kVramBytes] = {};
+    uint8_t cgram[kCgramBytes] = {};
+    uint8_t oam[kOamBytes] = {};
+    uint16_t vramAddress = 0;
+    uint8_t vramIncrement = 1;
+    uint16_t cgramAddress = 0;
+    bool cgramLow = true;
+    uint8_t oamAddress = 0;
+    uint8_t latch = 0;          // $2139/$213A style low/high latch
+    uint8_t m7Latch = 0;
+    uint64_t frames = 0;
+
+    void Reset() {
+        std::memset(regs, 0, sizeof(regs));
+        std::memset(vram, 0, sizeof(vram));
+        std::memset(cgram, 0, sizeof(cgram));
+        std::memset(oam, 0, sizeof(oam));
+        vramAddress = 0;
+        vramIncrement = 1;
+        cgramAddress = 0;
+        cgramLow = true;
+        oamAddress = 0;
+        frames = 0;
+    }
+
+    uint8_t Inidisp() const { return regs[0x00]; }
+    bool ForcedBlank() const { return (regs[0x00] & 0x80) != 0; }
+    int Brightness() const { return regs[0x00] & 0x0F; }
+    int BgMode() const { return regs[0x05] & 0x07; }
+    bool BgEnabled(int layer) const { return (regs[0x2C] & (1u << layer)) != 0; }
+
+    void Write(uint32_t address, uint8_t value) {
+        const uint32_t offset = address & 0x3F;
+        if (offset != 0x18 && offset != 0x19 && offset != 0x22 && offset != 0x21 &&
+            offset != 0x16 && offset != 0x17) {
+            regs[offset] = value;
+        }
+        switch (offset) {
+            case 0x15:
+                vramIncrement = static_cast<uint8_t>((value & 0x80) ? 128 : 1);
+                if (value & 0x03) {
+                    const uint8_t shifts[4] = {1, 32, 128, 128};
+                    vramIncrement = shifts[value & 0x03];
+                }
+                break;
+            case 0x16:
+                vramAddress = uint16_t((vramAddress & 0xFF00) | value);
+                break;
+            case 0x17:
+                vramAddress = uint16_t((vramAddress & 0x00FF) | (value << 8));
+                break;
+            case 0x18:
+                vram[vramAddress & 0x7FFF] = value;
+                vramAddress = uint16_t(vramAddress + vramIncrement);
+                break;
+            case 0x19:
+                vram[(vramAddress & 0x7FFE)] = value;
+                vram[vramAddress | 1] = value;
+                vramAddress = uint16_t(vramAddress + vramIncrement);
+                break;
+            case 0x21:
+                cgramAddress = value;
+                cgramLow = true;
+                break;
+            case 0x22:
+                if (cgramLow) {
+                    cgram[(cgramAddress << 1) & 0x1FF] = value;
+                } else {
+                    cgram[((cgramAddress << 1) | 1) & 0x1FF] = value;
+                    cgramAddress = uint16_t((cgramAddress + 1) & 0xFF);
+                }
+                cgramLow = !cgramLow;
+                break;
+            case 0x04:
+                oamAddress = value;
+                break;
+            case 0x38:
+                m7Latch = value;
+                break;
+            default:
+                break;
+        }
+        // OAM data ports ($2102-$2104) write linearly into OAM.
+        if (offset == 0x04) oam[oamAddress & 0x21F] = value;
+        if (offset == 0x03) {
+            oam[0x200 + (oamAddress & 0x1F)] = value;
+            oamAddress = uint8_t(oamAddress + 1);
+        }
+    }
+
+    uint32_t Color(int index) const {
+        const uint16_t bgr = uint16_t(cgram[(index << 1) & 0x1FF] |
+                                      (uint16_t(cgram[((index << 1) | 1) & 0x1FF]) << 8));
+        const uint32_t r = (bgr & 0x1F) << 3;
+        const uint32_t g = ((bgr >> 5) & 0x1F) << 3;
+        const uint32_t b = ((bgr >> 10) & 0x1F) << 3;
+        return (r << 16) | (g << 8) | b;
+    }
+
+    // Renders one 256x224 frame as 0x00RRGGBB.
+    void Render(uint32_t* out) {
+        const uint32_t backdrop = Color(0);
+        std::memset(out, 0, sizeof(uint32_t) * kWidth * kHeight);
+        for (int i = 0; i < kWidth * kHeight; ++i) out[i] = backdrop;
+        if (ForcedBlank()) {
+            ++frames;
+            return;
+        }
+        const int mode = BgMode();
+        if (mode == 0) {
+            RenderBg(out, 0, 2, 0x07, 0x0B);
+            RenderBg(out, 1, 2, 0x08, 0x0C);
+            RenderBg(out, 2, 2, 0x09, 0x0D);
+            RenderBg(out, 3, 2, 0x0A, 0x0E);
+        } else if (mode == 1) {
+            RenderBg(out, 0, 4, 0x07, 0x0B);
+            RenderBg(out, 1, 4, 0x08, 0x0C);
+            RenderBg(out, 2, 2, 0x09, 0x0D);
+        }
+        ++frames;
+    }
+
+    // Tilemap entry for a screen position, honouring the 32x32/64x32 layout bits.
+    uint16_t TilemapEntry(int layer, int px, int py) const {
+        const uint32_t mapBase = uint32_t(regs[0x07 + layer] & 0xFC) << 8;
+        const uint32_t charBase = uint32_t(regs[0x0B + layer] & 0x0F) << 12;
+        (void)charBase;
+        const int sizeBits = (layer == 0) ? (regs[0x05] >> 4) & 0x03 : 0;
+        const int width = (sizeBits & 1) ? 64 : 32;
+        const int scale = 8;
+        int tileX = px / scale;
+        int tileY = py / scale;
+        if (width == 64) {
+            const int screen = (tileX >= 32) ? 1 : 0;
+            tileX &= 31;
+            const uint32_t address = mapBase + (uint32_t(tileY) * 32 + uint32_t(tileX)) * 2 +
+                                     uint32_t(screen) * 0x800;
+            return uint16_t(vram[address & 0x7FFF] | (uint16_t(vram[(address + 1) & 0x7FFF]) << 8));
+        }
+        const uint32_t address = mapBase + (uint32_t(tileY % 32) * 32 + uint32_t(tileX % 32)) * 2;
+        return uint16_t(vram[address & 0x7FFF] | (uint16_t(vram[(address + 1) & 0x7FFF]) << 8));
+    }
+
+private:
+    void RenderBg(uint32_t* out, int layer, int bpp, uint8_t mapReg, uint8_t charReg) {
+        (void)mapReg;
+        if (!BgEnabled(layer)) return;
+        const uint32_t charBase = uint32_t(regs[charReg] & 0x0F) << 12;
+        for (int y = 0; y < kHeight; ++y) {
+            for (int x = 0; x < kWidth; ++x) {
+                const uint16_t entry = TilemapEntry(layer, x, y);
+                const int tile = entry & 0x03FF;
+                const int palette = (entry >> 10) & 0x07;
+                const bool flipX = (entry & 0x4000) != 0;
+                const bool flipY = (entry & 0x8000) != 0;
+                const int px = flipX ? 7 - (x & 7) : (x & 7);
+                const int py = flipY ? 7 - (y & 7) : (y & 7);
+                const uint32_t tileAddress = charBase + uint32_t(tile) * uint32_t(bpp * 8);
+                int color = 0;
+                if (bpp == 2) {
+                    const uint32_t plane = tileAddress + uint32_t(py) * 2;
+                    const uint8_t low = vram[plane & 0x7FFF];
+                    const uint8_t high = vram[(plane + 1) & 0x7FFF];
+                    color = ((low >> (7 - px)) & 1) | (((high >> (7 - px)) & 1) << 1);
+                } else {
+                    for (int bit = 0; bit < bpp; bit += 2) {
+                        const uint32_t plane = tileAddress + uint32_t(py * 2 + bit);
+                        const uint8_t low = vram[plane & 0x7FFF];
+                        const uint8_t high = vram[(plane + 1) & 0x7FFF];
+                        color |= ((low >> (7 - px)) & 1) << bit;
+                        color |= ((high >> (7 - px)) & 1) << (bit + 1);
+                    }
+                }
+                if (color == 0) continue;  // transparent: lower layers show through
+                out[y * kWidth + x] = Color(palette * (1 << bpp) + color);
+            }
+        }
+    }
+};
