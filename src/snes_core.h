@@ -39,6 +39,7 @@ private:
     uint8_t m_dmaLog[64][4] = {};
     uint32_t m_dmaLogSize[64] = {};
     uint32_t m_dmaLogSrc[64] = {};
+    uint8_t m_dmaLogRegs[64][7] = {};
     int m_dmaLogCount = 0;
     uint64_t m_pcHist[0x1000] = {};
     uint64_t m_pcSampleCount = 0;
@@ -293,6 +294,7 @@ public:
                 m_dmaLog[m_dmaLogCount][3] = 0;
                 m_dmaLogSize[m_dmaLogCount] = size;
                 m_dmaLogSrc[m_dmaLogCount] = source;
+                for (int r = 0; r < 7; ++r) m_dmaLogRegs[m_dmaLogCount][r] = m_bus.IoByte(base + r);
                 ++m_dmaLogCount;
             }
             const bool decrement = (control & 0x08) != 0;
@@ -328,6 +330,7 @@ public:
     uint32_t DmaLogSrc(int i) const { return m_dmaLogSrc[i]; }
     uint32_t DmaLogSize(int i) const { return m_dmaLogSize[i]; }
     uint8_t DmaLogField(int i, int f) const { return m_dmaLog[i][f]; }
+    uint8_t DmaLogReg(int i, int r) const { return m_dmaLogRegs[i][r]; }
     const Apu& GetApu() const { return m_apu; }
 
     void SerializeState(std::vector<uint8_t>& out) const {
