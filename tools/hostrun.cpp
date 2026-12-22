@@ -25,6 +25,19 @@ int main(int argc, char** argv) {
         std::fputc(fb[i] & 0xFF, out);
     }
     std::fclose(out);
+    {
+        std::FILE* dump = std::fopen("/tmp/vram.bin", "wb");
+        std::fwrite(core.GetPpu().vram, 1, Ppu::kVramBytes, dump);
+        std::fclose(dump);
+        const uint8_t* vram = core.GetPpu().vram;
+        std::printf("tilemap $0000: ");
+        for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[i]);
+        std::printf("\nfont $4000:    ");
+        for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4000 + i]);
+        std::printf("\nfont $4100:    ");
+        for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
+        std::printf("\n");
+    }
     std::printf("frames=%d mode=%d blank=%d TM=%02X VRAM use=%u\n", frames, core.GetPpu().BgMode(),
                 core.GetPpu().ForcedBlank(), core.GetBus().IoByte(0x212C), 0u);
     return 0;
