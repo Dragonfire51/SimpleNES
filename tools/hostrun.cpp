@@ -1,0 +1,31 @@
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+// Runs a ROM on the host (no Windows, no Wine) and writes the last frame as a
+// PPM: `g++ -std=c++17 -Isrc tools/hostrun.cpp -o hostrun && ./hostrun game.sfc 200 out.ppm`.
+#include "snes_core.h"
+
+int main(int argc, char** argv) {
+    std::vector<uint8_t> rom(1 << 20, 0xEA), sram(0x2000, 0);
+    std::FILE* f = std::fopen(argv[1], "rb");
+    if (!f) return 1;
+    const size_t got = std::fread(rom.data(), 1, rom.size(), f);
+    std::fclose(f);
+    rom.resize(got);
+    const int frames = argc > 2 ? std::atoi(argv[2]) : 120;
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    for (int i = 0; i < frames; ++i) core.RunFrame();
+    const uint32_t* fb = core.GetFramebuffer();
+    std::FILE* out = std::fopen(argv[3] ? argv[3] : "/tmp/rom.ppm", "wb");
+    std::fprintf(out, "P6\n256 224\n255\n");
+    for (int i = 0; i < 256 * 224; ++i) {
+        std::fputc((fb[i] >> 16) & 0xFF, out);
+        std::fputc((fb[i] >> 8) & 0xFF, out);
+        std::fputc(fb[i] & 0xFF, out);
+    }
+    std::fclose(out);
+    std::printf("frames=%d mode=%d blank=%d TM=%02X VRAM use=%u\n", frames, core.GetPpu().BgMode(),
+                core.GetPpu().ForcedBlank(), core.GetBus().IoByte(0x212C), 0u);
+    return 0;
+}
