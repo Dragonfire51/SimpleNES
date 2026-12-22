@@ -126,7 +126,13 @@ public:
     uint64_t IoWrites() const { return m_ioWrites; }
 
     // $4210/$4211/$4212 status the shell raises once per frame (no PPU yet).
-    void SetVblankFlag(bool on) { m_vblank = on; }
+    void SetButtons(uint16_t buttons) { m_buttons = buttons; }
+    uint16_t Buttons() const { return m_buttons; }
+
+    void SetVblankFlag(bool on) {
+        if (on && !m_vblank) m_nmiLatch = true;  // $4210 bit 7 latches at vblank
+        m_vblank = on;
+    }
     bool VblankFlag() const { return m_vblank; }
 
 private:
@@ -141,6 +147,11 @@ private:
     uint8_t m_openBus = 0;
     uint64_t m_ioWrites = 0;
     bool m_vblank = false;
+    mutable bool m_nmiLatch = false;
+    // $4218 bit 7..0 = B, Y, Select, Start, Up, Down, Left, Right and $4219 bit
+    // 7..4 = A, X, L, R, so the two bytes are stored in that order.
+    uint16_t m_buttons = 0;
+    mutable int m_padIndex = 0;
 
     size_t LoRomOffset(uint8_t bank, uint16_t offset) const {
         return (static_cast<size_t>(bank & 0x7F) << 15) | (offset & 0x7FFF);
@@ -197,6 +208,8 @@ private:
 
     uint8_t ReadIo(uint32_t address) const {
         const uint16_t full = static_cast<uint16_t>(address);
+        if (full == 0x4218) return uint8_t(m_buttons & 0xFF);        // JOY1L
+        if (full == 0x4219) return uint8_t((m_buttons >> 8) & 0xFF); // JOY1H
         if (full == 0x2180) {                     // WMDATA: read and step
             const uint8_t value = m_wram[m_wramPort & (kWramBytes - 1)];
             m_wramPort = (m_wramPort + 1) & (kWramBytes - 1);
@@ -204,11 +217,21 @@ private:
         }
         const uint16_t offset = static_cast<uint16_t>(address) & 0x001F;
         switch (offset) {
-            case 0x10:  // $4210 RDNMI
-                return m_vblank ? 0x82 : 0x02;
-            case 0x12:  // $4212 HVBJOY
-                return m_vblank ? 0x81 : 0x01;
-            case 0x16:  // $4016 JOY1: no pad polling yet
+            case 0x10: {  // $4210 RDNMI: bit 7 latches and clears on read
+                const uint8_t value = uint8_t((m_nmiLatch ? 0x80 : 0x00) | 0x02);
+                m_nmiLatch = false;
+                return value;
+            }
+            case 0x12:  // $4212 HVBJOY: bit 7 = vblank, bit 0 = auto-joypad busy
+                return m_vblank ? 0x80 : 0x00;
+            case 0x16: {  // $4016 JOY1 shift register, B first
+                static const uint16_t order[12] = {0x0080, 0x0040, 0x0020, 0x0010,
+                                                   0x0008, 0x0004, 0x0002, 0x0001,
+                                                   0x8000, 0x4000, 0x2000, 0x1000};
+                const uint8_t bit = m_padIndex < 12 ? uint8_t((m_buttons & order[m_padIndex]) ? 1 : 0) : 0;
+                ++m_padIndex;
+                return bit;
+            }
             case 0x17:
                 return 0;
             default:
@@ -225,6 +248,10 @@ private:
         // One register file for $2000-$5FFF, indexed by address & 0x3FFF, so the
         // $21xx PPU, $4016 pad and $42xx CPU blocks keep separate cells.
         const uint16_t io = static_cast<uint16_t>(address) & 0xFFFF;
+        if (io == 0x4016) {  // latch the pads: 1 then 0 restarts the shift order
+            m_padIndex = 0;
+            return;
+        }
         if (io == 0x2180) {                       // WMDATA: write and step
             m_wram[m_wramPort & (kWramBytes - 1)] = value;
             m_wramPort = (m_wramPort + 1) & (kWramBytes - 1);

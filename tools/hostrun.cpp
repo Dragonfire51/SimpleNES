@@ -15,7 +15,20 @@ int main(int argc, char** argv) {
     const int frames = argc > 2 ? std::atoi(argv[2]) : 120;
     SnesCore core;
     core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
-    for (int i = 0; i < frames; ++i) core.RunFrame();
+    const int marks[] = {1, 2, 5, 10, 30, 60, 120, 200};
+    int next = 0;
+    for (int i = 0; i < frames; ++i) {
+        if (i == 5) core.SetButtons(0x0080);  // hold B to unblock input waits
+        core.RunFrame();
+        if (next < 8 && i + 1 == marks[next]) {
+            const uint32_t pc = (uint32_t(core.GetCpu().PB) << 16) | core.GetCpu().PC;
+            std::printf("frame %3d  PC=%02X:%04X  bytes:", i + 1, core.GetCpu().PB, core.GetCpu().PC);
+            for (int b = 0; b < 6; ++b) std::printf(" %02X", core.GetBus().Peek(pc + b));
+            std::printf("  E=%d stopped=%d waiting=%d\n", core.GetCpu().E ? 1 : 0,
+                        core.GetCpu().Stopped() ? 1 : 0, core.GetCpu().Waiting() ? 1 : 0);
+            ++next;
+        }
+    }
     const uint32_t* fb = core.GetFramebuffer();
     std::FILE* out = std::fopen(argv[3] ? argv[3] : "/tmp/rom.ppm", "wb");
     std::fprintf(out, "P6\n256 224\n255\n");

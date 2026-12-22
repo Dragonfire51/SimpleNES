@@ -301,6 +301,8 @@ public:
     const Bus& GetBus() const { return m_bus; }
     Bus& GetBusMutable() { return m_bus; }
     const Ppu& GetPpu() const { return m_ppu; }
+    const Cpu65816& GetCpu() const { return m_cpu; }
+    void SetButtons(uint16_t buttons) { m_bus.SetButtons(buttons); }
     uint64_t PpuWriteCount(int offset) const { return m_ppuWrites[offset & 0x3F]; }
     uint64_t DmaStarts() const { return m_dmaStarts; }
     const Apu& GetApu() const { return m_apu; }
