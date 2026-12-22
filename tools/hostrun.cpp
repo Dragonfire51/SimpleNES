@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
     const int marks[] = {1, 2, 5, 10, 30, 60, 120, 200};
     int next = 0;
     for (int i = 0; i < frames; ++i) {
-        if (i == 5) core.SetButtons(0x0080);  // hold B to unblock input waits
+        core.SetButtons(((i % 60) < 4 && i >= 5) ? 0x0080 : 0x0000);  // tap B every second
         core.RunFrame();
         if (next < 8 && i + 1 == marks[next]) {
             const uint32_t pc = (uint32_t(core.GetCpu().PB) << 16) | core.GetCpu().PC;
@@ -55,6 +55,19 @@ int main(int argc, char** argv) {
                 (unsigned long long)core.PpuWriteCount(0x18), (unsigned long long)core.PpuWriteCount(0x19),
                 (unsigned long long)core.PpuWriteCount(0x21), (unsigned long long)core.PpuWriteCount(0x22),
                 (unsigned long long)core.PpuWriteCount(0x15), (unsigned long long)core.DmaStarts());
+    {
+        const uint64_t* hist = core.PcHistogram();
+        for (int top = 0; top < 6; ++top) {
+            int best = -1;
+            for (int i = 0; i < 0x1000; ++i) {
+                if (hist[i] && (best < 0 || hist[i] > hist[best])) best = i;
+            }
+            if (best < 0) break;
+            std::printf("hot %d: $%04X..$%04X  %llu samples\n", top, best << 4, (best << 4) + 15,
+                        (unsigned long long)hist[best]);
+            const_cast<uint64_t*>(hist)[best] = 0;
+        }
+    }
     std::printf("frames=%d mode=%d blank=%d TM=%02X VRAM use=%u\n", frames, core.GetPpu().BgMode(),
                 core.GetPpu().ForcedBlank(), core.GetBus().IoByte(0x212C), 0u);
     return 0;
