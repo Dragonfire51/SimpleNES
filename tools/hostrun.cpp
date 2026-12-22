@@ -51,6 +51,8 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
         std::printf("\n");
     }
+    std::printf("NMI enabled %llu times (1 = normal boot, many = re-init loop)\n",
+                (unsigned long long)core.NmiEnables());
     std::printf("420B starts=%llu last=$%02X   420C writes=%llu last=$%02X\n",
                 (unsigned long long)core.DmaStarts(), core.Last420B(),
                 (unsigned long long)core.HdmaWrites(), core.Last420C());
