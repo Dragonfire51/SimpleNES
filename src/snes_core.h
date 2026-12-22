@@ -46,6 +46,7 @@ private:
     uint64_t m_ppuWrites[0x40] = {};
     uint64_t m_dmaStarts = 0;
     uint64_t m_hdmaWrites = 0;
+    uint64_t m_nmiEnables = 0;
     uint8_t m_last420B = 0;
     uint8_t m_last420C = 0;
     bool m_cartridgeAttached = false;
@@ -259,6 +260,7 @@ public:
             const uint32_t offset = address & 0xFFFF;
             if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
             if (offset >= 0x2140 && offset <= 0x217F) m_apu.WritePort(int((offset - 0x2140) & 3), value);
+            if (offset == 0x4200 && (value & 0x80)) ++m_nmiEnables;
             if (offset == 0x420B) { ++m_dmaStarts; m_last420B = value; RunDma(); }
             if (offset == 0x420C) { ++m_hdmaWrites; m_last420C = value; }
             if (offset >= 0x2100 && offset <= 0x213F) ++m_ppuWrites[offset - 0x2100];
@@ -330,6 +332,7 @@ public:
     uint64_t PpuWriteCount(int offset) const { return m_ppuWrites[offset & 0x3F]; }
     uint64_t DmaStarts() const { return m_dmaStarts; }
     uint64_t HdmaWrites() const { return m_hdmaWrites; }
+    uint64_t NmiEnables() const { return m_nmiEnables; }
     uint8_t Last420B() const { return m_last420B; }
     uint8_t Last420C() const { return m_last420C; }
     const uint64_t* PcHistogram() const { return m_pcHist; }
