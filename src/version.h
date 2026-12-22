@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.4.9"
+#define EMU_VERSION "0.4.10"
 #define EMU_CODENAME "Picture"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.4.10", "Keyboard drives the pad: Z/X = B/A, A/S = Y/X, Q/W = L/R, arrows, Enter, Back."},
     {"0.4.9", "$4210 NMI flag latches, $4212 bits fixed, joypad on $4016/$4218-$4219."},
     {"0.4.8", "$2180-$2183 WRAM data port, and PPU/DMA write counters for diagnosis."},
     {"0.4.7", "hostrun dumps VRAM: cputest-basic.sfc shows only the high bytes landing."},
