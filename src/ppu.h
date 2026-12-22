@@ -31,7 +31,8 @@ public:
     int16_t m7a = 0x0100, m7b = 0, m7c = 0, m7d = 0x0100;
     uint16_t bgH[4] = {};
     uint16_t bgV[4] = {};
-    uint8_t scrollLatch[8] = {};  // BG1-4 H/V write pairs, low byte first
+    uint8_t scrollLatch[8] = {};
+    bool m7dLow = true;  // BG1-4 H/V write pairs, low byte first
     uint64_t frames = 0;
 
     void Reset() {
@@ -98,10 +99,20 @@ public:
                 vramAddress = uint16_t(vramAddress + vramIncrement);
                 break;
             case 0x21:
+                if (BgMode() == 7) {
+                    if (!m7dLow) m7d = int16_t((m7d & 0xFF00) | value); else m7d = int16_t((m7d & 0x00FF) | (value << 8));
+                    m7dLow = !m7dLow;
+                    break;
+                }
                 cgramAddress = value;
                 cgramLow = true;
                 break;
             case 0x22:
+                if (BgMode() == 7) {
+                    if (!m7dLow) m7d = int16_t((m7d & 0xFF00) | value); else m7d = int16_t((m7d & 0x00FF) | (value << 8));
+                    m7dLow = !m7dLow;
+                    break;
+                }
                 if (cgramLow) {
                     cgram[(cgramAddress << 1) & 0x1FF] = value;
                 } else {
@@ -262,12 +273,54 @@ private:
                                 color |= ((high >> (7 - px)) & 1) << (bit + 1);
                             }
                             if (color == 0) continue;
-                            out[sy * kWidth + sx] = Color(palette + color);
+                            out[sy * kWidth + sx] = ApplyMath(-1, Color(palette + color));
                         }
                     }
                 }
             }
         }
+    }
+
+    // $212E TMW gates each layer; W12SEL/W34SEL pick the window and inversion,
+    // WH0-WH3 give the left/right edges. Approximation: the logical OR of the
+    // two windows per layer, without the per-window combine logic.
+    bool WindowAllows(int layer, int x) const {
+        if (!(regs[0x2E] & (1u << layer))) return true;
+        const uint8_t select = (layer < 2) ? regs[0x23] : regs[0x24];
+        const int shift = (layer & 1) * 4;
+        if (((select >> (shift + 1)) & 1) == 0) return true;
+        const bool invert = ((select >> (shift + 2)) & 1) != 0;
+        const int left = regs[0x26 + (layer & 1)];
+        const int right = regs[0x27 + (layer & 1)];
+        const bool inside = x >= left && x <= right;
+        return invert ? !inside : inside;
+    }
+
+    // $2131 CGADSUB + $2132 COLDATA. layer == -1 means the OBJ layer.
+    uint32_t ApplyMath(int layer, uint32_t color) const {
+        const uint8_t adsub = regs[0x31];
+        if ((adsub & 0x80) == 0) return color;
+        const int bit = (layer < 0) ? 4 : layer;
+        if (((adsub >> bit) & 1) == 0) return color;
+        const bool subtract = (adsub & 0x40) != 0;
+        const bool halve = (adsub & 0x20) != 0;
+        int r = int((color >> 16) & 0xFF);
+        int g = int((color >> 8) & 0xFF);
+        int b = int(color & 0xFF);
+        if (halve) {
+            r >>= 1; g >>= 1; b >>= 1;
+        } else {
+            const uint8_t coldata = regs[0x32];
+            const int value = coldata & 0x1F;
+            const int scaled = (value << 3) | (value >> 2);
+            if (coldata & 0x20) r = subtract ? r - scaled : r + scaled;
+            if (coldata & 0x40) g = subtract ? g - scaled : g + scaled;
+            if (coldata & 0x80) b = subtract ? b - scaled : b + scaled;
+            r = std::clamp(r, 0, 255);
+            g = std::clamp(g, 0, 255);
+            b = std::clamp(b, 0, 255);
+        }
+        return (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
     }
 
     void RenderMode7(uint32_t* out) {
@@ -295,7 +348,8 @@ private:
                 const uint32_t address = uint32_t(tile) * 128u + uint32_t(fineY) * 16u + uint32_t(fineX);
                 const uint8_t color = vram[address & 0x7FFF];
                 if (color == 0) continue;
-                out[y * kWidth + x] = Color(color);
+                if (!WindowAllows(0, x)) continue;
+                out[y * kWidth + x] = ApplyMath(0, Color(color));
             }
         }
     }
@@ -311,6 +365,7 @@ private:
             for (int x = 0; x < kWidth; ++x) {
                 const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + bgH[layer];
                 const int sy = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) + bgV[layer];
+                if (!WindowAllows(layer, x)) continue;
                 const uint16_t entry = TilemapEntry(layer, sx, sy);
                 const int tile = entry & 0x03FF;
                 const int palette = (entry >> 10) & 0x07;
@@ -336,7 +391,7 @@ private:
                     }
                 }
                 if (color == 0) continue;  // transparent: lower layers show through
-                out[y * kWidth + x] = Color(palette * (1 << bpp) + color);
+                out[y * kWidth + x] = ApplyMath(layer, Color(palette * (1 << bpp) + color));
             }
         }
     }
