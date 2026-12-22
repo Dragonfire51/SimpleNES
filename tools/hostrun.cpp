@@ -51,6 +51,13 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
         std::printf("\n");
     }
+    std::printf("dma log (%d):\n", core.DmaLogCount());
+    for (int i = 0; i < core.DmaLogCount() && i < 20; ++i) {
+        std::printf("  ch%d bbad=$21%02X mode=%d src=$%02X:%04X size=%u\n",
+                    core.DmaLogField(i, 0), core.DmaLogField(i, 1), core.DmaLogField(i, 2),
+                    (core.DmaLogSrc(i) >> 16) & 0xFF, core.DmaLogSrc(i) & 0xFFFF,
+                    core.DmaLogSize(i));
+    }
     std::printf("vram writes=%llu range=$%04X-$%04X\n",
                 (unsigned long long)core.GetPpu().vramWrites,
                 core.GetPpu().vramWriteMin, core.GetPpu().vramWriteMax);

@@ -36,6 +36,10 @@ private:
     Cpu65816 m_cpu;
     Ppu m_ppu;
     Apu m_apu;
+    uint8_t m_dmaLog[64][4] = {};
+    uint32_t m_dmaLogSize[64] = {};
+    uint32_t m_dmaLogSrc[64] = {};
+    int m_dmaLogCount = 0;
     uint64_t m_pcHist[0x1000] = {};
     uint64_t m_pcSampleCount = 0;
     uint64_t m_ppuWrites[0x40] = {};
@@ -282,6 +286,15 @@ public:
             const uint8_t control = m_bus.IoByte(base + 0x00);  // $43x0 DMAP
             if (control & 0x80) continue;  // B -> A is rare and not needed yet
             const int mode = control & 0x07;
+            if (m_dmaLogCount < 64) {
+                m_dmaLog[m_dmaLogCount][0] = uint8_t(channel);
+                m_dmaLog[m_dmaLogCount][1] = bbad;
+                m_dmaLog[m_dmaLogCount][2] = uint8_t(mode);
+                m_dmaLog[m_dmaLogCount][3] = 0;
+                m_dmaLogSize[m_dmaLogCount] = size;
+                m_dmaLogSrc[m_dmaLogCount] = source;
+                ++m_dmaLogCount;
+            }
             const bool decrement = (control & 0x08) != 0;
             for (uint32_t i = 0; i < size; ++i) {
                 int offset = 0;
@@ -311,6 +324,10 @@ public:
     uint64_t PpuWriteCount(int offset) const { return m_ppuWrites[offset & 0x3F]; }
     uint64_t DmaStarts() const { return m_dmaStarts; }
     const uint64_t* PcHistogram() const { return m_pcHist; }
+    int DmaLogCount() const { return m_dmaLogCount; }
+    uint32_t DmaLogSrc(int i) const { return m_dmaLogSrc[i]; }
+    uint32_t DmaLogSize(int i) const { return m_dmaLogSize[i]; }
+    uint8_t DmaLogField(int i, int f) const { return m_dmaLog[i][f]; }
     const Apu& GetApu() const { return m_apu; }
 
     void SerializeState(std::vector<uint8_t>& out) const {
