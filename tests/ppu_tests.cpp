@@ -147,7 +147,8 @@ void TestColorMathHalving() {
     ppu.Write(0x212C, 0x01);
     ppu.Write(0x2100, 0x0F);
     for (int row = 0; row < 8; ++row) ppu.vram[row * 2] = 0xFF;
-    ppu.Write(0x2131, 0x80 | 0x20 | 0x01);  // enable, halve, BG1
+    ppu.Write(0x2130, 0x02);            // CGWSEL: colour math on
+    ppu.Write(0x2131, 0x40 | 0x01);     // CGADSUB: halve, BG1
     ppu.Write(0x2107, 0x04);
     ppu.vram[0x0400] = 0x00;
     ppu.vram[0x0401] = 0x00;

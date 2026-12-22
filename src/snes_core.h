@@ -248,7 +248,7 @@ public:
         for (int channel = 0; channel < 8; ++channel) {
             if (!(enable & (1u << channel))) continue;
             const uint32_t base = 0x4300 + uint32_t(channel) * 0x10;
-            uint16_t target = m_bus.IoByte(base + 1);
+            const uint8_t bbad = m_bus.IoByte(base + 1);  // $43x1: B-bus offset
             uint32_t source = uint32_t(m_bus.IoByte(base + 2)) |
                               (uint32_t(m_bus.IoByte(base + 3)) << 8) |
                               (uint32_t(m_bus.IoByte(base + 4)) << 16);
@@ -256,27 +256,26 @@ public:
             if (size == 0) size = 0x10000;  // a zero length means the full 64 KiB
             const uint8_t control = m_bus.IoByte(base + 0x00);  // $43x0 DMAP
             if (control & 0x80) continue;  // B -> A is rare and not needed yet
-            const int pattern = control & 0x07;
+            const int mode = control & 0x07;
             const bool decrement = (control & 0x08) != 0;
             for (uint32_t i = 0; i < size; ++i) {
-                const uint32_t registerAddress = 0x2100u + (target & 0xFF);
-                if (pattern >= 1) {
-                    // Modes 1-4 step through $2100-$21FF in their own patterns;
-                    // modes 1/5 (A->B) and 3/7 are the ones games use most.
-                    const uint32_t fixed = 0x2100u + (m_bus.IoByte(base + 1) & 0xFF);
-                    m_ppu.Write((pattern == 3 || pattern == 7) ? fixed : registerAddress,
-                                m_bus.Peek(source));
-                } else {
-                    m_ppu.Write(registerAddress, m_bus.Peek(source));
+                int offset = 0;
+                switch (mode) {
+                    case 0: offset = 0; break;                 // one register
+                    case 1: case 2: offset = int(i & 1); break;  // pairs
+                    case 3: offset = int((i >> 1) & 1); break;   // $n, $n, $n+1, $n+1
+                    case 4: offset = int(i & 3); break;          // four registers
+                    default: offset = 0; break;                  // 5-7: fixed address
                 }
+                m_ppu.Write(0x2100u + uint32_t((bbad + offset) & 0xFF), m_bus.Peek(source));
                 source = (source & 0xFF0000) | uint16_t(source + (decrement ? -1 : 1));
-                if (pattern != 0) target = uint16_t(target + 1);
             }
             m_bus.SetIoByte(base + 2, uint8_t(source));
             m_bus.SetIoByte(base + 3, uint8_t(source >> 8));
         }
         m_bus.SetIoByte(0x420B, 0);
     }
+
     bool HasCartridge() const { return m_cartridgeAttached; }
     const Cpu65816& Cpu() const { return m_cpu; }
     const Bus& GetBus() const { return m_bus; }

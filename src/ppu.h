@@ -20,7 +20,8 @@ public:
     uint8_t cgram[kCgramBytes] = {};
     uint8_t oam[kOamBytes] = {};
     uint16_t vramAddress = 0;
-    uint8_t vramIncrement = 1;
+    uint8_t vramStep = 1;     // 1, 32 or 128 units from VMAIN bits 0-1
+    bool vramWord = false;    // VMAIN bit 7: step after $2119 instead of $2118
     uint16_t cgramAddress = 0;
     bool cgramLow = true;
     uint8_t oamAddress = 0;
@@ -41,7 +42,8 @@ public:
         std::memset(cgram, 0, sizeof(cgram));
         std::memset(oam, 0, sizeof(oam));
         vramAddress = 0;
-        vramIncrement = 1;
+        vramStep = 1;
+        vramWord = false;
         cgramAddress = 0;
         cgramLow = true;
         oamAddress = 0;
@@ -76,13 +78,12 @@ public:
             regs[offset] = value;
         }
         switch (offset) {
-            case 0x15:
-                vramIncrement = static_cast<uint8_t>((value & 0x80) ? 128 : 1);
-                if (value & 0x03) {
-                    const uint8_t shifts[4] = {1, 32, 128, 128};
-                    vramIncrement = shifts[value & 0x03];
-                }
+            case 0x15: {
+                const uint8_t steps[4] = {1, 32, 128, 128};
+                vramStep = steps[value & 0x03];
+                vramWord = (value & 0x80) != 0;
                 break;
+            }
             case 0x16:
                 vramAddress = uint16_t((vramAddress & 0xFF00) | value);
                 break;
@@ -91,12 +92,14 @@ public:
                 break;
             case 0x18:
                 vram[vramAddress & 0x7FFF] = value;
-                vramAddress = uint16_t(vramAddress + vramIncrement);
+                if (!vramWord) AdvanceVram();
                 break;
             case 0x19:
-                vram[(vramAddress & 0x7FFE)] = value;
-                vram[vramAddress | 1] = value;
-                vramAddress = uint16_t(vramAddress + vramIncrement);
+                // $2119 is the high byte: it lands at address ^ 1 and does not
+                // touch the low byte (writing both here corrupted every word
+                // upload, which is how games send their tiles).
+                vram[vramAddress ^ 1] = value;
+                if (vramWord) AdvanceVram();
                 break;
             case 0x21:
                 if (BgMode() == 7) {
@@ -156,6 +159,11 @@ public:
             oam[0x200 + (oamAddress & 0x1F)] = value;
             oamAddress = uint8_t(oamAddress + 1);
         }
+    }
+
+    void AdvanceVram() {
+        // Word access steps by whole words, so the low/high pair stays aligned.
+        vramAddress = uint16_t(vramAddress + (vramWord ? vramStep * 2 : vramStep));
     }
 
     uint32_t Color(int index) const {
@@ -298,14 +306,15 @@ private:
         return invert ? !inside : inside;
     }
 
-    // $2131 CGADSUB + $2132 COLDATA. layer == -1 means the OBJ layer.
+    // $2130 CGWSEL bit 1 enables colour math; $2131 CGADSUB picks subtract
+    // (bit 7), halving (bit 6) and the layers (bits 0-4, 4 = OBJ).
     uint32_t ApplyMath(int layer, uint32_t color) const {
+        if ((regs[0x30] & 0x02) == 0) return color;
         const uint8_t adsub = regs[0x31];
-        if ((adsub & 0x80) == 0) return color;
         const int bit = (layer < 0) ? 4 : layer;
         if (((adsub >> bit) & 1) == 0) return color;
-        const bool subtract = (adsub & 0x40) != 0;
-        const bool halve = (adsub & 0x20) != 0;
+        const bool subtract = (adsub & 0x80) != 0;
+        const bool halve = (adsub & 0x40) != 0;
         int r = int((color >> 16) & 0xFF);
         int g = int((color >> 8) & 0xFF);
         int b = int(color & 0xFF);

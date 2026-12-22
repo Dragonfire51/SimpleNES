@@ -70,9 +70,32 @@ void TestCgramUpload() {
     core.RunDma();
     CHECK_EQ(core.GetPpu().Color(1), 0xFF0000u);
 }
+void TestPairMode() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    rom[0x30] = 0x12; rom[0x31] = 0x34;  // two bytes for $2118/$2119
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x2115, 0x80);  // VMAIN: word access, step after $2119
+    bus.Write(0x2116, 0x00);
+    bus.Write(0x2117, 0x00);
+    bus.Write(0x4300, 0x01);  // DMAP mode 1: $2118 then $2119
+    bus.Write(0x4301, 0x18);
+    bus.Write(0x4302, 0x30);
+    bus.Write(0x4303, 0x80);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x4305, 0x02);
+    bus.Write(0x4306, 0x00);
+    bus.Write(0x420B, 0x01);
+    core.RunDma();
+    CHECK_EQ(core.GetPpu().vram[0], 0x12);  // VMDATAL wrote the low byte
+    CHECK_EQ(core.GetPpu().vram[1], 0x34);  // VMDATAH wrote the high byte
+}
 }  // namespace
 
 int main() {
+    TestPairMode();
     TestVramUpload();
     TestCgramUpload();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
