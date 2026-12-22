@@ -157,10 +157,11 @@ private:
         const char* state = m_cpu.Stopped() ? "STOPPED" : (m_cpu.Waiting() ? "WAITING" : "RUNNING");
         DrawText(6, 118, std::string("STATE ") + state, 0xFFFFFF);
         DrawFilled(6, 130, 244, 1, 0x335577);
-        DrawText(6, 138, "NO PPU YET: THIS IS THE CPU", 0x9FB8D0);
-        DrawText(6, 150, "STATUS SCREEN, NOT A FRAME.", 0x9FB8D0);
-        std::snprintf(line, sizeof(line), "WRAM %02X %02X  (LOOP, NMI)",
-                      m_bus.Peek(0x0000), m_bus.Peek(0x0001));
+        DrawText(6, 138, "NO CARTRIDGE LOADED: THIS IS", 0x9FB8D0);
+        DrawText(6, 150, "THE CPU STATUS PANEL.", 0x9FB8D0);
+        std::snprintf(line, sizeof(line), "APU %s  DMA CH %d",
+                      m_apu.Ready() ? "BOOTED" : "WAITING", 0);
+        (void)line;
         DrawText(6, 168, line, 0x8FA8C0);
     }
 
