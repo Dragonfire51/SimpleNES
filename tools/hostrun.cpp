@@ -38,6 +38,10 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
         std::printf("\n");
     }
+    std::printf("writes: VMDATAL=%llu VMDATAH=%llu CGADD=%llu CGDATA=%llu VMAIN=%llu dma=%llu\n",
+                (unsigned long long)core.PpuWriteCount(0x18), (unsigned long long)core.PpuWriteCount(0x19),
+                (unsigned long long)core.PpuWriteCount(0x21), (unsigned long long)core.PpuWriteCount(0x22),
+                (unsigned long long)core.PpuWriteCount(0x15), (unsigned long long)core.DmaStarts());
     std::printf("frames=%d mode=%d blank=%d TM=%02X VRAM use=%u\n", frames, core.GetPpu().BgMode(),
                 core.GetPpu().ForcedBlank(), core.GetBus().IoByte(0x212C), 0u);
     return 0;
