@@ -45,6 +45,9 @@ private:
     uint64_t m_pcSampleCount = 0;
     uint64_t m_ppuWrites[0x40] = {};
     uint64_t m_dmaStarts = 0;
+    uint64_t m_hdmaWrites = 0;
+    uint8_t m_last420B = 0;
+    uint8_t m_last420C = 0;
     bool m_cartridgeAttached = false;
     std::string m_bannerLine1;
     std::string m_bannerLine2;
@@ -256,7 +259,8 @@ public:
             const uint32_t offset = address & 0xFFFF;
             if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
             if (offset >= 0x2140 && offset <= 0x217F) m_apu.WritePort(int((offset - 0x2140) & 3), value);
-            if (offset == 0x420B) { ++m_dmaStarts; RunDma(); }
+            if (offset == 0x420B) { ++m_dmaStarts; m_last420B = value; RunDma(); }
+            if (offset == 0x420C) { ++m_hdmaWrites; m_last420C = value; }
             if (offset >= 0x2100 && offset <= 0x213F) ++m_ppuWrites[offset - 0x2100];
         };
         m_bus.m_onIoRead = [this](uint32_t address) -> uint8_t {
@@ -325,6 +329,9 @@ public:
     void SetButtons(uint16_t buttons) { m_bus.SetButtons(buttons); }
     uint64_t PpuWriteCount(int offset) const { return m_ppuWrites[offset & 0x3F]; }
     uint64_t DmaStarts() const { return m_dmaStarts; }
+    uint64_t HdmaWrites() const { return m_hdmaWrites; }
+    uint8_t Last420B() const { return m_last420B; }
+    uint8_t Last420C() const { return m_last420C; }
     const uint64_t* PcHistogram() const { return m_pcHist; }
     int DmaLogCount() const { return m_dmaLogCount; }
     uint32_t DmaLogSrc(int i) const { return m_dmaLogSrc[i]; }
