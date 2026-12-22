@@ -10,7 +10,9 @@
 namespace about {
 
 struct Info {
-    const char* backend;
+    const char* backend = nullptr;
+    const char* rom = nullptr;
+    const char* audio = nullptr;
 };
 
 inline HFONT g_headerFont = nullptr;
@@ -29,16 +31,21 @@ inline void AppendFormat(char* out, const char* fmt, const char* arg) {
 inline void BuildBody(const Info& info, char* out, int capacity) {
     out[0] = '\0';
 
-    Append(out, "Esqueleto de emulador de SNES para Win32.\r\n"
-                "C++17 sin dependencias externas: solo Win32 y OpenGL 1.1.\r\n\r\n");
+    Append(out, "Win32 SNES emulator skeleton.\r\n"
+                "C++17 with no external libraries: Win32 and OpenGL 1.1 only.\r\n\r\n");
 
-    AppendFormat(out, "Backend activo : %s\r\n", info.backend ? info.backend : "ninguno");
+    AppendFormat(out, "Active backend : %s\r\n", info.backend ? info.backend : "none");
     Append(out, "Framebuffer    : 256x224 XRGB8888\r\n");
-    Append(out, "Refresco       : 60.0988 Hz (NTSC)\r\n");
-    Append(out, "Compilado      : " __DATE__ "\r\n\r\n");
+    Append(out, "Refresh rate   : 60.0988 Hz (NTSC)\r\n");
+    Append(out, "Built          : " __DATE__ "\r\n");
+    AppendFormat(out, "Cartridge      : %s\r\n", info.rom ? info.rom : "none");
+    AppendFormat(out, "Audio          : %s\r\n", info.audio ? info.audio : "n/a");
+    Append(out, "Config file    : simple_snes.ini (next to the executable)\r\n");
+    Append(out, "Saves/states   : same folder (.srm and .slotN.sst)\r\n");
+    Append(out, "Roadmap        : ROADMAP.md (CPU, PPU, APU, extra backends)\r\n\r\n");
 
     char header[64];
-    wsprintfA(header, "Novedades de %s\r\n", EMU_VERSION);
+    wsprintfA(header, "What's new in %s\r\n", EMU_VERSION);
     Append(out, header);
     for (const version::ChangelogEntry& entry : version::kChangelog) {
         if (lstrcmpA(entry.version, EMU_VERSION) != 0) continue;
@@ -47,7 +54,7 @@ inline void BuildBody(const Info& info, char* out, int capacity) {
         Append(out, "\r\n");
     }
 
-    Append(out, "\r\nPendiente\r\n");
+    Append(out, "\r\nPending\r\n");
     for (const char* pending : version::kPending) {
         Append(out, " - ");
         Append(out, pending);
@@ -78,7 +85,7 @@ inline void Paint(HDC dc, const RECT& client, const Info& info) {
     SelectObject(dc, oldPen);
     DeleteObject(pen);
 
-    char body[2048];
+    char body[4096];
     BuildBody(info, body, static_cast<int>(sizeof(body)));
 
     SetRect(&area, 18, 62, client.right - 18, client.bottom - 14);
@@ -148,7 +155,25 @@ inline void Show(HWND parent, const Info& info) {
                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                              CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
 
-    RECT rc{0, 0, 470, 500};
+    // Height follows the text: the changelog grows with every release and a
+    // fixed window would clip the last lines.
+    char body[4096];
+    BuildBody(info, body, static_cast<int>(sizeof(body)));
+
+    const int clientWidth = 560;
+    HDC screen = GetDC(nullptr);
+    HGDIOBJ oldFont = SelectObject(screen, g_bodyFont);
+    RECT measured{0, 0, clientWidth - 36, 0};
+    DrawTextA(screen, body, -1, &measured, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(screen, oldFont);
+    ReleaseDC(nullptr, screen);
+
+    RECT work{};
+    SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0);
+    int clientHeight = 62 + (measured.bottom - measured.top) + 16;
+    if (clientHeight > work.bottom - work.top - 32) clientHeight = work.bottom - work.top - 32;
+
+    RECT rc{0, 0, clientWidth, clientHeight};
     const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
     AdjustWindowRect(&rc, style, FALSE);
     const int width = rc.right - rc.left;
@@ -156,11 +181,13 @@ inline void Show(HWND parent, const Info& info) {
 
     RECT parentRect{};
     GetWindowRect(parent, &parentRect);
-    const int x = parentRect.left + ((parentRect.right - parentRect.left) - width) / 2;
-    const int y = parentRect.top + ((parentRect.bottom - parentRect.top) - height) / 2;
+    int x = parentRect.left + ((parentRect.right - parentRect.left) - width) / 2;
+    int y = parentRect.top + ((parentRect.bottom - parentRect.top) - height) / 2;
+    if (x < 8) x = 8;
+    if (y < 8) y = 8;
 
     Info* params = const_cast<Info*>(&info);
-    HWND hwnd = CreateWindowExA(WS_EX_DLGMODALFRAME, "SnesEmuAboutClass", "Acerca de SNES Emu",
+    HWND hwnd = CreateWindowExA(WS_EX_DLGMODALFRAME, "SnesEmuAboutClass", "About SNES Emu",
                                 style, x, y, width, height, parent, nullptr,
                                 GetModuleHandleA(nullptr), params);
     if (!hwnd) {

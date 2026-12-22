@@ -3,3 +3,11 @@
 *.o
 *.pdb
 *.ilk
+
+# Runtime files written next to the executable.
+simple_snes.ini
+*.srm
+*.sst
+
+# Agent state.
+.openhands/

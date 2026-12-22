@@ -1,10 +1,19 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <commdlg.h>
+#include <shellapi.h>
+
+#include <cstdio>
 #include <memory>
 #include <string>
 
 #include "about.h"
+#include "cartridge.h"
+#include "config.h"
+#include "input_dialog.h"
+#include "resource.h"
+#include "savestate.h"
 #include "snes_core.h"
 #include "version.h"
 #include "video_backend.h"
@@ -14,22 +23,198 @@
 namespace {
 
 enum MenuID : UINT_PTR {
-    ID_FILE_EXIT = 1001,
-    ID_HELP_ABOUT = 3001,
+    ID_FILE_OPEN = 1001,
+    ID_FILE_EXIT = 1002,
+    ID_STATE_LOAD_FIRST = 1100,  // + slot (0..9)
+    ID_STATE_SAVE_FIRST = 1200,  // + slot (0..9)
     ID_VIDEO_GDI = 2001,
     ID_VIDEO_OGL = 2002,
     ID_VIDEO_DDRAW = 2003,
     ID_VIDEO_D3D = 2004,
     ID_VIDEO_VK = 2005,
+    ID_AUDIO_RATE_FIRST = 2100,  // + index into Config::kSampleRates
+    ID_AUDIO_VOL_FIRST = 2200,   // + index into Config::kVolumes
+    ID_INPUT_JOY1 = 2301,
+    ID_INPUT_JOY2 = 2302,
+    ID_HELP_ABOUT = 3001,
 };
 
 std::unique_ptr<IVideoBackend> g_video;
 HWND g_hwnd = nullptr;
+HACCEL g_accel = nullptr;
+Config g_config;
+std::string g_exeDir;
+std::string g_iniPath;
+Cartridge g_rom;
+SnesCore g_snes;
+
+int SlotFromStateId(UINT_PTR id) {
+    if (id >= ID_STATE_LOAD_FIRST && id < ID_STATE_LOAD_FIRST + SaveState::kSlotCount) {
+        return static_cast<int>(id - ID_STATE_LOAD_FIRST);
+    }
+    if (id >= ID_STATE_SAVE_FIRST && id < ID_STATE_SAVE_FIRST + SaveState::kSlotCount) {
+        return static_cast<int>(id - ID_STATE_SAVE_FIRST);
+    }
+    return -1;
+}
+
+std::string RomBasePath() {
+    return Config::JoinPath(g_exeDir, g_rom.IsLoaded() ? g_rom.Stem() : std::string("rom"));
+}
+
+std::string StatePath(int slot) {
+    return RomBasePath() + ".slot" + std::to_string(slot + 1) + ".sst";
+}
+
+std::string SramPath() {
+    return RomBasePath() + ".srm";
+}
 
 void UpdateTitle() {
-    const std::string name = g_video ? g_video->GetName() : "none";
-    const std::string title = "SNES Emu " EMU_VERSION " - Backend: " + name;
+    std::string title = "SNES Emu " EMU_VERSION " - Backend: ";
+    title += g_video ? g_video->GetName() : "none";
+    if (g_rom.IsLoaded()) {
+        std::string romTitle = g_rom.Title();
+        if (romTitle.size() > 40) romTitle = romTitle.substr(0, 40);
+        title += " - " + romTitle;
+    }
     SetWindowTextA(g_hwnd, title.c_str());
+}
+
+void RefreshBanner() {
+    if (!g_rom.IsLoaded()) {
+        g_snes.SetBanner("NO CARTRIDGE", "FILE > OPEN ROM...  (CTRL+O)");
+        return;
+    }
+    char line[128];
+    std::snprintf(line, sizeof(line), "%d KB  %s  CRC %08X", g_rom.RomSizeKb(), g_rom.Mapping().c_str(),
+                  g_rom.Crc32Value());
+    g_snes.SetBanner(g_rom.Title(), line);
+}
+
+void SaveSram() {
+    if (!g_rom.IsLoaded() || !g_rom.HasSram()) return;
+    std::FILE* file = std::fopen(SramPath().c_str(), "wb");
+    if (!file) return;
+    std::fwrite(g_rom.Sram().data(), 1, g_rom.Sram().size(), file);
+    std::fclose(file);
+}
+
+void LoadSram() {
+    if (!g_rom.IsLoaded() || !g_rom.HasSram()) return;
+    std::FILE* file = std::fopen(SramPath().c_str(), "rb");
+    if (!file) return;
+    std::vector<uint8_t>& sram = g_rom.Sram();
+    const size_t read = std::fread(sram.data(), 1, sram.size(), file);
+    std::fclose(file);
+    (void)read;
+}
+
+void SaveConfig() {
+    if (!g_config.Save(g_iniPath)) {
+        MessageBoxA(g_hwnd, "Could not write simple_snes.ini next to the executable.", "SNES Emu",
+                    MB_ICONWARNING | MB_OK);
+    }
+}
+
+void LoadRomPath(const std::string& path, bool showErrors) {
+    std::string error;
+    if (!g_rom.Load(path, &error)) {
+        if (showErrors) MessageBoxA(g_hwnd, error.c_str(), "Open ROM", MB_ICONERROR | MB_OK);
+        return;
+    }
+
+    g_snes.SetFrameCounter(0);
+    LoadSram();
+    RefreshBanner();
+    UpdateTitle();
+    g_snes.ShowMessage("Loaded: " + g_rom.Title());
+}
+
+void OpenRomDialog() {
+    char file[MAX_PATH] = {};
+    OPENFILENAMEA ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_hwnd;
+    ofn.lpstrFilter =
+        "SNES ROMs (*.smc;*.sfc;*.fig;*.swc;*.bin;*.zip)\0*.smc;*.sfc;*.fig;*.swc;*.bin;*.zip\0"
+        "All files (*.*)\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = "Open ROM";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
+
+    if (!GetOpenFileNameA(&ofn)) return;
+    LoadRomPath(file, true);
+}
+
+void SaveStateToSlot(int slot) {
+    if (!g_rom.IsLoaded()) {
+        MessageBoxA(g_hwnd, "Open a ROM before saving a state.", "Save State", MB_ICONINFORMATION | MB_OK);
+        return;
+    }
+    std::string error;
+    if (!SaveState::Save(StatePath(slot), g_snes, g_rom, &error)) {
+        MessageBoxA(g_hwnd, error.c_str(), "Save State", MB_ICONERROR | MB_OK);
+        return;
+    }
+    SaveSram();
+    g_snes.ShowMessage("State " + std::to_string(slot + 1) + " saved");
+}
+
+void LoadStateFromSlot(int slot) {
+    if (!g_rom.IsLoaded()) {
+        MessageBoxA(g_hwnd, "Open a ROM before loading a state.", "Load State", MB_ICONINFORMATION | MB_OK);
+        return;
+    }
+    std::string error;
+    if (!SaveState::Load(StatePath(slot), g_snes, g_rom, &error)) {
+        MessageBoxA(g_hwnd, error.c_str(), "Load State", MB_ICONERROR | MB_OK);
+        return;
+    }
+    g_snes.ShowMessage("State " + std::to_string(slot + 1) + " loaded");
+}
+
+void CheckAudioMenus() {
+    HMENU menubar = GetMenu(g_hwnd);
+    if (!menubar) return;
+    HMENU audioMenu = GetSubMenu(menubar, 2);
+    if (!audioMenu) return;
+    HMENU rateMenu = GetSubMenu(audioMenu, 0);
+    HMENU volumeMenu = GetSubMenu(audioMenu, 1);
+    for (int i = 0; i < Config::kSampleRateCount; ++i) {
+        if (!rateMenu) break;
+        CheckMenuItem(rateMenu, static_cast<UINT>(ID_AUDIO_RATE_FIRST) + static_cast<UINT>(i),
+                      MF_BYCOMMAND | (Config::kSampleRates[i] == g_config.sampleRate ? MF_CHECKED
+                                                                                    : MF_UNCHECKED));
+    }
+    for (int i = 0; i < Config::kVolumeCount; ++i) {
+        if (!volumeMenu) break;
+        CheckMenuItem(volumeMenu, static_cast<UINT>(ID_AUDIO_VOL_FIRST) + static_cast<UINT>(i),
+                      MF_BYCOMMAND | (Config::kVolumes[i] == g_config.volume ? MF_CHECKED : MF_UNCHECKED));
+    }
+}
+
+void SetSampleRate(int index) {
+    if (index < 0 || index >= Config::kSampleRateCount) return;
+    g_config.sampleRate = Config::kSampleRates[index];
+    SaveConfig();
+    CheckAudioMenus();
+    g_snes.ShowMessage("Sample rate: " + std::to_string(g_config.sampleRate) + " Hz");
+}
+
+void SetVolume(int index) {
+    if (index < 0 || index >= Config::kVolumeCount) return;
+    g_config.volume = Config::kVolumes[index];
+    SaveConfig();
+    CheckAudioMenus();
+    g_snes.ShowMessage("Volume: " + std::to_string(g_config.volume) + "%");
+}
+
+void ShowInputWindow(int pad) {
+    if (input_ui::Show(g_hwnd, pad, g_config, g_iniPath)) {
+        g_snes.ShowMessage("Joy " + std::to_string(pad + 1) + " bindings saved");
+    }
 }
 
 bool SwitchBackend(std::unique_ptr<IVideoBackend> nextBackend) {
@@ -51,23 +236,78 @@ bool SwitchBackend(std::unique_ptr<IVideoBackend> nextBackend) {
 
 HMENU CreateMainMenu() {
     HMENU menubar = CreateMenu();
+
     HMENU fileMenu = CreatePopupMenu();
-    AppendMenuA(fileMenu, MF_STRING, ID_FILE_EXIT, "&Salir");
+    AppendMenuA(fileMenu, MF_STRING, ID_FILE_OPEN, "&Open ROM...\tCtrl+O");
+    AppendMenuA(fileMenu, MF_SEPARATOR, 0, nullptr);
+
+    HMENU loadMenu = CreatePopupMenu();
+    HMENU saveMenu = CreatePopupMenu();
+    for (int slot = 0; slot < SaveState::kSlotCount; ++slot) {
+        char label[64];
+        std::snprintf(label, sizeof(label), "Slot %d\tShift+F%d", slot + 1, slot + 1);
+        AppendMenuA(loadMenu, MF_STRING, ID_STATE_LOAD_FIRST + static_cast<UINT_PTR>(slot), label);
+        std::snprintf(label, sizeof(label), "Slot %d\tCtrl+F%d", slot + 1, slot + 1);
+        AppendMenuA(saveMenu, MF_STRING, ID_STATE_SAVE_FIRST + static_cast<UINT_PTR>(slot), label);
+    }
+    AppendMenuA(fileMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(loadMenu), "&Load State");
+    AppendMenuA(fileMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(saveMenu), "&Save State");
+    AppendMenuA(fileMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(fileMenu, MF_STRING, ID_FILE_EXIT, "E&xit");
 
     HMENU videoMenu = CreatePopupMenu();
     AppendMenuA(videoMenu, MF_STRING | MF_CHECKED, ID_VIDEO_OGL, "&OpenGL");
     AppendMenuA(videoMenu, MF_STRING, ID_VIDEO_GDI, "&GDI (Software)");
-    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_DDRAW, "&DirectDraw (Pendiente)");
-    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_D3D, "Direct3D (Pendiente)");
-    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_VK, "&Vulkan (Pendiente)");
+    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_DDRAW, "&DirectDraw (Pending)");
+    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_D3D, "Direct3D 11 (Pending)");
+    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_VK, "&Vulkan (Pending)");
+
+    HMENU rateMenu = CreatePopupMenu();
+    for (int i = 0; i < Config::kSampleRateCount; ++i) {
+        char label[32];
+        std::snprintf(label, sizeof(label), "%d Hz", Config::kSampleRates[i]);
+        AppendMenuA(rateMenu, MF_STRING, ID_AUDIO_RATE_FIRST + static_cast<UINT_PTR>(i), label);
+    }
+    HMENU volumeMenu = CreatePopupMenu();
+    for (int i = 0; i < Config::kVolumeCount; ++i) {
+        char label[16];
+        std::snprintf(label, sizeof(label), "%d%%", Config::kVolumes[i]);
+        AppendMenuA(volumeMenu, MF_STRING, ID_AUDIO_VOL_FIRST + static_cast<UINT_PTR>(i), label);
+    }
+    HMENU audioMenu = CreatePopupMenu();
+    AppendMenuA(audioMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(rateMenu), "&Sample Rate");
+    AppendMenuA(audioMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(volumeMenu), "&Volume");
+
+    HMENU inputMenu = CreatePopupMenu();
+    AppendMenuA(inputMenu, MF_STRING, ID_INPUT_JOY1, "&Joy 1...");
+    AppendMenuA(inputMenu, MF_STRING, ID_INPUT_JOY2, "Joy &2...");
 
     HMENU helpMenu = CreatePopupMenu();
-    AppendMenuA(helpMenu, MF_STRING, ID_HELP_ABOUT, "&Acerca de SNES Emu...");
+    AppendMenuA(helpMenu, MF_STRING, ID_HELP_ABOUT, "&About SNES Emu...");
 
-    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(fileMenu), "&Archivo");
+    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(fileMenu), "&File");
     AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(videoMenu), "&Video");
-    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(helpMenu), "A&yuda");
+    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(audioMenu), "&Audio");
+    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(inputMenu), "&Input");
+    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(helpMenu), "&Help");
     return menubar;
+}
+
+HACCEL CreateAccelerators() {
+    ACCEL entries[1 + 2 * SaveState::kSlotCount] = {};
+    int count = 0;
+    entries[count++] = {static_cast<BYTE>(FVIRTKEY | FCONTROL), 'O', ID_FILE_OPEN};
+    for (int slot = 0; slot < SaveState::kSlotCount; ++slot) {
+        entries[count++] = {static_cast<BYTE>(FVIRTKEY | FSHIFT),
+                            static_cast<WORD>(VK_F1 + slot),
+                            static_cast<WORD>(ID_STATE_LOAD_FIRST + slot)};
+    }
+    for (int slot = 0; slot < SaveState::kSlotCount; ++slot) {
+        entries[count++] = {static_cast<BYTE>(FVIRTKEY | FCONTROL),
+                            static_cast<WORD>(VK_F1 + slot),
+                            static_cast<WORD>(ID_STATE_SAVE_FIRST + slot)};
+    }
+    return CreateAcceleratorTableA(entries, count);
 }
 
 void CheckMenuRadio(UINT_PTR id) {
@@ -93,8 +333,43 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_ERASEBKGND:
             return 1;
 
-        case WM_COMMAND:
-            switch (LOWORD(wParam)) {
+        case WM_CLOSE:
+            SaveSram();
+            DestroyWindow(hwnd);
+            return 0;
+
+        case WM_DROPFILES: {
+            HDROP drop = reinterpret_cast<HDROP>(wParam);
+            char path[MAX_PATH] = {};
+            if (DragQueryFileA(drop, 0, path, MAX_PATH) > 0) LoadRomPath(path, true);
+            DragFinish(drop);
+            return 0;
+        }
+
+        case WM_COMMAND: {
+            const UINT_PTR id = LOWORD(wParam);
+            const int slot = SlotFromStateId(id);
+            if (slot >= 0) {
+                if (id < ID_STATE_SAVE_FIRST) {
+                    LoadStateFromSlot(slot);
+                } else {
+                    SaveStateToSlot(slot);
+                }
+                return 0;
+            }
+            if (id >= ID_AUDIO_RATE_FIRST && id < ID_AUDIO_RATE_FIRST + Config::kSampleRateCount) {
+                SetSampleRate(static_cast<int>(id - ID_AUDIO_RATE_FIRST));
+                return 0;
+            }
+            if (id >= ID_AUDIO_VOL_FIRST && id < ID_AUDIO_VOL_FIRST + Config::kVolumeCount) {
+                SetVolume(static_cast<int>(id - ID_AUDIO_VOL_FIRST));
+                return 0;
+            }
+
+            switch (id) {
+                case ID_FILE_OPEN:
+                    OpenRomDialog();
+                    break;
                 case ID_FILE_EXIT:
                     PostQuitMessage(0);
                     break;
@@ -104,32 +379,62 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case ID_VIDEO_OGL:
                     if (SwitchBackend(std::make_unique<VideoOpenGL>())) CheckMenuRadio(ID_VIDEO_OGL);
                     break;
+                case ID_INPUT_JOY1:
+                    ShowInputWindow(0);
+                    break;
+                case ID_INPUT_JOY2:
+                    ShowInputWindow(1);
+                    break;
                 case ID_HELP_ABOUT: {
-                    about::Info info{g_video ? g_video->GetName() : nullptr};
+                    char audio[64];
+                    std::snprintf(audio, sizeof(audio), "%d Hz, %d%%", g_config.sampleRate, g_config.volume);
+                    const std::string romText = g_rom.Describe();
+                    about::Info info;
+                    info.backend = g_video ? g_video->GetName() : nullptr;
+                    info.rom = romText.c_str();
+                    info.audio = audio;
                     about::Show(g_hwnd, info);
                     break;
                 }
+                default:
+                    break;
             }
             return 0;
+        }
 
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;
+
+        default:
+            break;
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
 }  // namespace
 
-int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
-    WNDCLASSA wc{};
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow) {
+    WNDCLASSEXA wc{};
+    wc.cbSize = sizeof(wc);
     wc.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.lpszClassName = "SnesEmuWin32Class";
+    wc.hIcon = LoadIconA(hInstance, MAKEINTRESOURCEA(IDI_APPICON));
+    wc.hIconSm = static_cast<HICON>(LoadImageA(hInstance, MAKEINTRESOURCEA(IDI_APPICON), IMAGE_ICON,
+                                              GetSystemMetrics(SM_CXSMICON),
+                                              GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
 
-    if (!RegisterClassA(&wc)) return -1;
+    if (!RegisterClassExA(&wc)) return -1;
+
+    g_exeDir = Config::ExeDir();
+    g_iniPath = Config::JoinPath(g_exeDir, "simple_snes.ini");
+    if (!g_config.Load(g_iniPath)) {
+        // First run: write the defaults so the file exists and can be edited.
+        g_config.Save(g_iniPath);
+    }
 
     RECT rc{0, 0, SnesCore::WIDTH * 2, SnesCore::HEIGHT * 2};
     const DWORD style = WS_OVERLAPPEDWINDOW;
@@ -142,19 +447,33 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         nullptr, CreateMainMenu(), hInstance, nullptr);
     if (!g_hwnd) return -1;
 
+    g_accel = CreateAccelerators();
+    DragAcceptFiles(g_hwnd, TRUE);
     ShowWindow(g_hwnd, nCmdShow);
+    CheckAudioMenus();
+    RefreshBanner();
+    UpdateTitle();
 
     if (!SwitchBackend(std::make_unique<VideoOpenGL>())) {
         if (!SwitchBackend(std::make_unique<VideoGDI>())) {
-            MessageBoxA(g_hwnd, "No se pudo inicializar ningun backend de video.",
-                        "SNES Emu", MB_ICONERROR | MB_OK);
+            MessageBoxA(g_hwnd, "Could not initialize any video backend.", "SNES Emu",
+                        MB_ICONERROR | MB_OK);
             DestroyWindow(g_hwnd);
             return -1;
         }
         CheckMenuRadio(ID_VIDEO_GDI);
     }
 
-    SnesCore snes;
+    // Dropping a ROM on the exe (or passing one on the command line) is the
+    // quickest way in; the File menu covers the rest.
+    if (lpCmdLine && *lpCmdLine) {
+        std::string path(lpCmdLine);
+        if (path.size() >= 2 && path.front() == '"' && path.back() == '"') {
+            path = path.substr(1, path.size() - 2);
+        }
+        LoadRomPath(path, true);
+    }
+
     LARGE_INTEGER freq{}, lastTime{}, now{};
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&lastTime);
@@ -168,24 +487,28 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
                 running = false;
                 break;
             }
+            if (g_accel && TranslateAcceleratorA(g_hwnd, g_accel, &msg)) continue;
             TranslateMessage(&msg);
             DispatchMessageA(&msg);
         }
         if (!running) break;
 
         QueryPerformanceCounter(&now);
-        const double elapsed = static_cast<double>(now.QuadPart - lastTime.QuadPart) / static_cast<double>(freq.QuadPart);
+        const double elapsed =
+            static_cast<double>(now.QuadPart - lastTime.QuadPart) / static_cast<double>(freq.QuadPart);
         if (elapsed >= targetFrameSec) {
             lastTime = now;
-            snes.RunFrame();
+            g_snes.RunFrame();
             if (g_video) {
-                g_video->Present(snes.GetFramebuffer(), SnesCore::WIDTH, SnesCore::HEIGHT);
+                g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, SnesCore::HEIGHT);
             }
         } else {
             Sleep(1);
         }
     }
 
+    SaveSram();
+    if (g_accel) DestroyAcceleratorTable(g_accel);
     if (g_video) {
         g_video->Shutdown();
         g_video.reset();
