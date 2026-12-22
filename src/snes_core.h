@@ -7,6 +7,7 @@
 #include "bus.h"
 #include "cpu65816.h"
 #include "font6x8.h"
+#include "ppu.h"
 
 // Owns the machine: the 65816 plus its bus, and a stand-in PPU. Without a
 // cartridge it draws an animated test pattern so the video backends can be
@@ -32,6 +33,7 @@ private:
     uint32_t m_frameCounter = 0;
     Bus m_bus;
     Cpu65816 m_cpu;
+    Ppu m_ppu;
     bool m_cartridgeAttached = false;
     std::string m_bannerLine1;
     std::string m_bannerLine2;
@@ -185,7 +187,11 @@ public:
     void RunFrame() {
         if (m_cartridgeAttached) {
             RunCpuFrame();
-            DrawCpuMonitor();
+            if (m_ppu.ForcedBlank() || m_ppu.BgMode() > 1) {
+                DrawCpuMonitor();
+            } else {
+                m_ppu.Render(m_framebuffer.data());
+            }
         } else {
             for (int y = 0; y < HEIGHT; ++y) {
                 for (int x = 0; x < WIDTH; ++x) {
@@ -203,6 +209,11 @@ public:
                          std::vector<uint8_t>* sram) {
         m_bus.Reset();
         m_bus.SetCartridge(rom, bytes, mapping, sram);
+        m_ppu.Reset();
+        m_bus.m_onIoWrite = [this](uint32_t address, uint8_t value) {
+            const uint32_t offset = address & 0xFFFF;
+            if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
+        };
         m_cpu.Reset(m_bus);
         m_cartridgeAttached = true;
     }
@@ -211,6 +222,7 @@ public:
     bool HasCartridge() const { return m_cartridgeAttached; }
     const Cpu65816& Cpu() const { return m_cpu; }
     const Bus& GetBus() const { return m_bus; }
+    const Ppu& GetPpu() const { return m_ppu; }
 
     void SerializeState(std::vector<uint8_t>& out) const {
         out.insert(out.end(), m_bus.Wram(), m_bus.Wram() + Bus::kWramBytes);
