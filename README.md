@@ -97,6 +97,18 @@ context can be created.
 `ROADMAP.md` lists what is still missing (CPU 65816, PPU, APU, DMA/HDMA, input
 polling, extra video backends) split into milestones 0.3.0 through 1.0.0.
 
+The wiki pages live in `wiki/` (`Home.md`, `Roadmap.md`, `_Sidebar.md`,
+`_Footer.md`) and are published with:
+
+```bash
+git clone https://github.com/Dragonfire51/SimpleNES.wiki.git
+cp wiki/*.md SimpleNES.wiki/ && cd SimpleNES.wiki && git add -A \
+    && git commit -m "Publish roadmap" && git push
+```
+
+GitHub only creates the `*.wiki.git` repository after the first page has been
+saved from the web interface, so that first page is a one-time manual step.
+
 ## Tests
 
 - ZIP reader: 12/12 generated cases (stored and deflated entries, all sizes).
