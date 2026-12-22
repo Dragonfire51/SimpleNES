@@ -24,18 +24,23 @@ it does with the cartridge.
 The 65816 and the memory map. This is the phase that makes the emulator execute
 code; nothing is visible until the PPU lands in 0.4.0.
 
-- [ ] `src/bus.h`: 24-bit address bus with the SNES map (WRAM mirrors, I/O
+**Done in 0.3.0.** ExHiROM falls back to HiROM and the SPC7110 mapping is not
+implemented yet (no dumps need it so far). Verified by `tests/cpu_tests.cpp`
+(622 checks) and by `tests/demo.sfc`, a generated image that sets `$2105`, spins
+on `INC $0000` and counts NMIs, shown live on the CPU status screen.
+
+- [x] `src/bus.h`: 24-bit address bus with the SNES map (WRAM mirrors, I/O
       registers at `$2100-$21FF`, `$4200-$43FF`, SRAM, ROM per cartridge mapping).
-- [ ] LoROM, HiROM, ExHiROM and SPC7110-style mapping from the cartridge header.
-- [ ] `src/cpu65816.h`: registers, status flags, emulation and native modes.
-- [ ] Full opcode table (256 opcodes, all addressing modes), including `MVN`,
+- [x] LoROM, HiROM, ExHiROM and SPC7110-style mapping from the cartridge header.
+- [x] `src/cpu65816.h`: registers, status flags, emulation and native modes.
+- [x] Full opcode table (256 opcodes, all addressing modes), including `MVN`,
       `MVP`, `PEA`, `PER`, `XCE`, `WAI`, `STP`.
-- [ ] Interrupts: NMI, IRQ, and the `BRK`/`COP`/`ABORT` vectors.
-- [ ] Cycle-accurate instruction timing (base cycles plus memory and page-cross
+- [x] Interrupts: NMI, IRQ, and the `BRK`/`COP`/`ABORT` vectors.
+- [x] Cycle-accurate instruction timing (base cycles plus memory and page-cross
       penalties), enough for `H/V` counter reads and DMA to behave.
-- [ ] Reset vector fetch and a "rom runs without crashing" smoke test with a
+- [x] Reset vector fetch and a "rom runs without crashing" smoke test with a
       homebrew ROM that only writes to the screen registers.
-- [ ] Serialise CPU registers and bus state into the savestate payload
+- [x] Serialise CPU registers and bus state into the savestate payload
       (`SaveState::kVersion` bump).
 
 ## 0.4.0 "PPU"

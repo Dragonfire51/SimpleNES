@@ -1,0 +1,488 @@
+// Host tests for the 65816 core and the address bus. Build and run with
+// tests/run_tests.sh (g++, no Windows, no libraries).
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include "bus.h"
+#include "cpu65816.h"
+
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+void Report(bool ok, const char* expression, const char* file, int line, const char* detail) {
+    ++g_checks;
+    if (ok) return;
+    ++g_failures;
+    std::printf("FAIL %s:%d  %s%s%s\n", file, line, expression, detail ? "  -> " : "",
+                detail ? detail : "");
+}
+
+#define CHECK(cond) Report((cond), #cond, __FILE__, __LINE__, nullptr)
+#define CHECK_EQ(actual, expected)                                                   \
+    do {                                                                             \
+        const long long a_ = static_cast<long long>(actual);                         \
+        const long long e_ = static_cast<long long>(expected);                       \
+        char buffer_[128];                                                           \
+        std::snprintf(buffer_, sizeof(buffer_), "%s = 0x%llX, expected 0x%llX",      \
+                      #actual, a_, e_);                                              \
+        Report(a_ == e_, #actual " == " #expected, __FILE__, __LINE__, buffer_);     \
+    } while (0)
+
+// A 32 KiB LoROM image used as the test cartridge: code lives at $8000 and the
+// vectors sit at the end of the bank, like a real image.
+struct Fixture {
+    std::vector<uint8_t> rom = std::vector<uint8_t>(0x8000, 0xEA);
+    std::vector<uint8_t> sram = std::vector<uint8_t>(0x2000, 0);
+    Bus bus;
+    Cpu65816 cpu;
+
+    Fixture() {
+        bus.SetCartridge(rom.data(), rom.size(), "LoROM", &sram);
+        cpu.Reset(bus);
+        cpu.PC = 0x8000;
+        cpu.E = true;
+        cpu.P = Cpu65816::FlagI | Cpu65816::FlagM | Cpu65816::FlagX;
+    }
+
+    void Load(const std::vector<uint8_t>& code) {
+        std::fill(rom.begin(), rom.end(), 0xEA);
+        std::memcpy(rom.data(), code.data(), code.size());
+        Vector(0x7FFA, 0x8000);  // NMI, emulation vector
+        Vector(0x7FFC, 0x8000);  // RESET
+        Vector(0x7FFE, 0xC000);  // IRQ/BRK, emulation vector
+        Vector(0x7FEA, 0xE000);  // NMI, native vector
+        Vector(0x7FEE, 0xD000);  // IRQ/BRK, native vector
+        Vector(0x7FE4, 0xB000);  // COP, native vector
+        Vector(0x7FF4, 0xA000);  // COP, emulation vector
+        cpu.PC = 0x8000;
+    }
+
+    void Vector(uint16_t offset, uint16_t address) {
+        rom[offset] = uint8_t(address);
+        rom[offset + 1] = uint8_t(address >> 8);
+    }
+
+    int Run(int instructions) {
+        int cycles = 0;
+        for (int i = 0; i < instructions; ++i) cycles += cpu.Step(bus);
+        return cycles;
+    }
+};
+
+void TestOpcodeTableCoverage() {
+    for (int i = 0; i < 256; ++i) {
+        const char* name = cpu65816::kMnemonics[i];
+        CHECK(name != nullptr && name[0] != '\0');
+        CHECK(static_cast<int>(cpu65816::kOpcodes[i].op) <
+              static_cast<int>(cpu65816::Op::Count));
+    }
+    CHECK_EQ(std::strcmp(cpu65816::kMnemonics[0xEA], "NOP"), 0);
+    CHECK_EQ(std::strcmp(cpu65816::kMnemonics[0x54], "MVN"), 0);
+    CHECK_EQ(cpu65816::kOpcodes[0xBD].cycles, 4);  // LDA abs,X
+    CHECK_EQ(cpu65816::kOpcodes[0x9D].cycles, 5);  // STA abs,X
+}
+
+void TestResetVector() {
+    Fixture f;
+    f.Vector(0x7FFC, 0x8123);
+    f.cpu.Reset(f.bus);
+    CHECK_EQ(f.cpu.PC, 0x8123);
+    CHECK_EQ(f.cpu.E, 1);
+    CHECK_EQ(f.cpu.S, 0x01FF);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagM, Cpu65816::FlagM);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagX, Cpu65816::FlagX);
+    CHECK_EQ(f.cpu.D, 0);
+    CHECK_EQ(f.cpu.PB, 0);
+    CHECK_EQ(f.cpu.DB, 0);
+}
+
+void TestImmediateWidths() {
+    Fixture f;
+    f.Load({0x18, 0xFB,             // CLC / XCE -> native mode
+            0xA9, 0x12,             // LDA #$12 (8-bit)
+            0xA2, 0x34,             // LDX #$34
+            0xC2, 0x20,             // REP #$20 -> 16-bit A
+            0xA9, 0x78, 0x56,       // LDA #$5678
+            0xC2, 0x10,             // REP #$10 -> 16-bit X
+            0xA2, 0xBC, 0x9A});     // LDX #$9ABC
+    f.Run(8);
+    CHECK_EQ(f.cpu.A, 0x5678);
+    CHECK_EQ(f.cpu.X, 0x9ABC);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagM, 0);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagX, 0);
+
+    Fixture g;
+    g.Load({0x18, 0xFB, 0xC2, 0x20, 0xA9, 0x34, 0x12, 0xE2, 0x20, 0xA9, 0x56});
+    g.Run(6);
+    CHECK_EQ(g.cpu.A, 0x0056);
+}
+
+void TestAbsoluteAndDirectPage() {
+    Fixture f;
+    f.Load({0xA9, 0xAB,             // LDA #$AB
+            0x8D, 0x00, 0x03,       // STA $0300
+            0xA9, 0x00,             // LDA #$00
+            0xAD, 0x00, 0x03,       // LDA $0300
+            0x85, 0x10,             // STA $10
+            0xA5, 0x10,             // LDA $10
+            0x74, 0x15});           // STZ $15,X (X = 0)
+    f.Run(7);
+    CHECK_EQ(f.cpu.A, 0xAB);
+    CHECK_EQ(f.bus.Wram()[0x300], 0xAB);
+    CHECK_EQ(f.bus.Wram()[0x10], 0xAB);
+    CHECK_EQ(f.bus.Wram()[0x15], 0x00);
+}
+
+void TestIndexedReadPageCrossCycles() {
+    Fixture f;
+    f.Load({0xBD, 0xFF, 0x04});  // LDA $04FF,X
+    f.cpu.X = 0x0001;
+    f.cpu.P &= uint8_t(~Cpu65816::FlagX);
+    CHECK_EQ(f.cpu.Step(f.bus), 5);  // 4 base + 1 for the page cross
+
+    Fixture g;
+    g.Load({0xBD, 0xFF, 0x04});
+    g.cpu.X = 0;
+    CHECK_EQ(g.cpu.Step(g.bus), 4);
+}
+
+void TestAdcSubFlags() {
+    Fixture f;
+    f.Load({0x18, 0xA9, 0x7F, 0x69, 0x01});  // CLC / LDA #$7F / ADC #$01
+    f.Run(3);
+    CHECK_EQ(f.cpu.A, 0x80);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagV, Cpu65816::FlagV);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagN, Cpu65816::FlagN);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagC, 0);
+
+    Fixture g;
+    g.Load({0x38, 0xA9, 0x10, 0xE9, 0x20});  // SEC / LDA #$10 / SBC #$20
+    g.Run(3);
+    CHECK_EQ(g.cpu.A, 0xF0);
+    CHECK_EQ(g.cpu.P & Cpu65816::FlagC, 0);
+
+    Fixture h;
+    h.Load({0xFB, 0x18, 0xC2, 0x20, 0xA9, 0x34, 0x12, 0x69, 0x11, 0x11});
+    h.Run(5);
+    CHECK_EQ(h.cpu.A, 0x2345);
+
+    Fixture d;
+    d.Load({0xF8, 0x18, 0xA9, 0x19, 0x69, 0x28});  // SED / CLC / LDA #$19 / ADC #$28
+    d.Run(4);
+    CHECK_EQ(d.cpu.A, 0x47);
+}
+
+void TestLogicAndCompare() {
+    Fixture f;
+    f.Load({0xA9, 0xF0, 0x29, 0x3C, 0xC9, 0x30});  // LDA #$F0 / AND #$3C / CMP #$30
+    f.Run(3);
+    CHECK_EQ(f.cpu.A, 0x30);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagC, Cpu65816::FlagC);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagZ, Cpu65816::FlagZ);
+
+    Fixture g;
+    g.Load({0xA9, 0x10, 0xC9, 0x11});
+    g.Run(2);
+    CHECK_EQ(g.cpu.P & Cpu65816::FlagC, 0);
+    CHECK_EQ(g.cpu.P & Cpu65816::FlagN, Cpu65816::FlagN);
+}
+
+void TestBranches() {
+    Fixture f;
+    f.Load({0xA2, 0x00,             // 8000 LDX #$00
+            0xE8,                   // 8002 INX
+            0xE0, 0x05,             // 8003 CPX #$05
+            0xD0, 0xFB,             // 8005 BNE $8002
+            0x80, 0x02,             // 8007 BRA $800B
+            0xA9, 0xFF,             // 8009 LDA #$FF (skipped)
+            0xA9, 0x42});           // 800B LDA #$42
+    f.Run(20);
+    CHECK_EQ(f.cpu.X, 5);
+    CHECK_EQ(f.cpu.A, 0x42);
+}
+
+void TestSubroutines() {
+    Fixture j;
+    j.Load({0x20, 0x0A, 0x80,       // 8000 JSR $800A
+            0xA9, 0x11,             // 8003 LDA #$11
+            0x00, 0x00, 0x00, 0x00, 0x00,
+            0xA9, 0x22,             // 800A LDA #$22
+            0x60});                 // 800C RTS
+    j.Run(4);
+    CHECK_EQ(j.cpu.A, 0x11);
+    CHECK_EQ(j.cpu.S, 0x01FF);
+
+    Fixture k;
+    k.rom.resize(0x10000);
+    k.bus.SetCartridge(k.rom.data(), k.rom.size(), "LoROM", &k.sram);
+    std::fill(k.rom.begin(), k.rom.end(), 0xEA);
+    k.rom[0] = 0x22;  // JSL $818000
+    k.rom[1] = 0x00;
+    k.rom[2] = 0x80;
+    k.rom[3] = 0x81;
+    k.rom[0x8000] = 0xA9;  // LDA #$33
+    k.rom[0x8001] = 0x33;
+    k.rom[0x8002] = 0x6B;  // RTL
+    k.cpu.PC = 0x8000;
+    k.cpu.PB = 0;
+    k.cpu.E = false;
+    k.Run(3);
+    CHECK_EQ(k.cpu.A, 0x33);
+    CHECK_EQ(k.cpu.PB, 0x00);
+    CHECK_EQ(k.cpu.PC, 0x8004);  // RTL returns to the byte after the JSL
+}
+
+void TestStack() {
+    Fixture f;
+    f.Load({0x18, 0xFB,             // CLC / XCE -> native mode
+            0xC2, 0x20,             // REP #$20
+            0xA9, 0x34, 0x12,       // LDA #$1234
+            0x48,                   // PHA
+            0xA9, 0x00, 0x00,       // LDA #$0000
+            0x68});                 // PLA
+    f.Run(7);
+    CHECK_EQ(f.cpu.A, 0x1234);
+    CHECK_EQ(f.cpu.S, 0x01FF);
+
+    Fixture g;
+    g.Load({0xA2, 0x77, 0xDA});  // LDX #$77 / PHX
+    g.Run(2);
+    CHECK_EQ(g.cpu.S, 0x01FE);
+    CHECK_EQ(g.bus.Wram()[0x1FF], 0x77);
+}
+
+void TestIndirect() {
+    Fixture f;
+    f.Load({0xA9, 0x99,             // LDA #$99
+            0x8D, 0x04, 0x03,       // STA $0304
+            0xA9, 0x00,             // LDA #$00
+            0xA0, 0x04,             // LDY #$04
+            0xB1, 0x20});           // LDA ($20),Y
+    f.bus.Write(0x20, 0x00);
+    f.bus.Write(0x21, 0x03);
+    f.Run(5);
+    CHECK_EQ(f.cpu.A, 0x99);
+
+    Fixture g;
+    g.Load({0x6C, 0x20, 0x80});  // JMP ($8020)
+    g.rom[0x20] = 0x00;
+    g.rom[0x21] = 0x90;
+    g.Run(1);
+    CHECK_EQ(g.cpu.PC, 0x9000);
+}
+
+void TestIncDecShift() {
+    Fixture f;
+    f.Load({0x1A, 0x3A, 0x0A});  // INC A / DEC A / ASL A
+    f.Run(3);
+    CHECK_EQ(f.cpu.A, 0);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagZ, Cpu65816::FlagZ);
+
+    Fixture g;
+    g.Load({0xA9, 0xF0, 0x0A});  // LDA #$F0 / ASL A
+    g.Run(2);
+    CHECK_EQ(g.cpu.A, 0xE0);
+    CHECK_EQ(g.cpu.P & Cpu65816::FlagC, Cpu65816::FlagC);
+
+    Fixture h;
+    h.Load({0xA9, 0x01, 0x4A});  // LDA #$01 / LSR A
+    h.Run(2);
+    CHECK_EQ(h.cpu.A, 0x00);
+    CHECK_EQ(h.cpu.P & Cpu65816::FlagC, Cpu65816::FlagC);
+}
+
+void TestMemoryInc() {
+    Fixture f;
+    f.bus.Write(0x0300, 0xFF);
+    f.Load({0xEE, 0x00, 0x03});  // INC $0300
+    f.Run(1);
+    CHECK_EQ(f.bus.Peek(0x0300), 0x00);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagZ, Cpu65816::FlagZ);
+}
+
+void TestBlockMove() {
+    Fixture f;
+    f.Load({0x54, 0x7E, 0x7E});  // MVN $7E,$7E
+    f.cpu.A = 4;
+    f.cpu.X = 0x0100;
+    f.cpu.Y = 0x0200;
+    for (int i = 0; i < 4; ++i) f.bus.Write(0x7E0100 + i, uint8_t(0xA0 + i));
+    f.Run(5);
+    for (int i = 0; i < 4; ++i) CHECK_EQ(f.bus.Peek(0x7E0200 + i), 0xA0 + i);
+    CHECK_EQ(f.cpu.A, 0xFFFF);
+}
+
+void TestBitTsbTrb() {
+    Fixture f;
+    f.bus.Write(0x0300, 0xF0);
+    f.Load({0xA9, 0x0F, 0x0C, 0x00, 0x03});  // LDA #$0F / TSB $0300
+    f.Run(2);
+    CHECK_EQ(f.bus.Peek(0x0300), 0xFF);
+
+    Fixture g;
+    g.bus.Write(0x0300, 0xFF);
+    g.Load({0xA9, 0x0F, 0x1C, 0x00, 0x03});  // LDA #$0F / TRB $0300
+    g.Run(2);
+    CHECK_EQ(g.bus.Peek(0x0300), 0xF0);
+
+    Fixture h;
+    h.bus.Write(0x0300, 0xC0);
+    h.Load({0xA9, 0x01, 0x2C, 0x00, 0x03});  // LDA #$01 / BIT $0300
+    h.Run(2);
+    CHECK_EQ(h.cpu.P & Cpu65816::FlagZ, Cpu65816::FlagZ);
+    CHECK_EQ(h.cpu.P & Cpu65816::FlagN, Cpu65816::FlagN);
+    CHECK_EQ(h.cpu.P & Cpu65816::FlagV, Cpu65816::FlagV);
+}
+
+void TestTransfers() {
+    Fixture f;
+    f.Load({0xA9, 0x80, 0xAA, 0x8A, 0xA8, 0x98, 0xBA});  // TAX / TXA / TAY / TYA / TSX
+    f.Run(6);
+    CHECK_EQ(f.cpu.Y, 0x80);
+    CHECK_EQ(f.cpu.A, 0x80);
+    CHECK_EQ(f.cpu.X, 0xFF);
+}
+
+void TestXceAndNativeMode() {
+    Fixture f;
+    f.Load({0x18, 0xFB});  // CLC / XCE
+    f.Run(2);
+    CHECK_EQ(f.cpu.E, 0);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagC, Cpu65816::FlagC);
+    CHECK_EQ(f.cpu.S, 0x01FF);
+
+    Fixture g;
+    g.Load({0x38, 0xFB});  // SEC / XCE
+    g.cpu.E = false;
+    g.Run(2);
+    CHECK_EQ(g.cpu.E, 1);
+    CHECK_EQ(g.cpu.P & Cpu65816::FlagM, Cpu65816::FlagM);
+}
+
+void TestBrkVector() {
+    Fixture f;
+    f.Load({0x00, 0x00});  // BRK
+    f.Run(1);
+    CHECK_EQ(f.cpu.PC, 0xC000);
+    CHECK_EQ(f.cpu.S, 0x01FC);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagI, Cpu65816::FlagI);
+
+    Fixture g;
+    g.Load({0x00, 0x00});
+    g.cpu.E = false;
+    g.Run(1);
+    CHECK_EQ(g.cpu.PC, 0xD000);
+    CHECK_EQ(g.cpu.S, 0x01FB);
+}
+
+void TestNmi() {
+    Fixture f;
+    f.Load({0xEA, 0xEA, 0xEA});
+    f.cpu.E = false;
+    f.cpu.TriggerNmi();
+    CHECK_EQ(f.cpu.Step(f.bus), 8);
+    CHECK_EQ(f.cpu.PC, 0xE000);
+    CHECK_EQ(f.cpu.PB, 0);
+    CHECK_EQ(f.cpu.S, 0x01FB);
+}
+
+void TestWaiAndStp() {
+    Fixture f;
+    f.Load({0xCB});  // WAI
+    f.Run(1);
+    CHECK_EQ(f.cpu.Waiting(), 1);
+    CHECK_EQ(f.cpu.Step(f.bus), 1);
+
+    Fixture g;
+    g.Load({0xDB});  // STP
+    g.Run(1);
+    CHECK_EQ(g.cpu.Stopped(), 1);
+    CHECK_EQ(g.cpu.Step(g.bus), 1);
+}
+
+void TestBusMapping() {
+    std::vector<uint8_t> rom(0x10000);
+    for (size_t i = 0; i < rom.size(); ++i) rom[i] = uint8_t(i & 0xFF);
+    std::vector<uint8_t> sram(0x2000, 0);
+
+    Bus lo;
+    lo.SetCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    CHECK_EQ(lo.Peek(0x008000), rom[0x0000]);
+    CHECK_EQ(lo.Peek(0x018000), rom[0x8000]);
+    CHECK_EQ(lo.Peek(0x00FFFC), rom[0x7FFC]);
+    CHECK_EQ(lo.MappingType(), Bus::Mapping::LoRom);
+
+    lo.Write(0x001000, 0x5A);
+    CHECK_EQ(lo.Peek(0x001000), 0x5A);
+    CHECK_EQ(lo.Peek(0x7E1000), 0x5A);
+    lo.Write(0x7F4000, 0x77);
+    CHECK_EQ(lo.Peek(0x7F4000), 0x77);
+    CHECK_EQ(lo.Peek(0x7E4000), 0x00);
+
+    lo.Write(0x700000, 0x12);
+    CHECK_EQ(lo.Peek(0x700000), 0x12);
+    CHECK_EQ(lo.Peek(0x700001), 0x00);
+
+    lo.Write(0x2105, 0x09);
+    CHECK_EQ(lo.IoByte(0x2105), 0x09);
+    CHECK_EQ(lo.Peek(0x2105), 0x09);
+
+    Bus hi;
+    hi.SetCartridge(rom.data(), rom.size(), "HiROM", &sram);
+    CHECK_EQ(hi.Peek(0xC00000), rom[0x0000]);
+    CHECK_EQ(hi.Peek(0xC08000), rom[0x8000]);
+    CHECK_EQ(hi.MappingType(), Bus::Mapping::HiRom);
+}
+
+void TestSerialization() {
+    Fixture f;
+    f.cpu.A = 0x1234;
+    f.cpu.X = 0x5678;
+    f.cpu.PC = 0x9ABC;
+    f.cpu.S = 0x01F0;
+    std::vector<uint8_t> blob;
+    f.cpu.Serialize(blob);
+    CHECK_EQ(blob.size(), Cpu65816::kSerializedBytes);
+
+    Cpu65816 copy;
+    CHECK(copy.Deserialize(blob.data(), blob.size()));
+    CHECK_EQ(copy.A, 0x1234);
+    CHECK_EQ(copy.X, 0x5678);
+    CHECK_EQ(copy.PC, 0x9ABC);
+    CHECK_EQ(copy.S, 0x01F0);
+    CHECK_EQ(copy.E, 1);
+}
+
+}  // namespace
+
+int main() {
+    TestOpcodeTableCoverage();
+    TestResetVector();
+    TestImmediateWidths();
+    TestAbsoluteAndDirectPage();
+    TestIndexedReadPageCrossCycles();
+    TestAdcSubFlags();
+    TestLogicAndCompare();
+    TestBranches();
+    TestSubroutines();
+    TestStack();
+    TestIndirect();
+    TestIncDecShift();
+    TestMemoryInc();
+    TestBlockMove();
+    TestBitTsbTrb();
+    TestTransfers();
+    TestXceAndNativeMode();
+    TestBrkVector();
+    TestNmi();
+    TestWaiAndStp();
+    TestBusMapping();
+    TestSerialization();
+
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

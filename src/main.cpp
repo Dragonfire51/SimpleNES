@@ -126,6 +126,8 @@ void LoadRomPath(const std::string& path, bool showErrors) {
 
     g_snes.SetFrameCounter(0);
     LoadSram();
+    g_snes.AttachCartridge(g_rom.Data().data(), g_rom.Data().size(), g_rom.Mapping(),
+                           &g_rom.Sram());
     RefreshBanner();
     UpdateTitle();
     g_snes.ShowMessage("Loaded: " + g_rom.Title());

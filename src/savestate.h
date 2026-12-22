@@ -9,13 +9,13 @@
 #include "cartridge.h"
 #include "snes_core.h"
 
-// Savestate files: a small header that ties the file to one ROM plus the core
-// state. The core has no CPU yet, so the payload is the frame counter and SRAM;
-// the format is versioned so new fields can be appended later.
+// Savestate files: a small header that ties the file to one ROM, then SRAM and
+// the machine state (WRAM plus the 65816 registers). Version 1 files (payload:
+// frame counter and SRAM only) still load; everything written now is version 2.
 class SaveState {
 public:
     static constexpr uint32_t kMagic = 0x53534E53u;  // 'SNSS'
-    static constexpr uint32_t kVersion = 1;
+    static constexpr uint32_t kVersion = 2;
     static constexpr int kSlotCount = 10;
 
     struct Header {
@@ -42,10 +42,14 @@ public:
             return false;
         }
 
+        std::vector<uint8_t> state;
+        core.SerializeState(state);
+
         bool ok = std::fwrite(&header, sizeof(header), 1, file) == 1;
         if (ok && !rom.Sram().empty()) {
             ok = std::fwrite(rom.Sram().data(), 1, rom.Sram().size(), file) == rom.Sram().size();
         }
+        if (ok) ok = std::fwrite(state.data(), 1, state.size(), file) == state.size();
         std::fclose(file);
 
         if (!ok) {
@@ -75,7 +79,7 @@ public:
             SetError(error, "Not a SimpleSNES state file.");
             return false;
         }
-        if (header.version != kVersion) {
+        if (header.version != kVersion && header.version != 1) {
             std::fclose(file);
             SetError(error, "Unsupported state version.");
             return false;
@@ -92,10 +96,30 @@ public:
             SetError(error, "State file is truncated.");
             return false;
         }
+
+        std::vector<uint8_t> state;
+        if (header.version >= 2) {
+            const long position = std::ftell(file);
+            std::fseek(file, 0, SEEK_END);
+            const long end = std::ftell(file);
+            std::fseek(file, position, SEEK_SET);
+            if (end > position) {
+                state.resize(size_t(end - position));
+                if (std::fread(state.data(), 1, state.size(), file) != state.size()) {
+                    std::fclose(file);
+                    SetError(error, "State file is truncated.");
+                    return false;
+                }
+            }
+        }
         std::fclose(file);
 
         if (!sram.empty()) rom.Sram() = std::move(sram);
         core.SetFrameCounter(header.frameCounter);
+        if (!state.empty() && !core.DeserializeState(state.data(), state.size())) {
+            SetError(error, "State payload is not valid.");
+            return false;
+        }
         return true;
     }
 
