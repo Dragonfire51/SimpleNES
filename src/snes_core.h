@@ -199,11 +199,28 @@ public:
     // 262 lines * 1364 master cycles / 6 = ~59.5k CPU cycles per 60 Hz frame.
     static constexpr int kCpuCyclesPerFrame = 59561;
 
+    // One-line diagnostic strip: what the PPU is being told to draw and where the
+    // CPU is. Keeps the picture visible while a game misbehaves.
+    void DrawDebugStrip() {
+        uint32_t used = 0;
+        for (uint32_t i = 0; i < Ppu::kVramBytes; ++i) {
+            if (m_ppu.vram[i] != 0) ++used;
+        }
+        char line[128];
+        std::snprintf(line, sizeof(line), "M%d TM%02X TS%02X SC%02X NBA%02X VRAM%05u PC%02X:%04X %s",
+                      m_ppu.BgMode(), m_bus.IoByte(0x212C), m_bus.IoByte(0x212D),
+                      m_bus.IoByte(0x2107), m_bus.IoByte(0x210B), used,
+                      m_cpu.PB, m_cpu.PC, m_apu.Ready() ? "APU-OK" : "APU-WAIT");
+        DrawFilled(0, HEIGHT - 11, WIDTH, 11, 0x101820);
+        DrawText(2, HEIGHT - 10, line, 0x90E0FF);
+    }
+
     void RunFrame() {
         if (m_cartridgeAttached) {
             RunCpuFrame();
             m_ppu.Render(m_framebuffer.data());
             if (m_ppu.ForcedBlank()) DrawBlankHint();
+            DrawDebugStrip();
         } else {
             for (int y = 0; y < HEIGHT; ++y) {
                 for (int x = 0; x < WIDTH; ++x) {
