@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.4.4"
+#define EMU_VERSION "0.4.5"
 #define EMU_CODENAME "Picture"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.4.5", "Diagnostic strip: BGMODE, TM/TS, BG1SC, BG12NBA, VRAM use, PC and APU state."},
     {"0.4.4", "Version number and changelog now track every change."},
     {"0.4.3", "PPU: VMDATAH writes only the high byte, VMAIN word access, colour math bits."},
     {"0.4.3", "DMA modes 0-7 address the B bus like the hardware."},
