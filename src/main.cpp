@@ -322,6 +322,29 @@ void CheckMenuRadio(UINT_PTR id) {
     CheckMenuRadioItem(videoMenu, ID_VIDEO_GDI, ID_VIDEO_VK, static_cast<UINT>(id), MF_BYCOMMAND);
 }
 
+namespace {
+// SNES pad bits as $4218/$4219 expose them.
+uint16_t g_buttons = 0;
+
+uint16_t ButtonForVk(WPARAM vk) {
+    switch (vk) {
+        case 'Z': return 0x0080;          // B
+        case 'A': return 0x0040;          // Y
+        case VK_BACK: return 0x0020;      // Select
+        case VK_RETURN: return 0x0010;    // Start
+        case VK_UP: return 0x0008;
+        case VK_DOWN: return 0x0004;
+        case VK_LEFT: return 0x0002;
+        case VK_RIGHT: return 0x0001;
+        case 'X': return 0x8000;          // A
+        case 'S': return 0x4000;          // X
+        case 'Q': return 0x2000;          // L
+        case 'W': return 0x1000;          // R
+        default: return 0;
+    }
+}
+}  // namespace
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_SIZE:
@@ -334,6 +357,26 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         // erasing and skipping it removes the grey flash on resize.
         case WM_ERASEBKGND:
             return 1;
+
+        case WM_KEYDOWN: {
+            const uint16_t bit = ButtonForVk(wParam);
+            if (bit) {
+                g_buttons = uint16_t(g_buttons | bit);
+                g_snes.SetButtons(g_buttons);
+                return 0;
+            }
+            break;
+        }
+
+        case WM_KEYUP: {
+            const uint16_t bit = ButtonForVk(wParam);
+            if (bit) {
+                g_buttons = uint16_t(g_buttons & ~bit);
+                g_snes.SetButtons(g_buttons);
+                return 0;
+            }
+            break;
+        }
 
         case WM_CLOSE:
             SaveSram();
