@@ -1,14 +1,18 @@
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
+#include "bus.h"
+#include "cpu65816.h"
 #include "font6x8.h"
 
-// Stand-in for the real SNES PPU: produces an animated 256x224 test pattern so
-// the video backends can be brought up and compared before the CPU/PPU exist.
-// It also owns the on-screen display (banner + transient messages) because the
-// OSD has to live in the framebuffer to show up on every backend.
+// Owns the machine: the 65816 plus its bus, and a stand-in PPU. Without a
+// cartridge it draws an animated test pattern so the video backends can be
+// compared. With one loaded it runs the real CPU and shows a status screen,
+// since the PPU (0.4.0) does not exist yet. The on-screen display lives in the
+// framebuffer so it shows up on every video backend.
 class SnesCore {
 public:
     static constexpr int WIDTH = 256;
@@ -26,6 +30,9 @@ private:
 
     std::vector<uint32_t> m_framebuffer;
     uint32_t m_frameCounter = 0;
+    Bus m_bus;
+    Cpu65816 m_cpu;
+    bool m_cartridgeAttached = false;
     std::string m_bannerLine1;
     std::string m_bannerLine2;
     std::string m_message;
@@ -92,6 +99,63 @@ private:
         }
     }
 
+    void RunCpuFrame() {
+        m_bus.SetVblankFlag(true);
+        if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
+        int budget = kCpuCyclesPerFrame;
+        while (budget > 0) budget -= m_cpu.Step(m_bus);
+        m_bus.SetVblankFlag(false);
+    }
+
+    void DrawCpuMonitor() {
+        for (int y = 0; y < HEIGHT; ++y) {
+            const uint32_t shade = uint32_t(12 + y / 12);
+            for (int x = 0; x < WIDTH; ++x) {
+                m_framebuffer[y * WIDTH + x] = (shade << 16) | (shade << 8) | (shade + 24);
+            }
+        }
+        char flags[9];
+        const char* names = "NVMXDIZC";
+        for (int i = 0; i < 8; ++i) {
+            flags[i] = (m_cpu.P & (0x80 >> i)) ? names[i] : '-';
+        }
+        flags[8] = 0;
+
+        char line[64];
+        DrawText(6, 26, std::string("65816 ") + m_cpu.LastMnemonic(), 0x7FE8FF);
+        std::snprintf(line, sizeof(line), "PC %02X:%04X   DB %02X", m_cpu.PB, m_cpu.PC, m_cpu.DB);
+        DrawText(6, 40, line, 0xFFFFFF);
+        std::snprintf(line, sizeof(line), "A %04X  X %04X", m_cpu.A, m_cpu.X);
+        DrawText(6, 52, line, 0xC8FFC8);
+        std::snprintf(line, sizeof(line), "Y %04X  S %04X", m_cpu.Y, m_cpu.S);
+        DrawText(6, 64, line, 0xC8FFC8);
+        std::snprintf(line, sizeof(line), "D %04X  P %02X %s", m_cpu.D, m_cpu.P, flags);
+        DrawText(6, 76, line, 0xFFE08C);
+        std::snprintf(line, sizeof(line), "MODE %s  CYC %011llu", m_cpu.E ? "EMU" : "NATIVE",
+                      static_cast<unsigned long long>(m_cpu.TotalCycles()));
+        DrawText(6, 88, line, 0xFFE08C);
+        std::snprintf(line, sizeof(line), "BGMODE %02X  IO WRITES %llu", m_bus.IoByte(0x2105),
+                      static_cast<unsigned long long>(m_bus.IoWrites()));
+        DrawText(6, 100, line, 0xA8C8FF);
+
+        const char* state = m_cpu.Stopped() ? "STOPPED" : (m_cpu.Waiting() ? "WAITING" : "RUNNING");
+        DrawText(6, 118, std::string("STATE ") + state, 0xFFFFFF);
+        DrawFilled(6, 130, 244, 1, 0x335577);
+        DrawText(6, 138, "NO PPU YET: THIS IS THE CPU", 0x9FB8D0);
+        DrawText(6, 150, "STATUS SCREEN, NOT A FRAME.", 0x9FB8D0);
+        std::snprintf(line, sizeof(line), "WRAM %02X %02X  (LOOP, NMI)",
+                      m_bus.Peek(0x0000), m_bus.Peek(0x0001));
+        DrawText(6, 168, line, 0x8FA8C0);
+    }
+
+    void DrawFilled(int x, int y, int w, int h, uint32_t color) {
+        for (int row = y; row < y + h && row < HEIGHT; ++row) {
+            for (int col = x; col < x + w && col < WIDTH; ++col) {
+                if (row >= 0 && col >= 0) m_framebuffer[row * WIDTH + col] = color;
+            }
+        }
+    }
+
     void DrawBanner() {
         if (m_bannerLine1.empty()) return;
         FillRect(0, 0, WIDTH, 20, 0x101010);
@@ -115,16 +179,54 @@ private:
 public:
     SnesCore() : m_framebuffer(WIDTH * HEIGHT, 0) {}
 
+    // 262 lines * 1364 master cycles / 6 = ~59.5k CPU cycles per 60 Hz frame.
+    static constexpr int kCpuCyclesPerFrame = 59561;
+
     void RunFrame() {
-        for (int y = 0; y < HEIGHT; ++y) {
-            for (int x = 0; x < WIDTH; ++x) {
-                m_framebuffer[y * WIDTH + x] = SamplePattern(x, y);
+        if (m_cartridgeAttached) {
+            RunCpuFrame();
+            DrawCpuMonitor();
+        } else {
+            for (int y = 0; y < HEIGHT; ++y) {
+                for (int x = 0; x < WIDTH; ++x) {
+                    m_framebuffer[y * WIDTH + x] = SamplePattern(x, y);
+                }
             }
         }
         DrawBanner();
         DrawMessage();
         ++m_frameCounter;
         if (m_messageFrames > 0) --m_messageFrames;
+    }
+
+    void AttachCartridge(const uint8_t* rom, size_t bytes, const std::string& mapping,
+                         std::vector<uint8_t>* sram) {
+        m_bus.Reset();
+        m_bus.SetCartridge(rom, bytes, mapping, sram);
+        m_cpu.Reset(m_bus);
+        m_cartridgeAttached = true;
+    }
+
+    void ResetCpu() { m_cpu.Reset(m_bus); }
+    bool HasCartridge() const { return m_cartridgeAttached; }
+    const Cpu65816& Cpu() const { return m_cpu; }
+    const Bus& GetBus() const { return m_bus; }
+
+    void SerializeState(std::vector<uint8_t>& out) const {
+        out.insert(out.end(), m_bus.Wram(), m_bus.Wram() + Bus::kWramBytes);
+        m_cpu.Serialize(out);
+        out.push_back(m_cartridgeAttached ? 1 : 0);
+    }
+
+    bool DeserializeState(const uint8_t* data, size_t size) {
+        const size_t needed = Bus::kWramBytes + Cpu65816::kSerializedBytes + 1;
+        if (size < needed) return false;
+        std::memcpy(m_bus.Wram(), data, Bus::kWramBytes);
+        size_t offset = Bus::kWramBytes;
+        if (!m_cpu.Deserialize(data + offset, size - offset)) return false;
+        offset += Cpu65816::kSerializedBytes;
+        m_cartridgeAttached = data[offset] != 0;
+        return true;
     }
 
     const uint32_t* GetFramebuffer() const { return m_framebuffer.data(); }

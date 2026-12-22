@@ -1,0 +1,223 @@
+#pragma once
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "cartridge.h"
+
+// 65816 address bus: 24 bits, WRAM mirrors, the I/O window, SRAM and the ROM
+// mapping. No Windows headers here: the bus and the CPU are testable on the
+// host with tests/cpu_tests.cpp.
+class Bus {
+public:
+    static constexpr uint32_t kWramBytes = 0x20000;  // 128 KiB, banks $7E-$7F
+    static constexpr uint32_t kSramBytes = 128u * 1024u;
+    static constexpr uint32_t kIoWindow = 0x4000;  // $2000-$5FFF register file
+
+    enum class Mapping { LoRom, HiRom, ExHiRom };
+
+    Bus() { Reset(); }
+
+    // The cartridge only supplies the ROM image, SRAM and the header mapping;
+    // the bus keeps no pointer, so the ROM can be swapped between loads.
+    void SetCartridge(const uint8_t* rom, size_t romBytes, const std::string& mapping,
+                      std::vector<uint8_t>* sram) {
+        m_rom = rom;
+        m_romBytes = rom ? romBytes : 0;
+        m_sram = sram;
+        m_mapping = Mapping::HiRom;
+        if (mapping.find("LoROM") != std::string::npos) m_mapping = Mapping::LoRom;
+        if (mapping.find("ExHiROM") != std::string::npos) m_mapping = Mapping::ExHiRom;
+        m_sramMask = 0;
+        if (m_sram && !m_sram->empty()) {
+            size_t bytes = m_sram->size();
+            m_sramMask = bytes - 1;
+            if (bytes & (bytes - 1)) m_sramMask = 0x1FFF;  // non power of two: keep it sane
+        }
+    }
+
+    void Reset() {
+        std::memset(m_wram, 0, sizeof(m_wram));
+        std::memset(m_io, 0, sizeof(m_io));
+        m_openBus = 0;
+        m_ioWrites = 0;
+    }
+
+    uint8_t Read(uint32_t address) {
+        const uint8_t value = Peek(address);
+        m_openBus = value;
+        return value;
+    }
+
+    void Write(uint32_t address, uint8_t value) {
+        m_openBus = value;
+        address &= 0xFFFFFF;
+        const uint8_t bank = static_cast<uint8_t>(address >> 16);
+        const uint16_t offset = static_cast<uint16_t>(address);
+
+        if (bank == 0x7E || bank == 0x7F) {
+            m_wram[((bank & 1) << 16) | offset] = value;
+            return;
+        }
+        if (bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF)) {
+            if (offset < 0x2000) {
+                m_wram[offset & 0x1FFF] = value;
+                return;
+            }
+            if (offset < 0x6000) {
+                WriteIo(address, value);
+                return;
+            }
+        }
+        WriteSram(address, value);  // ROM and unmapped areas ignore writes
+    }
+
+    uint8_t Peek(uint32_t address) const {
+        address &= 0xFFFFFF;
+        const uint8_t bank = static_cast<uint8_t>(address >> 16);
+        const uint16_t offset = static_cast<uint16_t>(address);
+
+        if (bank == 0x7E || bank == 0x7F) return m_wram[((bank & 1) << 16) | offset];
+
+        if ((bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF))) {
+            if (offset < 0x2000) return m_wram[offset & 0x1FFF];
+            if (offset < 0x6000) return ReadIo(address);
+            if (offset < 0x8000) {
+                const uint8_t sram = ReadSram(address);
+                if (sram || HasSram(address)) return sram;
+                return RomByte(LoRomOffset(bank, offset));
+            }
+            return RomByte(UpperOffset(bank, offset));
+        }
+
+        if (bank >= 0x70 && bank <= 0x7D) {
+            if (offset < 0x8000) {
+                const uint8_t sram = ReadSram(address);
+                if (sram || HasSram(address)) return sram;
+                return m_openBus;
+            }
+            return RomByte(UpperOffset(bank, offset));
+        }
+
+        if (bank >= 0xF0 && bank <= 0xFD) {
+            if (offset < 0x8000) {
+                const uint8_t sram = ReadSram(address);
+                if (sram || HasSram(address)) return sram;
+                return m_openBus;
+            }
+            return RomByte(UpperOffset(bank, offset));
+        }
+
+        return RomByte(UpperOffset(bank, offset));
+    }
+
+    uint8_t OpenBus() const { return m_openBus; }
+    uint8_t* Wram() { return m_wram; }
+    const uint8_t* Wram() const { return m_wram; }
+    Mapping MappingType() const { return m_mapping; }
+    bool HasRom() const { return m_rom && m_romBytes > 0; }
+    size_t RomBytes() const { return m_romBytes; }
+
+    // I/O register file ($2000-$5FFF). The PPU/APU milestones read it from here.
+    uint8_t IoByte(uint32_t address) const { return m_io[address & (kIoWindow - 1)]; }
+    void SetIoByte(uint32_t address, uint8_t value) { m_io[address & (kIoWindow - 1)] = value; }
+    uint64_t IoWrites() const { return m_ioWrites; }
+
+    // $4210/$4211/$4212 status the shell raises once per frame (no PPU yet).
+    void SetVblankFlag(bool on) { m_vblank = on; }
+    bool VblankFlag() const { return m_vblank; }
+
+private:
+    uint8_t m_wram[kWramBytes];
+    uint8_t m_io[kIoWindow];
+    const uint8_t* m_rom = nullptr;
+    size_t m_romBytes = 0;
+    std::vector<uint8_t>* m_sram = nullptr;
+    size_t m_sramMask = 0;
+    Mapping m_mapping = Mapping::LoRom;
+    uint8_t m_openBus = 0;
+    uint64_t m_ioWrites = 0;
+    bool m_vblank = false;
+
+    size_t LoRomOffset(uint8_t bank, uint16_t offset) const {
+        return (static_cast<size_t>(bank & 0x7F) << 15) | (offset & 0x7FFF);
+    }
+
+    size_t UpperOffset(uint8_t bank, uint16_t offset) const {
+        if (m_mapping == Mapping::LoRom) {
+            if (bank >= 0xFE) return static_cast<size_t>(0x7E000) | (offset & 0x7FFF);
+            if (bank >= 0x80) return (static_cast<size_t>(bank & 0x3F) << 15) | (offset & 0x7FFF);
+            return (static_cast<size_t>(bank & 0x3F) << 15) | (offset & 0x7FFF);
+        }
+        // HiROM and ExHiROM: whole 64 KiB banks.
+        return (static_cast<size_t>(bank & 0x3F) << 16) | offset;
+    }
+
+    uint8_t RomByte(size_t offset) const {
+        if (!m_rom || m_romBytes == 0) return m_openBus;
+        return m_rom[offset % m_romBytes];
+    }
+
+    bool HasSram(uint32_t address) const {
+        const uint8_t bank = static_cast<uint8_t>(address >> 16);
+        if (!m_sram || m_sram->empty()) return false;
+        if ((address & 0xFFFF) >= 0x8000) return false;
+        if (bank >= 0x70 && bank <= 0x7F) return true;
+        if (bank >= 0xF0) return true;
+        if (bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF)) return (address & 0xFFFF) >= 0x6000;
+        return m_mapping != Mapping::HiRom;
+    }
+
+    size_t SramOffset(uint32_t address) const {
+        const uint8_t bank = static_cast<uint8_t>(address >> 16);
+        size_t offset;
+        if (bank >= 0x70 && bank <= 0x7D) {
+            offset = static_cast<size_t>(bank & 0x0F) * 0x8000 + (address & 0x7FFF);
+        } else if (bank >= 0xF0 && bank <= 0xFD) {
+            offset = static_cast<size_t>(bank & 0x0F) * 0x8000 + (address & 0x7FFF);
+        } else {
+            offset = address & 0x7FFF;
+        }
+        return offset & m_sramMask;
+    }
+
+    uint8_t ReadSram(uint32_t address) const {
+        if (!HasSram(address)) return 0;
+        return (*m_sram)[SramOffset(address)];
+    }
+
+    bool WriteSram(uint32_t address, uint8_t value) {
+        if (!HasSram(address)) return false;
+        (*m_sram)[SramOffset(address)] = value;
+        return true;
+    }
+
+    uint8_t ReadIo(uint32_t address) const {
+        const uint16_t offset = static_cast<uint16_t>(address) & 0x001F;
+        switch (offset) {
+            case 0x10:  // $4210 RDNMI
+                return m_vblank ? 0x82 : 0x02;
+            case 0x12:  // $4212 HVBJOY
+                return m_vblank ? 0x81 : 0x01;
+            case 0x16:  // $4016 JOY1: no pad polling yet
+            case 0x17:
+                return 0;
+            default:
+                break;
+        }
+        return m_io[address & (kIoWindow - 1)];
+    }
+
+    void WriteIo(uint32_t address, uint8_t value) {
+        // One register file for $2000-$5FFF, indexed by address & 0x3FFF, so the
+        // $21xx PPU, $4016 pad and $42xx CPU blocks keep separate cells.
+        m_io[address & (kIoWindow - 1)] = value;
+        ++m_ioWrites;
+        if (m_onIoWrite) m_onIoWrite(address, value);
+    }
+
+public:
+    std::function<void(uint32_t, uint8_t)> m_onIoWrite;
+};

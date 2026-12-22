@@ -3,8 +3,8 @@
 // Single source of truth for the version shown in the title bar and in
 // Help > About. Bump EMU_VERSION, EMU_CODENAME and add the matching changelog
 // entries when cutting a release.
-#define EMU_VERSION "0.2.0"
-#define EMU_CODENAME "Cartridge"
+#define EMU_VERSION "0.3.0"
+#define EMU_CODENAME "Bus and CPU"
 
 namespace version {
 
@@ -14,6 +14,13 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.3.0", "65816 core: all 256 opcodes, every addressing mode, emulation and native modes."},
+    {"0.3.0", "Address bus: 128 KiB WRAM with mirrors, SRAM, I/O register file, LoROM and HiROM."},
+    {"0.3.0", "NMI/IRQ/BRK/COP vectoring, WAI and STP, and cycle counts per instruction."},
+    {"0.3.0", "Loading a ROM now runs its code; the screen shows a CPU status panel until the PPU exists."},
+    {"0.3.0", "Savestates (version 2) store WRAM and the CPU registers; version 1 files still load."},
+    {"0.3.0", "Host test suite: 622 checks over the bus and the CPU, no Windows needed (tests/run_tests.sh)."},
+    {"0.3.0", "The opcode table is generated from a public reference by tools/gen_opcodes.py."},
     {"0.2.0", "File > Open ROM loads .smc/.sfc/.fig/.swc/.bin images and ROMs inside .zip archives."},
     {"0.2.0", "Ten savestate slots per ROM: File > Save/Load State, Ctrl+F1..F10 saves, Shift+F1..F10 loads."},
     {"0.2.0", "Audio menu with sample rate up to 48 kHz and volume from 0% to 200% in 50% steps."},
@@ -32,7 +39,8 @@ inline constexpr ChangelogEntry kChangelog[] = {
 };
 
 inline constexpr const char* kPending[] = {
-    "CPU/PPU core (the video output is still a test pattern)",
+    "PPU core (the video output is still a status screen or a test pattern)",
+    "APU (audio output is not wired yet)",
     "DirectDraw",
     "Direct3D 11",
     "Vulkan",

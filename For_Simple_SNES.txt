@@ -1,0 +1,406 @@
+Aquí tienes la estructura mínima de proyecto y el código base completo en C++17, listo para compilar con MinGW-w64 o MSVC sin usar ninguna librería externa (solo la API nativa de Windows y OpenGL).
+
+1. Estructura mínima de archivos
+
+Mostrar el código
+Descargar diagrama en formato SVG
+
+2. Código base en C++
+
+
+src/video_backend.h
+
+Define el contrato único para todos los motores gráficos. Usar formato XRGB8888 (0x00RRGGBB en little-endian, es decir, bytes B, G, R, X en memoria) coincide de forma nativa con BITMAPINFO de GDI, GL_BGRA en OpenGL y DXGI_FORMAT_B8G8R8A8_UNORM en Direct3D/Vulkan, evitando conversiones de color por CPU.
+cpp
+#pragma once
+#include <windows.h>
+#include <cstdint>
+
+class IVideoBackend {
+public:
+    virtual ~IVideoBackend() = default;
+    virtual bool Init(HWND hwnd, int texWidth, int texHeight) = 0;
+    virtual void Present(const uint32_t* framebuffer, int texWidth, int texHeight) = 0;
+    virtual void Resize(int clientWidth, int clientHeight) = 0;
+    virtual void Shutdown() = 0;
+    virtual const char* GetName() const = 0;
+};
+Usa el código con precaución.
+
+src/video_gdi.h
+
+Implementación minimalista y sin aceleración por hardware; ideal como fallback y para depurar.
+cpp
+#pragma once
+#include "video_backend.h"
+
+class VideoGDI final : public IVideoBackend {
+    HWND m_hwnd = nullptr;
+    BITMAPINFO m_bmi{};
+    int m_clientW = 256;
+    int m_clientH = 224;
+
+public:
+    bool Init(HWND hwnd, int texWidth, int texHeight) override {
+        m_hwnd = hwnd;
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        Resize(rc.right - rc.left, rc.bottom - rc.top);
+
+        ZeroMemory(&m_bmi, sizeof(m_bmi));
+        m_bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        m_bmi.bmiHeader.biWidth = texWidth;
+        m_bmi.bmiHeader.biHeight = -texHeight; // Negativo = origen arriba-izquierda
+        m_bmi.bmiHeader.biPlanes = 1;
+        m_bmi.bmiHeader.biBitCount = 32;
+        m_bmi.bmiHeader.biCompression = BI_RGB;
+        return true;
+    }
+
+    void Present(const uint32_t* framebuffer, int texWidth, int texHeight) override {
+        if (!m_hwnd || !framebuffer) return;
+        m_bmi.bmiHeader.biWidth = texWidth;
+        m_bmi.bmiHeader.biHeight = -texHeight;
+
+        HDC hdc = GetDC(m_hwnd);
+        StretchDIBits(
+            hdc,
+            0, 0, m_clientW, m_clientH,
+            0, 0, texWidth, texHeight,
+            framebuffer,
+            &m_bmi,
+            DIB_RGB_COLORS,
+            SRCCOPY
+        );
+        ReleaseDC(m_hwnd, hdc);
+    }
+
+    void Resize(int clientWidth, int clientHeight) override {
+        m_clientW = clientWidth > 0 ? clientWidth : 1;
+        m_clientH = clientHeight > 0 ? clientHeight : 1;
+    }
+
+    void Shutdown() override {
+        m_hwnd = nullptr;
+    }
+
+    const char* GetName() const override { return "GDI"; }
+};
+Usa el código con precaución.
+
+src/video_opengl.h
+
+Usa opengl32.lib estándar de Windows (OpenGL 1.1) sin necesidad de cargar extensiones ni GLAD/GLEW. El escalado nearest-neighbor (GL_NEAREST) mantiene los píxeles de SNES nítidos.
+cpp
+#pragma once
+#include "video_backend.h"
+#include <gl/GL.h>
+
+#ifndef GL_BGRA
+#define GL_BGRA 0x80E1
+#endif
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
+
+class VideoOpenGL final : public IVideoBackend {
+    HWND m_hwnd = nullptr;
+    HDC m_hdc = nullptr;
+    HGLRC m_hglrc = nullptr;
+    GLuint m_texId = 0;
+    int m_texW = 0;
+    int m_texH = 0;
+
+public:
+    bool Init(HWND hwnd, int texWidth, int texHeight) override {
+        m_hwnd = hwnd;
+        m_hdc = GetDC(hwnd);
+
+        PIXELFORMATDESCRIPTOR pfd{};
+        pfd.nSize = sizeof(pfd);
+        pfd.nVersion = 1;
+        pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+        pfd.iPixelType = PFD_TYPE_RGBA;
+        pfd.cColorBits = 32;
+        pfd.iLayerType = PFD_MAIN_PLANE;
+
+        int pf = ChoosePixelFormat(m_hdc, &pfd);
+        if (!pf || !SetPixelFormat(m_hdc, pf, &pfd)) return false;
+
+        m_hglrc = wglCreateContext(m_hdc);
+        if (!m_hglrc || !wglMakeCurrent(m_hdc, m_hglrc)) return false;
+
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_TEXTURE_2D);
+
+        glGenTextures(1, &m_texId);
+        glBindTexture(GL_TEXTURE_2D, m_texId);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        m_texW = texWidth;
+        m_texH = texHeight;
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, m_texW, m_texH, 0, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        Resize(rc.right - rc.left, rc.bottom - rc.top);
+        return true;
+    }
+
+    void Present(const uint32_t* framebuffer, int texWidth, int texHeight) override {
+        if (!m_hglrc || !framebuffer) return;
+        wglMakeCurrent(m_hdc, m_hglrc);
+        glBindTexture(GL_TEXTURE_2D, m_texId);
+
+        if (texWidth != m_texW || texHeight != m_texH) {
+            m_texW = texWidth;
+            m_texH = texHeight;
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, m_texW, m_texH, 0, GL_BGRA, GL_UNSIGNED_BYTE, framebuffer);
+        } else {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, m_texW, m_texH, GL_BGRA, GL_UNSIGNED_BYTE, framebuffer);
+        }
+
+        glBegin(GL_QUADS);
+            glTexCoord2f(0.0f, 1.0f); glVertex2f(-1.0f, -1.0f);
+            glTexCoord2f(1.0f, 1.0f); glVertex2f( 1.0f, -1.0f);
+            glTexCoord2f(1.0f, 0.0f); glVertex2f( 1.0f,  1.0f);
+            glTexCoord2f(0.0f, 0.0f); glVertex2f(-1.0f,  1.0f);
+        glEnd();
+
+        SwapBuffers(m_hdc);
+    }
+
+    void Resize(int clientWidth, int clientHeight) override {
+        if (!m_hglrc) return;
+        wglMakeCurrent(m_hdc, m_hglrc);
+        glViewport(0, 0, clientWidth > 0 ? clientWidth : 1, clientHeight > 0 ? clientHeight : 1);
+    }
+
+    void Shutdown() override {
+        if (m_hglrc) {
+            wglMakeCurrent(nullptr, nullptr);
+            if (m_texId) glDeleteTextures(1, &m_texId);
+            wglDeleteContext(m_hglrc);
+            m_hglrc = nullptr;
+        }
+        if (m_hwnd && m_hdc) {
+            ReleaseDC(m_hwnd, m_hdc);
+            m_hdc = nullptr;
+        }
+        m_texId = 0;
+    }
+
+    const char* GetName() const override { return "OpenGL"; }
+};
+Usa el código con precaución.
+
+src/snes_core.h
+
+Simula el framebuffer de SNES (256x224) con un patrón animado para probar los backends antes de conectar la CPU/PPU.
+cpp
+#pragma once
+#include <cstdint>
+#include <vector>
+
+class SnesCore {
+public:
+    static constexpr int WIDTH = 256;
+    static constexpr int HEIGHT = 224;
+
+private:
+    std::vector<uint32_t> m_framebuffer;
+    uint32_t m_frameCounter = 0;
+
+public:
+    SnesCore() : m_framebuffer(WIDTH * HEIGHT, 0) {}
+
+    void RunFrame() {
+        for (int y = 0; y < HEIGHT; ++y) {
+            for (int x = 0; x < WIDTH; ++x) {
+                uint8_t r = static_cast<uint8_t>((x + m_frameCounter) & 0xFF);
+                uint8_t g = static_cast<uint8_t>((y + m_frameCounter) & 0xFF);
+                uint8_t b = static_cast<uint8_t>((x ^ y) & 0xFF);
+                m_framebuffer[y * WIDTH + x] = (r << 16) | (g << 8) | b;
+            }
+        }
+        ++m_frameCounter;
+    }
+
+    const uint32_t* GetFramebuffer() const { return m_framebuffer.data(); }
+};
+Usa el código con precaución.
+
+src/main.cpp
+
+Gestiona la ventana Win32, un menú superior para cambiar dinámicamente entre GDI y OpenGL (dejando preparados los IDs para DirectDraw, Direct3D y Vulkan) y un limitador ligero a ~60 FPS (QueryPerformanceCounter).
+cpp
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <memory>
+#include <string>
+
+#include "snes_core.h"
+#include "video_backend.h"
+#include "video_gdi.h"
+#include "video_opengl.h"
+
+enum MenuID : UINT_PTR {
+    ID_FILE_EXIT   = 1001,
+    ID_VIDEO_GDI   = 2001,
+    ID_VIDEO_OGL   = 2002,
+    ID_VIDEO_DDRAW = 2003,
+    ID_VIDEO_D3D   = 2004,
+    ID_VIDEO_VK    = 2005
+};
+
+static std::unique_ptr<IVideoBackend> g_video;
+static HWND g_hwnd = nullptr;
+
+static void SwitchBackend(std::unique_ptr<IVideoBackend> nextBackend) {
+    if (!nextBackend) return;
+    if (g_video) {
+        g_video->Shutdown();
+        g_video.reset();
+    }
+    if (nextBackend->Init(g_hwnd, SnesCore::WIDTH, SnesCore::HEIGHT)) {
+        g_video = std::move(nextBackend);
+        std::string title = std::string("SNES Emu - Backend: ") + g_video->GetName();
+        SetWindowTextA(g_hwnd, title.c_str());
+    }
+}
+
+static HMENU CreateMainMenu() {
+    HMENU menubar = CreateMenu();
+    HMENU fileMenu = CreatePopupMenu();
+    AppendMenuA(fileMenu, MF_STRING, ID_FILE_EXIT, "Salir");
+
+    HMENU videoMenu = CreatePopupMenu();
+    AppendMenuA(videoMenu, MF_STRING, ID_VIDEO_GDI, "GDI (Software)");
+    AppendMenuA(videoMenu, MF_STRING, ID_VIDEO_OGL, "OpenGL");
+    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_DDRAW, "DirectDraw (Pendiente)");
+    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_D3D,   "Direct3D (Pendiente)");
+    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_VK,    "Vulkan (Pendiente)");
+
+    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(fileMenu), "Archivo");
+    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(videoMenu), "Video");
+    return menubar;
+}
+
+static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    switch (msg) {
+        case WM_SIZE:
+            if (g_video) {
+                g_video->Resize(LOWORD(lParam), HIWORD(lParam));
+            }
+            return 0;
+
+        case WM_COMMAND:
+            switch (LOWORD(wParam)) {
+                case ID_FILE_EXIT:
+                    PostQuitMessage(0);
+                    break;
+                case ID_VIDEO_GDI:
+                    SwitchBackend(std::make_unique<VideoGDI>());
+                    break;
+                case ID_VIDEO_OGL:
+                    SwitchBackend(std::make_unique<VideoOpenGL>());
+                    break;
+            }
+            return 0;
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
+    WNDCLASSA wc{};
+    wc.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = hInstance;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.lpszClassName = "SnesEmuWin32Class";
+
+    if (!RegisterClassA(&wc)) return -1;
+
+    // Escala inicial 2x (512x448) ajustada al área cliente
+    RECT rc{0, 0, SnesCore::WIDTH * 2, SnesCore::HEIGHT * 2};
+    DWORD style = WS_OVERLAPPEDWINDOW;
+    AdjustWindowRect(&rc, style, TRUE);
+
+    g_hwnd = CreateWindowExA(
+        0, wc.lpszClassName, "SNES Emu", style,
+        CW_USEDEFAULT, CW_USEDEFAULT,
+        rc.right - rc.left, rc.bottom - rc.top,
+        nullptr, CreateMainMenu(), hInstance, nullptr
+    );
+    if (!g_hwnd) return -1;
+
+    ShowWindow(g_hwnd, nCmdShow);
+    SwitchBackend(std::make_unique<VideoOpenGL>());
+
+    SnesCore snes;
+    LARGE_INTEGER freq{}, lastTime{}, now{};
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&lastTime);
+    const double targetFrameSec = 1.0 / 60.0988; // NTSC SNES ~60.0988 Hz
+
+    MSG msg{};
+    bool running = true;
+    while (running) {
+        while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) {
+                running = false;
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+
+        if (!running) break;
+
+        QueryPerformanceCounter(&now);
+        double elapsed = static_cast<double>(now.QuadPart - lastTime.QuadPart) / freq.QuadPart;
+        if (elapsed >= targetFrameSec) {
+            lastTime = now;
+            snes.RunFrame();
+            if (g_video) {
+                g_video->Present(snes.GetFramebuffer(), SnesCore::WIDTH, SnesCore::HEIGHT);
+            }
+        } else {
+            Sleep(1);
+        }
+    }
+
+    if (g_video) g_video->Shutdown();
+    return 0;
+}
+Usa el código con precaución.
+
+3. Flags de compilación (sin dependencias externas)
+
+
+Con MinGW-w64 (g++)
+
+bash
+g++ -std=c++17 -O2 -Wall -Wextra src/main.cpp -o snes_emu.exe -mwindows -lgdi32 -lopengl32
+Usa el código con precaución.
+• -mwindows: Evita que se abra una consola negra detrás de la ventana Win32 (quítalo durante depuración si quieres ver printf).
+• -lgdi32 -lopengl32: Enlaza directamente las DLL del sistema de Windows (gdi32.dll y opengl32.dll).
+
+Con MSVC (cl.exe desde Developer Command Prompt)
+
+bat
+cl /std:c++17 /O2 /EHsc /W4 src\main.cpp /Fe:snes_emu.exe user32.lib gdi32.lib opengl32.lib /link /SUBSYSTEM:WINDOWS
+Usa el código con precaución.
+• /EHsc: Habilita el modelo estándar de excepciones de C++ (necesario para std::vector y std::unique_ptr).
+• user32.lib gdi32.lib opengl32.lib: Bibliotecas incluidas de serie en el Windows SDK.
+(Nota: Al cambiar entre GDI y OpenGL en tiempo de ejecución en algunas versiones antiguas de Windows/drivers, SetPixelFormat solo puede llamarse una vez por HWND; si notas parpadeo o fallo al volver de GDI a OpenGL tras cambiar varias veces, basta con recrear la ventana hija de renderizado al hacer SwitchBackend.)
+Si quieres continuar con los demás backends gráficos, dime cuál prefieres implementar ahora:
+DirectDraw (ddraw.lib)Direct3D 11 (d3d11.lib + dxgi.lib)Vulkan (vulkan-1.lib)
+También puedo mostrarte cómo aislar el área de dibujo en una ventana hija (WS_CHILD) para alternar entre los 5 motores sin conflictos de SetPixelFormat.
