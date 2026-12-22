@@ -12,3 +12,5 @@ simple_snes.ini
 # Agent state.
 .openhands/
 SHA256SUMS
+__pycache__/
+*.pyc
