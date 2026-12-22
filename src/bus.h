@@ -131,6 +131,7 @@ public:
 
 private:
     uint8_t m_wram[kWramBytes];
+    mutable uint32_t m_wramPort = 0;  // $2181-$2183 address for the $2180 data port
     uint8_t m_io[kIoWindow];
     const uint8_t* m_rom = nullptr;
     size_t m_romBytes = 0;
@@ -195,6 +196,12 @@ private:
     }
 
     uint8_t ReadIo(uint32_t address) const {
+        const uint16_t full = static_cast<uint16_t>(address);
+        if (full == 0x2180) {                     // WMDATA: read and step
+            const uint8_t value = m_wram[m_wramPort & (kWramBytes - 1)];
+            m_wramPort = (m_wramPort + 1) & (kWramBytes - 1);
+            return value;
+        }
         const uint16_t offset = static_cast<uint16_t>(address) & 0x001F;
         switch (offset) {
             case 0x10:  // $4210 RDNMI
@@ -217,6 +224,18 @@ private:
     void WriteIo(uint32_t address, uint8_t value) {
         // One register file for $2000-$5FFF, indexed by address & 0x3FFF, so the
         // $21xx PPU, $4016 pad and $42xx CPU blocks keep separate cells.
+        const uint16_t io = static_cast<uint16_t>(address) & 0xFFFF;
+        if (io == 0x2180) {                       // WMDATA: write and step
+            m_wram[m_wramPort & (kWramBytes - 1)] = value;
+            m_wramPort = (m_wramPort + 1) & (kWramBytes - 1);
+            return;
+        }
+        if (io >= 0x2181 && io <= 0x2183) {       // WMADD low/mid/high
+            const int shift = (io - 0x2181) * 8;
+            m_wramPort = (m_wramPort & ~(0xFFu << shift)) | (uint32_t(value) << shift);
+            m_wramPort &= (kWramBytes - 1);
+            return;
+        }
         m_io[address & (kIoWindow - 1)] = value;
         ++m_ioWrites;
         if (m_onIoWrite) m_onIoWrite(address, value);

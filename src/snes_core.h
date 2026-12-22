@@ -36,6 +36,8 @@ private:
     Cpu65816 m_cpu;
     Ppu m_ppu;
     Apu m_apu;
+    uint64_t m_ppuWrites[0x40] = {};
+    uint64_t m_dmaStarts = 0;
     bool m_cartridgeAttached = false;
     std::string m_bannerLine1;
     std::string m_bannerLine2;
@@ -244,7 +246,8 @@ public:
             const uint32_t offset = address & 0xFFFF;
             if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
             if (offset >= 0x2140 && offset <= 0x217F) m_apu.WritePort(int((offset - 0x2140) & 3), value);
-            if (offset == 0x420B) RunDma();
+            if (offset == 0x420B) { ++m_dmaStarts; RunDma(); }
+            if (offset >= 0x2100 && offset <= 0x213F) ++m_ppuWrites[offset - 0x2100];
         };
         m_bus.m_onIoRead = [this](uint32_t address) -> uint8_t {
             const uint32_t offset = address & 0xFFFF;
@@ -298,6 +301,8 @@ public:
     const Bus& GetBus() const { return m_bus; }
     Bus& GetBusMutable() { return m_bus; }
     const Ppu& GetPpu() const { return m_ppu; }
+    uint64_t PpuWriteCount(int offset) const { return m_ppuWrites[offset & 0x3F]; }
+    uint64_t DmaStarts() const { return m_dmaStarts; }
     const Apu& GetApu() const { return m_apu; }
 
     void SerializeState(std::vector<uint8_t>& out) const {
