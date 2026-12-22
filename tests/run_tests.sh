@@ -1,7 +1,9 @@
 #!/bin/sh
-# Host tests for the bus and the 65816 core. No Windows, no dependencies.
+# Host tests for the bus, the 65816 core and the PPU. No Windows, no deps.
 set -e
 cd "$(dirname "$0")/.."
 CXX=${CXX:-g++}
-$CXX -std=c++17 -Wall -Wextra -O1 -Isrc tests/cpu_tests.cpp -o tests/cpu_tests
-./tests/cpu_tests
+for suite in cpu_tests ppu_tests; do
+    $CXX -std=c++17 -Wall -Wextra -O1 -Isrc tests/$suite.cpp -o tests/$suite
+    ./tests/$suite
+done
