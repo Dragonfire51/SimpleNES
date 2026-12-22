@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.4.14"
+#define EMU_VERSION "0.4.15"
 #define EMU_CODENAME "Picture"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.4.15", "Counters for $420B/$420C: the test ROM never touches HDMA."},
     {"0.4.14", "DMA log also keeps the raw $43x0-$43x6 bytes for each transfer."},
     {"0.4.13", "DMA log: the test ROM repeats a 64 KiB transfer from $00:CD2A into $2118."},
     {"0.4.12", "VRAM write histogram: the test ROM pushes ~951k bytes by DMA, all over VRAM."},

@@ -51,6 +51,9 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
         std::printf("\n");
     }
+    std::printf("420B starts=%llu last=$%02X   420C writes=%llu last=$%02X\n",
+                (unsigned long long)core.DmaStarts(), core.Last420B(),
+                (unsigned long long)core.HdmaWrites(), core.Last420C());
     std::printf("dma log (%d):\n", core.DmaLogCount());
     for (int i = 0; i < core.DmaLogCount() && i < 20; ++i) {
         std::printf("  ch%d bbad=$21%02X mode=%d src=$%02X:%04X size=%u regs=",
