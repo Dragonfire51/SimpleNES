@@ -29,6 +29,9 @@ public:
     uint8_t latchedH = 0;
     uint8_t latchedV = 0;
     int16_t m7a = 0x0100, m7b = 0, m7c = 0, m7d = 0x0100;
+    uint16_t bgH[4] = {};
+    uint16_t bgV[4] = {};
+    uint8_t scrollLatch[8] = {};  // BG1-4 H/V write pairs, low byte first
     uint64_t frames = 0;
 
     void Reset() {
@@ -110,6 +113,21 @@ public:
             case 0x04:
                 oamAddress = value;
                 break;
+            case 0x0D: case 0x0F: case 0x11: case 0x13: {  // BG1-4 HOFS
+                const int layer = (offset - 0x0D) / 2;
+                if (!scrollLatch[layer]) {
+                    bgH[layer] = uint16_t((bgH[layer] & 0x300) | value);
+                } else {
+                    bgH[layer] = uint16_t((bgH[layer] & 0xFF) | ((value & 0x03) << 8));
+                }
+                scrollLatch[layer] ^= 1;
+                break;
+            }
+            case 0x0E: case 0x10: case 0x12: case 0x14: {  // BG1-4 VOFS
+                const int layer = (offset - 0x0E) / 2;
+                bgV[layer] = uint16_t((bgV[layer] & 0x300) | value);
+                break;
+            }
             case 0x1B: m7a = int16_t((m7a & 0x00FF) | (value << 8)); break;
             case 0x1C: m7a = int16_t((m7a & 0xFF00) | value); break;
             case 0x1D: m7b = int16_t((m7b & 0x00FF) | (value << 8)); break;
@@ -149,16 +167,27 @@ public:
         }
         const int mode = BgMode();
         if (mode == 0) {
-            RenderBg(out, 0, 2, 0x07, 0x0B);
-            RenderBg(out, 1, 2, 0x08, 0x0C);
-            RenderBg(out, 2, 2, 0x09, 0x0D);
-            RenderBg(out, 3, 2, 0x0A, 0x0E);
+            for (int layer = 0; layer < 4; ++layer) RenderBg(out, layer, 2);
+        } else if (mode == 2) {
+            RenderBg(out, 0, 4);
+            RenderBg(out, 1, 4);
+        } else if (mode == 3) {
+            RenderBg(out, 0, 8);
+            RenderBg(out, 1, 4);
+        } else if (mode == 4) {
+            RenderBg(out, 0, 8);
+            RenderBg(out, 1, 2);
+        } else if (mode == 5) {
+            RenderBg(out, 0, 4);
+            RenderBg(out, 1, 2);
+        } else if (mode == 6) {
+            RenderBg(out, 0, 4);
         } else if (mode == 7) {
             RenderMode7(out);
         } else if (mode == 1) {
-            RenderBg(out, 0, 4, 0x07, 0x0B);
-            RenderBg(out, 1, 4, 0x08, 0x0C);
-            RenderBg(out, 2, 2, 0x09, 0x0D);
+            RenderBg(out, 0, 4);
+            RenderBg(out, 1, 4);
+            RenderBg(out, 2, 2);
         }
         RenderSprites(out);
         ++frames;
@@ -271,19 +300,24 @@ private:
         }
     }
 
-    void RenderBg(uint32_t* out, int layer, int bpp, uint8_t mapReg, uint8_t charReg) {
-        (void)mapReg;
+    void RenderBg(uint32_t* out, int layer, int bpp) {
         if (!BgEnabled(layer)) return;
-        const uint32_t charBase = uint32_t(regs[charReg] & 0x0F) << 12;
+        const bool charLow = layer < 2;
+        const uint8_t charReg = charLow ? 0x0B : 0x0C;
+        const int nibble = (layer & 1) ? 4 : 0;
+        const uint32_t charBase = uint32_t((regs[charReg] >> nibble) & 0x0F) << 12;
+        const int mosaic = ((regs[0x06] >> (layer + 4)) & 1) ? ((regs[0x06] & 0x0F) + 1) : 1;
         for (int y = 0; y < kHeight; ++y) {
             for (int x = 0; x < kWidth; ++x) {
-                const uint16_t entry = TilemapEntry(layer, x, y);
+                const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + bgH[layer];
+                const int sy = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) + bgV[layer];
+                const uint16_t entry = TilemapEntry(layer, sx, sy);
                 const int tile = entry & 0x03FF;
                 const int palette = (entry >> 10) & 0x07;
                 const bool flipX = (entry & 0x4000) != 0;
                 const bool flipY = (entry & 0x8000) != 0;
-                const int px = flipX ? 7 - (x & 7) : (x & 7);
-                const int py = flipY ? 7 - (y & 7) : (y & 7);
+                const int px = flipX ? 7 - (sx & 7) : (sx & 7);
+                const int py = flipY ? 7 - (sy & 7) : (sy & 7);
                 const uint32_t tileAddress = charBase + uint32_t(tile) * uint32_t(bpp * 8);
                 int color = 0;
                 if (bpp == 2) {
@@ -294,7 +328,7 @@ private:
                 } else {
                     for (int bit = 0; bit < bpp; bit += 2) {
                         const uint32_t plane = tileAddress + uint32_t(py * 2) +
-                                               (bit ? 16u : 0u);
+                                               uint32_t((bit / 2) * 16);
                         const uint8_t low = vram[plane & 0x7FFF];
                         const uint8_t high = vram[(plane + 1) & 0x7FFF];
                         color |= ((low >> (7 - px)) & 1) << bit;
