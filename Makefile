@@ -9,7 +9,7 @@ CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra
 LDLIBS = -mwindows -static -static-libgcc -static-libstdc++ -lgdi32 -lopengl32
 
 SRC = src/main.cpp
-HDR = src/video_backend.h src/video_gdi.h src/video_opengl.h src/snes_core.h
+HDR = $(wildcard src/*.h)
 
 all: snes_emu64.exe snes_emu32.exe
 

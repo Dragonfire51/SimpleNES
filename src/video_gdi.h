@@ -58,5 +58,5 @@ public:
         m_hwnd = nullptr;
     }
 
-    const char* GetName() const override { return "GDI"; }
+    const char* GetName() const override { return "GDI (Software)"; }
 };

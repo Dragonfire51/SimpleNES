@@ -4,7 +4,9 @@
 #include <memory>
 #include <string>
 
+#include "about.h"
 #include "snes_core.h"
+#include "version.h"
 #include "video_backend.h"
 #include "video_gdi.h"
 #include "video_opengl.h"
@@ -13,6 +15,7 @@ namespace {
 
 enum MenuID : UINT_PTR {
     ID_FILE_EXIT = 1001,
+    ID_HELP_ABOUT = 3001,
     ID_VIDEO_GDI = 2001,
     ID_VIDEO_OGL = 2002,
     ID_VIDEO_DDRAW = 2003,
@@ -25,7 +28,7 @@ HWND g_hwnd = nullptr;
 
 void UpdateTitle() {
     const std::string name = g_video ? g_video->GetName() : "none";
-    const std::string title = "SNES Emu - Backend: " + name;
+    const std::string title = "SNES Emu " EMU_VERSION " - Backend: " + name;
     SetWindowTextA(g_hwnd, title.c_str());
 }
 
@@ -58,8 +61,12 @@ HMENU CreateMainMenu() {
     AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_D3D, "Direct3D (Pendiente)");
     AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_VK, "&Vulkan (Pendiente)");
 
+    HMENU helpMenu = CreatePopupMenu();
+    AppendMenuA(helpMenu, MF_STRING, ID_HELP_ABOUT, "&Acerca de SNES Emu...");
+
     AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(fileMenu), "&Archivo");
     AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(videoMenu), "&Video");
+    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(helpMenu), "A&yuda");
     return menubar;
 }
 
@@ -97,6 +104,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case ID_VIDEO_OGL:
                     if (SwitchBackend(std::make_unique<VideoOpenGL>())) CheckMenuRadio(ID_VIDEO_OGL);
                     break;
+                case ID_HELP_ABOUT: {
+                    about::Info info{g_video ? g_video->GetName() : nullptr};
+                    about::Show(g_hwnd, info);
+                    break;
+                }
             }
             return 0;
 
