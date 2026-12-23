@@ -67,6 +67,20 @@ void TestWordIncrement() {
     CHECK_EQ(ppu.vramAddress, 0x1202);
 }
 
+void TestBgScrollLatches() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x210D, 0x34);  // BG1HOFS low
+    ppu.Write(0x210D, 0x01);  // BG1HOFS high
+    ppu.Write(0x210E, 0xC0);  // BG1VOFS low
+    ppu.Write(0x210E, 0x01);  // BG1VOFS high
+    CHECK_EQ(ppu.bgH[0], 0x134);
+    CHECK_EQ(ppu.bgV[0], 0x1C0);
+    ppu.Write(0x2110, 0xAE);  // BG2VOFS low
+    ppu.Write(0x2110, 0x00);  // BG2VOFS high
+    CHECK_EQ(ppu.bgV[1], 0x0AE);
+}
+
 void TestTilemapEntry() {
     Ppu ppu;
     ppu.Reset();
@@ -306,6 +320,7 @@ int main() {
     TestCgramColor();
     TestVramAddressing();
     TestWordIncrement();
+    TestBgScrollLatches();
     TestTilemapEntry();
     TestSpriteSizeBit();
     TestMode0Render();
