@@ -51,6 +51,10 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
         std::printf("\n");
     }
+    std::printf("APU reads: $2140 x%llu last=$%02X  $2141 x%llu last=$%02X  $2142 last=$%02X  $2143 last=$%02X\n",
+                (unsigned long long)core.GetBus().ApuReadCount(0), core.GetBus().ApuLastRead(0),
+                (unsigned long long)core.GetBus().ApuReadCount(1), core.GetBus().ApuLastRead(1),
+                core.GetBus().ApuLastRead(2), core.GetBus().ApuLastRead(3));
     std::printf("BG1SC writes=%llu last=$%02X   BG12NBA writes=%llu last=$%02X\n",
                 (unsigned long long)core.Bg1scWrites(), core.Bg1scLast(),
                 (unsigned long long)core.Bg12nbaWrites(), core.Bg12nbaLast());

@@ -129,6 +129,8 @@ public:
     // $4210/$4211/$4212 status the shell raises once per frame (no PPU yet).
     void SetButtons(uint16_t buttons) { m_buttons = buttons; }
     void SetApu(Apu* apu) { m_apu = apu; }
+    uint64_t ApuReadCount(int i) const { return m_apuReadCount[i & 3]; }
+    uint8_t ApuLastRead(int i) const { return m_apuLastRead[i & 3]; }
     uint16_t Buttons() const { return m_buttons; }
 
     void SetVblankFlag(bool on) {
@@ -140,6 +142,8 @@ public:
 private:
     uint8_t m_wram[kWramBytes];
     Apu* m_apu = nullptr;
+    mutable uint64_t m_apuReadCount[4] = {};
+    mutable uint8_t m_apuLastRead[4] = {};
     mutable uint32_t m_wramPort = 0;  // $2181-$2183 address for the $2180 data port
     uint8_t m_io[kIoWindow];
     const uint8_t* m_rom = nullptr;
@@ -211,8 +215,12 @@ private:
 
     uint8_t ReadIo(uint32_t address) const {
         const uint16_t full = static_cast<uint16_t>(address);
-        if (full >= 0x2140 && full <= 0x2143)
-            return m_apu ? m_apu->ReadPort(int(full & 3)) : 0;
+        if (full >= 0x2140 && full <= 0x2143) {
+            const uint8_t v = m_apu ? m_apu->ReadPort(int(full & 3)) : 0;
+            ++m_apuReadCount[full & 3];
+            m_apuLastRead[full & 3] = v;
+            return v;
+        }
         if (full == 0x4218) return uint8_t(m_buttons & 0xFF);        // JOY1L
         if (full == 0x4219) return uint8_t((m_buttons >> 8) & 0xFF); // JOY1H
         if (full == 0x2180) {                     // WMDATA: read and step
