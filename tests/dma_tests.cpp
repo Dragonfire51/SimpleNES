@@ -156,6 +156,31 @@ void TestHdmaIndirect() {
     CHECK_EQ(core.GetPpu().Inidisp(), 0x03);
 }
 
+void TestHdmaIndirectRepeat() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    // Repeat bit set, but indirect data addresses still advance per scanline.
+    rom[0x1000] = 0x82;
+    rom[0x1001] = 0x00;
+    rom[0x1002] = 0x91;
+    rom[0x1003] = 0x00;
+    rom[0x1100] = 0x03;
+    rom[0x1101] = 0x05;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4300, 0x40);
+    bus.Write(0x4301, 0x00);
+    bus.Write(0x4302, 0x00);
+    bus.Write(0x4303, 0x90);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x4307, 0x00);
+    bus.Write(0x420C, 0x01);
+    core.RunFrame();
+    CHECK_EQ(core.GetPpu().Inidisp(), 0x05);
+}
+
 void TestHblankFlag() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
@@ -224,6 +249,7 @@ int main() {
     TestMachineReset();
     TestHdmaDirect();
     TestHdmaIndirect();
+    TestHdmaIndirectRepeat();
     TestHdmaRepeat();
     TestHblankFlag();
     TestIrqHandler();

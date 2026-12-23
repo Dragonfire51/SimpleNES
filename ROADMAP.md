@@ -65,7 +65,8 @@ keeps each step verifiable.
 palabra y la VRAM es de 64 KiB de words, así que los tilemaps, los tiles y las
 subidas por DMA caen en su sitio: Super Mario World llega a su pantalla de
 título, al selector de partida y a la introducción. Quedan `M7D` fuera del modo
-7, las ventanas aproximadas con OR lógico y los modos 5/6 a 256 puntos.
+7 y los modos 5/6 a 256 puntos; las ventanas usan la lógica de máscara real
+desde 0.6.2.
 
 **0.5.5** corrige el resto del camino de imagen: OAM usa las 544 bytes con
 escrituras emparejadas, cada capa tiene su tamaño de mapa (32x32 a 64x64), los
@@ -119,6 +120,12 @@ colours and scroll offsets instead of only seeing the vblank values.
 the next line. Still approximate: HDMA starts on the first visible line rather than consuming
 vblank entries, H-IRQ only matches H=0, and the CPU does not stall on DMA or
 HDMA register access.
+
+**0.6.2** cierra el círculo del título de Super Mario World: `W12SEL` usa los
+bits de enable/invert reales, las ventanas aplican la lógica AND/OR/XOR/XNOR de
+`$212A`, el HDMA indirecto avanza su dirección en cada línea aunque el bloque
+tenga el bit repeat, y el color math combina la capa de subscreen con el color
+fijo de `COLDATA` (acumulando sus tres escrituras).
 
 ## 0.7.0 "Input and timing"
 
