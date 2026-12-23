@@ -272,6 +272,14 @@ public:
         m_bus.SetCartridge(rom, bytes, mapping, sram);
         m_ppu.Reset();
         m_apu.Reset();
+        m_bus.m_onApuWrite = [this](int port, uint8_t value) {
+            if (m_apuLogCount < 32) {
+                m_apuLog[m_apuLogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
+                m_apuLog[m_apuLogCount].port = uint8_t(0x2140 + port);
+                m_apuLog[m_apuLogCount].value = value;
+                ++m_apuLogCount;
+            }
+        };
         m_bus.m_onApuRead = [this](int port, uint8_t value) {
             if (m_apuReadLogCount < 32) {
                 m_apuReadLog[m_apuReadLogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
@@ -377,7 +385,19 @@ public:
                 }
                 const uint8_t byte = m_bus.Peek(source);
                 if (byte) ++nonZero;
-                m_ppu.Write(0x2100u + uint32_t((bbad + offset) & 0xFF), byte);
+                const uint32_t target = (bbad + offset) & 0xFF;
+                if (target >= 0x40 && target <= 0x43) {
+                    // $2140-$2143 sit on the B bus too: a DMA can feed the APU.
+                    m_apu.WritePort(int(target & 0x03), byte);
+                    if (m_apuLogCount < 32) {
+                        m_apuLog[m_apuLogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
+                        m_apuLog[m_apuLogCount].port = uint8_t(0x2140 + (target & 0x03));
+                        m_apuLog[m_apuLogCount].value = byte;
+                        ++m_apuLogCount;
+                    }
+                } else {
+                    m_ppu.Write(0x2100u + target, byte);
+                }
                 if (!fixedSource) source = (source & 0xFF0000) | uint16_t(source + 1);
             }
             if (m_dmaLogCount > 0 && m_dmaLogCount <= 64) m_dmaLogNonZero[m_dmaLogCount - 1] = nonZero;
