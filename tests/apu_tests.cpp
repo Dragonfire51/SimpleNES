@@ -54,7 +54,7 @@ void TestIdlePorts() {
     apu.Reset();
     CHECK_EQ(apu.ReadPort(0), 0xAA);  // the IPL announces $BBAA at power-on
     apu.WritePort(0, 0x12);
-    CHECK_EQ(apu.ReadPort(0), 0xAA);  // still the IPL word, not the write
+    CHECK_EQ(apu.ReadPort(0), 0x12);  // after the handshake the port is a latch
 }
 }  // namespace
 
