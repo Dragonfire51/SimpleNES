@@ -54,6 +54,8 @@ private:
     A1Write m_a1Log[24] = {};
     A1Write m_bgLog[24] = {};
     int m_bgLogCount = 0;
+    uint64_t m_bg1scWrites = 0, m_bg12nbaWrites = 0;
+    uint8_t m_bg1scLast = 0, m_bg12nbaLast = 0;
     int m_a1LogCount = 0;
     int m_reg4200Count = 0;
     uint8_t m_last420B = 0;
@@ -283,6 +285,8 @@ public:
                 m_a1Log[m_a1LogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
                 ++m_a1LogCount;
             }
+            if (offset == 0x2107) { ++m_bg1scWrites; m_bg1scLast = value; }
+            if (offset == 0x210B) { ++m_bg12nbaWrites; m_bg12nbaLast = value; }
             if ((offset == 0x2107 || offset == 0x210B || offset == 0x2105) && m_bgLogCount < 24) {
                 m_bgLog[m_bgLogCount].offset = uint8_t(offset & 0xFF);
                 m_bgLog[m_bgLogCount].value = value;
@@ -376,6 +380,10 @@ public:
     int Reg4200Count() const { return m_reg4200Count; }
     int A1LogCount() const { return m_a1LogCount; }
     int BgLogCount() const { return m_bgLogCount; }
+    uint64_t Bg1scWrites() const { return m_bg1scWrites; }
+    uint64_t Bg12nbaWrites() const { return m_bg12nbaWrites; }
+    uint8_t Bg1scLast() const { return m_bg1scLast; }
+    uint8_t Bg12nbaLast() const { return m_bg12nbaLast; }
     uint8_t BgLogOffset(int i) const { return m_bgLog[i].offset; }
     uint8_t BgLogValue(int i) const { return m_bgLog[i].value; }
     uint32_t BgLogPc(int i) const { return m_bgLog[i].pc; }

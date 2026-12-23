@@ -51,6 +51,9 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
         std::printf("\n");
     }
+    std::printf("BG1SC writes=%llu last=$%02X   BG12NBA writes=%llu last=$%02X\n",
+                (unsigned long long)core.Bg1scWrites(), core.Bg1scLast(),
+                (unsigned long long)core.Bg12nbaWrites(), core.Bg12nbaLast());
     std::printf("BG regs (%d):", core.BgLogCount());
     for (int i = 0; i < core.BgLogCount(); ++i)
         std::printf(" $21%02X=$%02X@%02X:%04X", core.BgLogOffset(i), core.BgLogValue(i),
