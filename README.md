@@ -1,11 +1,11 @@
 # SimpleNES
 
-**Version 0.2.0 "Cartridge"**
+**Version 0.6.0 "Scanline"**
 
-A SNES emulator skeleton for Win32 in C++17 with no external dependencies: only
-the Windows API and OpenGL 1.1. There is no CPU/PPU yet, so `SnesCore` still
-paints an animated 256x224 pattern; everything around it (cartridge loading,
-savestates, settings and both video backends) is real.
+A SNES emulator for Win32 in C++17 with no external dependencies: only the
+Windows API and OpenGL 1.1. The 65816, PPU, SPC700 and DSP run real cartridges;
+the frame is scheduled in scanlines so HDMA, V/H IRQ and status-bar splits land
+on the right lines.
 
 ## Layout
 
@@ -22,6 +22,7 @@ savestates, settings and both video backends) is real.
 | `src/audio_out.h` | 32 kHz to output-rate resampler and the `waveOut` ring buffers. |
 | `src/apu.h` | APU side of the S-CPU link: ARAM, the four ports and the upload protocol. |
 | `src/dsp.h` | S-DSP: BRR voices, envelopes, noise, echo and the stereo mixer. |
+| `src/hdma.h` | Eight HDMA channels: direct/indirect tables, repeat and modes 0-7. |
 | `src/cartridge.h` | ROM loading, copier-header stripping, header parsing, CRC32, SRAM. |
 | `src/zip.h` | Minimal ZIP reader (stored and deflated entries) with its own inflater. |
 | `src/savestate.h` | Savestate container (slot files with a versioned header). |
@@ -36,6 +37,7 @@ savestates, settings and both video backends) is real.
 | `tools/gen_opcodes.py` | Regenerates the opcode table from a public 65816 reference. |
 | `tools/mkrom.py`, `tests/demo.sfc` | Test image used to watch the CPU run. |
 | `tests/cpu_tests.cpp` | Host tests for the bus and the CPU (`tests/run_tests.sh`). |
+| `tests/dma_tests.cpp` | DMA, HDMA, HBlank and IRQ integration tests. |
 | `tests/spctest_rom.cpp` | Runs `spctest.sfc` on the host: 1368 SPC700 instruction tests. |
 | `tests/dsp_tests.cpp` | Host tests for BRR decoding, envelopes, noise, echo and mixing. |
 | `src/main.cpp` | Win32 window, menus, accelerators and the ~60.0988 Hz main loop. |

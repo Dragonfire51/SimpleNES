@@ -215,39 +215,42 @@ public:
 
     // Renders one 256x224 frame as 0x00RRGGBB.
     void Render(uint32_t* out) {
+        for (int y = 0; y < kHeight; ++y) RenderLine(out, y);
+        ++frames;
+    }
+
+    // One scanline with the registers as they stand now. The frame loop calls
+    // this after HDMA and after any IRQ handler that changed the PPU registers.
+    void RenderLine(uint32_t* out, int y) {
+        if (y < 0 || y >= kHeight) return;
         const uint32_t backdrop = Color(0);
-        std::memset(out, 0, sizeof(uint32_t) * kWidth * kHeight);
-        for (int i = 0; i < kWidth * kHeight; ++i) out[i] = backdrop;
-        if (ForcedBlank()) {
-            ++frames;
-            return;
-        }
+        for (int x = 0; x < kWidth; ++x) out[y * kWidth + x] = backdrop;
+        if (ForcedBlank()) return;
         const int mode = BgMode();
         if (mode == 0) {
-            for (int layer = 0; layer < 4; ++layer) RenderBg(out, layer, 2);
+            for (int layer = 0; layer < 4; ++layer) RenderBg(out, layer, 2, y);
         } else if (mode == 2) {
-            RenderBg(out, 0, 4);
-            RenderBg(out, 1, 4);
+            RenderBg(out, 0, 4, y);
+            RenderBg(out, 1, 4, y);
         } else if (mode == 3) {
-            RenderBg(out, 0, 8);
-            RenderBg(out, 1, 4);
+            RenderBg(out, 0, 8, y);
+            RenderBg(out, 1, 4, y);
         } else if (mode == 4) {
-            RenderBg(out, 0, 8);
-            RenderBg(out, 1, 2);
+            RenderBg(out, 0, 8, y);
+            RenderBg(out, 1, 2, y);
         } else if (mode == 5) {
-            RenderBg(out, 0, 4);
-            RenderBg(out, 1, 2);
+            RenderBg(out, 0, 4, y);
+            RenderBg(out, 1, 2, y);
         } else if (mode == 6) {
-            RenderBg(out, 0, 4);
+            RenderBg(out, 0, 4, y);
         } else if (mode == 7) {
-            RenderMode7(out);
+            RenderMode7(out, y);
         } else if (mode == 1) {
-            RenderBg(out, 0, 4);
-            RenderBg(out, 1, 4);
-            RenderBg(out, 2, 2);
+            RenderBg(out, 0, 4, y);
+            RenderBg(out, 1, 4, y);
+            RenderBg(out, 2, 2, y);
         }
-        RenderSprites(out);
-        ++frames;
+        RenderSprites(out, y);
     }
 
     // Tilemap entry for a screen position, honouring the 32x32/64x32 layout bits.
@@ -276,7 +279,7 @@ private:
         {16, 16, 64, 64}, {32, 32, 64, 64}, {16, 32, 32, 64}, {16, 32, 32, 64},
     };
 
-    void RenderSprites(uint32_t* out) {
+    void RenderSprites(uint32_t* out, int onlyY = -1) {
         if (!(regs[0x2C] & 0x10)) return;  // $212C bit 4: OBJ enabled
         const uint8_t objsel = regs[0x01];
         const int sizeCode = (objsel >> 5) & 0x07;
@@ -313,6 +316,7 @@ private:
                         for (int px = 0; px < 8; ++px) {
                             const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
                             const int sy = y0 + ty * 8 + (flipY ? 7 - py : py);
+                            if (onlyY >= 0 && sy != onlyY) continue;
                             if (sx < 0 || sx >= kWidth || sy < 0 || sy >= kHeight) continue;
                             int color = 0;
                             for (int bit = 0; bit < 4; bit += 2) {
@@ -384,7 +388,7 @@ private:
         return (value & 0x1000) ? value - 0x2000 : value;
     }
 
-    void RenderMode7(uint32_t* out) {
+    void RenderMode7(uint32_t* out, int onlyY = -1) {
         if (!BgEnabled(0)) return;
         const bool wrap = (regs[0x1A] & 0x80) != 0;
         const bool flipX = (regs[0x1A] & 0x01) != 0;
@@ -394,7 +398,9 @@ private:
         const int cy = SignExtend13(m7y);
         const int hofs = SignExtend13(bgH[0]);
         const int vofs = SignExtend13(bgV[0]);
-        for (int y = 0; y < kHeight; ++y) {
+        const int firstY = onlyY >= 0 ? onlyY : 0;
+        const int lastY = onlyY >= 0 ? onlyY : kHeight - 1;
+        for (int y = firstY; y <= lastY; ++y) {
             const int sy = flipY ? (kHeight - 1 - y) : y;
             for (int x = 0; x < kWidth; ++x) {
                 const int sx = flipX ? (kWidth - 1 - x) : x;
@@ -416,14 +422,16 @@ private:
         }
     }
 
-    void RenderBg(uint32_t* out, int layer, int bpp) {
+    void RenderBg(uint32_t* out, int layer, int bpp, int onlyY = -1) {
         if (!BgEnabled(layer)) return;
         const bool charLow = layer < 2;
         const uint8_t charReg = charLow ? 0x0B : 0x0C;
         const int nibble = (layer & 1) ? 4 : 0;
         const uint32_t charBase = uint32_t((regs[charReg] >> nibble) & 0x0F) << 12;
         const int mosaic = ((regs[0x06] >> (layer + 4)) & 1) ? ((regs[0x06] & 0x0F) + 1) : 1;
-        for (int y = 0; y < kHeight; ++y) {
+        const int firstY = onlyY >= 0 ? onlyY : 0;
+        const int lastY = onlyY >= 0 ? onlyY : kHeight - 1;
+        for (int y = firstY; y <= lastY; ++y) {
             for (int x = 0; x < kWidth; ++x) {
                 const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + bgH[layer];
                 const int sy = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) + bgV[layer];

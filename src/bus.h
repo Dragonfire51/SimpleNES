@@ -44,6 +44,12 @@ public:
         std::memset(m_io, 0, sizeof(m_io));
         m_openBus = 0;
         m_ioWrites = 0;
+        m_vblank = false;
+        m_hblank = false;
+        m_irqFlag = false;
+        m_hCounter = 0;
+        m_vCounter = 0;
+        m_nmiLatch = false;
     }
 
     uint8_t Read(uint32_t address) {
@@ -149,6 +155,28 @@ public:
     }
     bool VblankFlag() const { return m_vblank; }
 
+    void SetHblankFlag(bool on) { m_hblank = on; }
+    bool HblankFlag() const { return m_hblank; }
+    void SetHvCounters(int h, int v) { m_hCounter = h; m_vCounter = v; }
+
+    // Called at the start of each scanline. The V match is the one commercial
+    // games use for status-bar splits; H=0 is the only H match the line-level
+    // scheduler can represent.
+    void CheckIrq() {
+        const uint8_t enable = IoByte(0x4200);
+        if ((enable & 0x10) &&
+            m_vCounter == (IoByte(0x4209) | (IoByte(0x420A) << 8))) {
+            m_irqFlag = true;
+        }
+        if ((enable & 0x20) &&
+            m_hCounter == (IoByte(0x4207) | (IoByte(0x4208) << 8))) {
+            m_irqFlag = true;
+        }
+    }
+    bool IrqAsserted() const { return m_irqFlag; }
+    bool IrqFlag() const { return m_irqFlag; }
+    void ClearIrq() { m_irqFlag = false; }
+
 private:
     uint8_t m_wram[kWramBytes];
     Apu* m_apu = nullptr;
@@ -165,6 +193,10 @@ private:
     uint8_t m_openBus = 0;
     uint64_t m_ioWrites = 0;
     bool m_vblank = false;
+    bool m_hblank = false;
+    mutable bool m_irqFlag = false;
+    int m_hCounter = 0;
+    int m_vCounter = 0;
     mutable bool m_nmiLatch = false;
     // Auto-joypad 16-bit order: B,Y,Select,Start,Up,Down,Left,Right in the
     // high byte ($4219) and A,X,L,R in the low byte ($4218).
@@ -247,8 +279,13 @@ private:
                 m_nmiLatch = false;
                 return value;
             }
-            case 0x12:  // $4212 HVBJOY: bit 7 = vblank, bit 0 = auto-joypad busy
-                return m_vblank ? 0x80 : 0x00;
+            case 0x11: {  // $4211 TIMEUP: reading acknowledges the IRQ
+                const uint8_t value = m_irqFlag ? 0x80 : 0x00;
+                m_irqFlag = false;
+                return value;
+            }
+            case 0x12:  // $4212 HVBJOY: bit 7 = vblank, bit 6 = hblank, bit 0 = busy
+                return uint8_t((m_vblank ? 0x80 : 0x00) | (m_hblank ? 0x40 : 0x00));
             case 0x16: {  // $4016 JOY1 shift register, B first
                 static const uint16_t order[12] = {0x8000, 0x4000, 0x2000, 0x1000,
                                                    0x0800, 0x0400, 0x0200, 0x0100,
