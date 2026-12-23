@@ -56,10 +56,18 @@ keeps each step verifiable.
       backends keep working unchanged.
 - [ ] Savestate: VRAM, CGRAM, OAM and PPU registers.
 
+Known gap: `$2116/$2117` are treated as byte addresses while the hardware uses
+word addresses, so tilemaps written at odd word addresses land unaligned (this
+is why `spctest.sfc` does not draw its text).
+
 ## 0.5.0 "Sound"
 
-- [ ] `src/apu/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
-- [ ] IPL boot ROM transfer protocol so the game can upload its audio driver.
+**Done in 0.4.39.** The SPC700 runs the complete instruction set, the real IPL
+boot ROM and its timers; `tests/run_tests.sh` runs `spctest.sfc` on the host and
+all 1368 instruction tests pass. Still missing: DSP, samples and audio output.
+
+- [x] `src/apu/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
+- [x] IPL boot ROM transfer protocol so the game can upload its audio driver.
 - [ ] `src/apu/dsp.h`: 8 voices, BRR sample decoding, ADSR, gain, pitch
       modulation, noise, echo buffer, master volume.
 - [ ] Mixer resampling from the 32 kHz DSP rate to the configured output rate

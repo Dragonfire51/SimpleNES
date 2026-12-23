@@ -63,10 +63,18 @@ keeps each step verifiable.
 
 **Hecho en 0.4.0** salvo los detalles anotados arriba (`M7D` fuera del modo 7,
 ventanas aproximadas con OR lógico, modos 5/6 a 256 puntos).
+Pendiente: `$2116/$2117` se tratan como dirección de byte cuando el hardware
+usa dirección de palabra, así que los tilemaps en direcciones impares quedan
+desalineados (por eso `spctest.sfc` no dibuja su texto).
+
 ## 0.5.0 "Sound"
 
-- [ ] `src/apu/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
-- [ ] IPL boot ROM transfer protocol so the game can upload its audio driver.
+**Hecho en 0.4.39.** The SPC700 runs the complete instruction set, the real IPL
+boot ROM and its timers, and `tests/run_tests.sh` runs `spctest.sfc` on the host:
+1368/1368 instruction tests pass. Still missing: DSP, samples and audio output.
+
+- [x] `src/apu/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
+- [x] IPL boot ROM transfer protocol so the game can upload its audio driver.
 - [ ] `src/apu/dsp.h`: 8 voices, BRR sample decoding, ADSR, gain, pitch
       modulation, noise, echo buffer, master volume.
 - [ ] Mixer resampling from the 32 kHz DSP rate to the configured output rate
@@ -113,8 +121,8 @@ ventanas aproximadas con OR lógico, modos 5/6 a 256 puntos).
 
 ## Cross-cutting work
 
-- [ ] Tests: the ZIP, cartridge and savestate tests exist; the CPU, PPU and APU
-      need golden-output tests (register traces, frame hashes).
+- [ ] Tests: the ZIP, cartridge, CPU, DMA and SPC700 tests exist (the latter
+      runs `spctest.sfc`); the PPU still needs golden frame hashes.
 - [ ] Documentation: keep `README.md` and the About dialog in sync with each
       release, and add a `docs/` page per subsystem.
 - [ ] Localisation: the UI is US English only; Spanish is the author's language,

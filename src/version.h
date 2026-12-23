@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.4.38"
+#define EMU_VERSION "0.4.39"
 #define EMU_CODENAME "Picture"
 
 namespace version {
@@ -15,6 +15,9 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.4.39", "SPC700 core: all 256 opcodes, the hardware flags and the nine-step DIV quirk."},
+    {"0.4.39", "The APU runs the real IPL boot ROM, so driver uploads use the hardware handshake."},
+    {"0.4.39", "spctest.sfc passes all 1368 SPC700 instruction tests on the host (tests/run_tests.sh)."},
     {"0.4.38", "APU link split into cpuToApu/apuToCpu arrays, mirroring the real two-sided port."},
     {"0.4.37", "APU ports mirrored across $2140-$217F, with a bidirectional regression test."},
     {"0.4.36", "APU port log entries carry the CPU cycle, so their order is no longer inferred."},
@@ -86,7 +89,7 @@ inline constexpr ChangelogEntry kChangelog[] = {
 };
 
 inline constexpr const char* kPending[] = {
-    "APU: SPC700 and DSP (audio output is not wired yet)",
+    "APU: DSP, sample decoding and audio output",
     "Hi-res modes 5/6 at 512 pixels wide and interlace",
     "DirectDraw",
     "Direct3D 11",

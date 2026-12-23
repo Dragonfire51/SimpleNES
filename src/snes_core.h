@@ -66,6 +66,7 @@ private:
     uint8_t m_last420B = 0;
     uint8_t m_last420C = 0;
     bool m_cartridgeAttached = false;
+    uint64_t m_apuAcc = 0;
     std::string m_bannerLine1;
     std::string m_bannerLine2;
     std::string m_message;
@@ -149,8 +150,14 @@ private:
         if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
         int budget = kCpuCyclesPerFrame;
         while (budget > 0) {
-            budget -= m_cpu.Step(m_bus);
+            const int used = m_cpu.Step(m_bus);
+            budget -= used;
             if ((++m_pcSampleCount & 0x3F) == 0) ++m_pcHist[(m_cpu.PC >> 4) & 0xFFF];
+            // The SPC700 runs at 1.024 MHz against the ~3.58 MHz S-CPU.
+            m_apuAcc += uint64_t(used) * 286u;
+            const int apuCycles = int(m_apuAcc / 1000u);
+            m_apuAcc %= 1000u;
+            m_apu.Run(apuCycles);
         }
         m_bus.SetVblankFlag(false);
     }
@@ -247,6 +254,10 @@ public:
         DrawText(2, HEIGHT - 10, line, 0x90E0FF);
     }
 
+    // Runs one emulated frame without painting it, for test ROMs that only
+    // report through VRAM or the APU ports.
+    void RunCpuFrameOnly() { RunCpuFrame(); }
+
     void RunFrame() {
         if (m_cartridgeAttached) {
             RunCpuFrame();
@@ -272,6 +283,7 @@ public:
         m_bus.SetCartridge(rom, bytes, mapping, sram);
         m_ppu.Reset();
         m_apu.Reset();
+        m_apuAcc = 0;
         m_bus.m_onApuWrite = [this](int port, uint8_t value) {
             if (m_apuLogCount < 32) {
                 ApuLogEntry& e = m_apuLog[m_apuLogCount++];
