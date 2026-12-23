@@ -50,6 +50,9 @@ private:
     uint64_t m_nmiEnables = 0;
     struct Reg4200Write { uint8_t value; uint32_t pc; };
     Reg4200Write m_reg4200[16] = {};
+    struct ApuLogEntry { uint32_t pc; uint8_t port; uint8_t value; };
+    ApuLogEntry m_apuLog[32] = {};
+    int m_apuLogCount = 0;
     struct A1Write { uint8_t offset; uint8_t value; uint32_t pc; };
     A1Write m_a1Log[24] = {};
     A1Write m_bgLog[24] = {};
@@ -271,6 +274,14 @@ public:
             const uint32_t offset = address & 0xFFFF;
             if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
             if (offset >= 0x2140 && offset <= 0x217F) m_apu.WritePort(int((offset - 0x2140) & 3), value);
+            if (offset >= 0x2140 && offset <= 0x2143) {
+                if (m_apuLogCount < 32) {
+                    m_apuLog[m_apuLogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
+                    m_apuLog[m_apuLogCount].port = uint8_t(offset);
+                    m_apuLog[m_apuLogCount].value = value;
+                    ++m_apuLogCount;
+                }
+            }
             if (offset == 0x4200) {
                 if (value & 0x80) ++m_nmiEnables;
                 if (m_reg4200Count < 16) {
@@ -380,6 +391,10 @@ public:
     int Reg4200Count() const { return m_reg4200Count; }
     int A1LogCount() const { return m_a1LogCount; }
     int BgLogCount() const { return m_bgLogCount; }
+    int ApuLogCount() const { return m_apuLogCount; }
+    uint32_t ApuLogPc(int i) const { return m_apuLog[i].pc; }
+    uint8_t ApuLogPort(int i) const { return m_apuLog[i].port; }
+    uint8_t ApuLogValue(int i) const { return m_apuLog[i].value; }
     uint64_t Bg1scWrites() const { return m_bg1scWrites; }
     uint64_t Bg12nbaWrites() const { return m_bg12nbaWrites; }
     uint8_t Bg1scLast() const { return m_bg1scLast; }
