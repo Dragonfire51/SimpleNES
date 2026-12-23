@@ -73,6 +73,11 @@ tiles de 16x16 dibujan sus cuatro subtiles, las filas de 4bpp/8bpp salen de la
 palabra correcta y el modo 7 usa el latch compartido de `$211B-$2120` y el
 producto con signo de `$2134-$2136`.
 
+**0.5.7** completa el scroll vertical: `$210E/$2110/$2112/$2114` son registros
+de doble escritura y el segundo byte pone los bits altos. Antes se perdía el
+byte bajo, así que Yoshi's House (scroll y=192) dibujaba la parte alta vacía del
+tilemap y el fondo salía negro.
+
 ## 0.5.0 "Sound"
 
 **Hecho en 0.4.39, 0.4.40 y 0.5.0.** The SPC700 runs the complete instruction

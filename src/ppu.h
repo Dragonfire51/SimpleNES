@@ -172,7 +172,12 @@ public:
             }
             case 0x0E: case 0x10: case 0x12: case 0x14: {  // BG1-4 VOFS
                 const int layer = (offset - 0x0E) / 2;
-                bgV[layer] = uint16_t((bgV[layer] & 0x300) | value);
+                if (!scrollLatch[4 + layer]) {
+                    bgV[layer] = uint16_t((bgV[layer] & 0x300) | value);
+                } else {
+                    bgV[layer] = uint16_t((bgV[layer] & 0xFF) | ((value & 0x03) << 8));
+                }
+                scrollLatch[4 + layer] ^= 1;
                 break;
             }
             case 0x1B: WriteM7(m7a, value); needMultiply = true; break;

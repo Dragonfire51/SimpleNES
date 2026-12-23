@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.5.6"
+#define EMU_VERSION "0.5.7"
 #define EMU_CODENAME "Sound"
 
 namespace version {
@@ -15,6 +15,8 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.5.7", "BG1-BG4 vertical scroll uses the write-twice latch, so levels scrolled down no longer draw blank rows."},
+    {"0.5.7", "Super Mario World's Yoshi's House shows its roof, posts and ground instead of a black background."},
     {"0.5.6", "The Emulation menu adds pause/resume (P), single-frame advance (F10) and console reset (Ctrl+R)."},
     {"0.5.6", "Hold Tab to fast-forward at 2x, 4x or 8x, selectable from the Emulation menu."},
     {"0.5.6", "A reset clears WRAM, PPU and APU state but keeps the cartridge and its battery SRAM."},
