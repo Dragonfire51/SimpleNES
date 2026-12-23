@@ -447,10 +447,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     PostQuitMessage(0);
                     break;
                 case ID_VIDEO_GDI:
-                    if (SwitchBackend(std::make_unique<VideoGDI>())) CheckMenuRadio(ID_VIDEO_GDI);
+                    if (SwitchBackend(std::make_unique<VideoGDI>())) {
+                        CheckMenuRadio(ID_VIDEO_GDI);
+                        g_config.videoBackend = "gdi";
+                        SaveConfig();
+                    }
                     break;
                 case ID_VIDEO_OGL:
-                    if (SwitchBackend(std::make_unique<VideoOpenGL>())) CheckMenuRadio(ID_VIDEO_OGL);
+                    if (SwitchBackend(std::make_unique<VideoOpenGL>())) {
+                        CheckMenuRadio(ID_VIDEO_OGL);
+                        g_config.videoBackend = "opengl";
+                        SaveConfig();
+                    }
                     break;
                 case ID_INPUT_JOY1:
                     ShowInputWindow(0);
@@ -528,14 +536,28 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     RefreshBanner();
     UpdateTitle();
 
-    if (!SwitchBackend(std::make_unique<VideoOpenGL>())) {
-        if (!SwitchBackend(std::make_unique<VideoGDI>())) {
-            MessageBoxA(g_hwnd, "Could not initialize any video backend.", "SNES Emu",
-                        MB_ICONERROR | MB_OK);
-            DestroyWindow(g_hwnd);
-            return -1;
-        }
-        CheckMenuRadio(ID_VIDEO_GDI);
+    const bool preferGdi = g_config.videoBackend == "gdi";
+    const UINT preferredId = preferGdi ? ID_VIDEO_GDI : ID_VIDEO_OGL;
+    const UINT fallbackId = preferGdi ? ID_VIDEO_OGL : ID_VIDEO_GDI;
+    auto makePreferred = [preferGdi]() -> std::unique_ptr<IVideoBackend> {
+        return preferGdi ? std::unique_ptr<IVideoBackend>(std::make_unique<VideoGDI>())
+                         : std::unique_ptr<IVideoBackend>(std::make_unique<VideoOpenGL>());
+    };
+    auto makeFallback = [preferGdi]() -> std::unique_ptr<IVideoBackend> {
+        return preferGdi ? std::unique_ptr<IVideoBackend>(std::make_unique<VideoOpenGL>())
+                         : std::unique_ptr<IVideoBackend>(std::make_unique<VideoGDI>());
+    };
+    if (SwitchBackend(makePreferred())) {
+        CheckMenuRadio(preferredId);
+    } else if (SwitchBackend(makeFallback())) {
+        CheckMenuRadio(fallbackId);
+        g_config.videoBackend = preferGdi ? "opengl" : "gdi";
+        SaveConfig();
+    } else {
+        MessageBoxA(g_hwnd, "Could not initialize any video backend.", "SNES Emu",
+                    MB_ICONERROR | MB_OK);
+        DestroyWindow(g_hwnd);
+        return -1;
     }
 
     // Silence until a ROM runs; a missing sound device must not stop the app.

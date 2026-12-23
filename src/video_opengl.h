@@ -57,6 +57,13 @@ public:
             return false;
         }
 
+        using SwapIntervalProc = BOOL(WINAPI*)(int);
+        auto swapInterval = reinterpret_cast<SwapIntervalProc>(
+            reinterpret_cast<uintptr_t>(wglGetProcAddress("wglSwapIntervalEXT")));
+        if (swapInterval) {
+            swapInterval(0);  // the main loop paces frames; do not also block in SwapBuffers
+        }
+
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_TEXTURE_2D);
 

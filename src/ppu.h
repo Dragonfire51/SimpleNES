@@ -28,16 +28,20 @@ public:
     bool vramWord = false;    // VMAIN bit 7: step after $2119 instead of $2118
     uint16_t cgramAddress = 0;
     bool cgramLow = true;
-    uint8_t oamAddress = 0;
+    uint16_t oamAddress = 0;  // 9-bit word address; bit 8 selects the high table
+    uint8_t oamFlip = 0;      // 0 = low byte of the pair, 1 = high byte
     uint8_t latch = 0;          // $2139/$213A style low/high latch
     uint8_t m7Latch = 0;
     uint8_t latchedH = 0;
     uint8_t latchedV = 0;
     int16_t m7a = 0x0100, m7b = 0, m7c = 0, m7d = 0x0100;
+    int16_t m7x = 0, m7y = 0;
+    bool needMultiply = false;
+    int32_t multiplyResult = 0;
     uint16_t bgH[4] = {};
     uint16_t bgV[4] = {};
     uint8_t scrollLatch[8] = {};
-    bool m7dLow = true;  // BG1-4 H/V write pairs, low byte first
+    uint8_t m7byte = 0;  // shared latch: each M7 write takes the previous byte as low
     uint64_t frames = 0;
 
     void Reset() {
@@ -51,6 +55,17 @@ public:
         cgramAddress = 0;
         cgramLow = true;
         oamAddress = 0;
+        oamFlip = 0;
+        m7a = m7d = 0x0100;
+        m7b = m7c = 0;
+        m7x = m7y = 0;
+        m7byte = 0;
+        needMultiply = false;
+        multiplyResult = 0;
+        std::memset(bgH, 0, sizeof(bgH));
+        std::memset(bgV, 0, sizeof(bgV));
+        std::memset(scrollLatch, 0, sizeof(scrollLatch));
+        latchedH = latchedV = 0;
         frames = 0;
     }
 
@@ -67,6 +82,15 @@ public:
                 latchedH = 0x01;
                 latchedV = 0x00;
                 return 0xFF;
+            case 0x34:  // MPYL
+            case 0x35:  // MPYM
+            case 0x36: {  // MPYH
+                if (needMultiply) {
+                    multiplyResult = int32_t(m7a) * int32_t(int16_t(m7b) >> 8);
+                    needMultiply = false;
+                }
+                return uint8_t(uint32_t(multiplyResult) >> ((address & 3) * 8));
+            }
             case 0x38: return latchedH;  // OPHCT low
             case 0x39: return 0;         // OPHCT high
             case 0x3A: return latchedV;  // OPVCT low
@@ -107,20 +131,10 @@ public:
                 if (vramWord) AdvanceVram();
                 break;
             case 0x21:
-                if (BgMode() == 7) {
-                    if (!m7dLow) m7d = int16_t((m7d & 0xFF00) | value); else m7d = int16_t((m7d & 0x00FF) | (value << 8));
-                    m7dLow = !m7dLow;
-                    break;
-                }
                 cgramAddress = value;
                 cgramLow = true;
                 break;
             case 0x22:
-                if (BgMode() == 7) {
-                    if (!m7dLow) m7d = int16_t((m7d & 0xFF00) | value); else m7d = int16_t((m7d & 0x00FF) | (value << 8));
-                    m7dLow = !m7dLow;
-                    break;
-                }
                 if (cgramLow) {
                     cgram[(cgramAddress << 1) & 0x1FF] = value;
                 } else {
@@ -129,8 +143,22 @@ public:
                 }
                 cgramLow = !cgramLow;
                 break;
-            case 0x04:
-                oamAddress = value;
+            case 0x02:  // OAMADDL
+                oamAddress = uint16_t(((regs[0x03] & 1) << 8) | value);
+                oamFlip = 0;
+                break;
+            case 0x03:  // OAMADDH: bit 0 is address bit 8, bit 7 enables priority rotation
+                oamAddress = uint16_t(((value & 1) << 8) | regs[0x02]);
+                oamFlip = 0;
+                break;
+            case 0x04:  // OAMDATA: pairs of bytes; bit 8 addresses the 32-byte high table
+                if (oamAddress & 0x100) {
+                    oam[0x200 + ((oamAddress & 0x0F) << 1) + oamFlip] = value;
+                } else {
+                    oam[((oamAddress & 0xFF) << 1) + oamFlip] = value;
+                }
+                oamFlip ^= 1;
+                if (!oamFlip) oamAddress = uint16_t((oamAddress + 1) & 0x1FF);
                 break;
             case 0x0D: case 0x0F: case 0x11: case 0x13: {  // BG1-4 HOFS
                 const int layer = (offset - 0x0D) / 2;
@@ -147,22 +175,14 @@ public:
                 bgV[layer] = uint16_t((bgV[layer] & 0x300) | value);
                 break;
             }
-            case 0x1B: m7a = int16_t((m7a & 0xFF00) | value); break;
-            case 0x1C: m7a = int16_t((m7a & 0x00FF) | (value << 8)); break;
-            case 0x1D: m7b = int16_t((m7b & 0xFF00) | value); break;
-            case 0x1E: m7b = int16_t((m7b & 0x00FF) | (value << 8)); break;
-            case 0x1F: m7c = int16_t((m7c & 0xFF00) | value); break;
-            case 0x20: m7c = int16_t((m7c & 0x00FF) | (value << 8)); break;
-            // M7D shares $2121/$2122 with CGADD/CGDATA on the real chip; until the
-            // palette latch is reworked those two bytes stay CGRAM-only.
+            case 0x1B: WriteM7(m7a, value); needMultiply = true; break;
+            case 0x1C: WriteM7(m7b, value); needMultiply = true; break;
+            case 0x1D: WriteM7(m7c, value); break;
+            case 0x1E: WriteM7(m7d, value); break;
+            case 0x1F: WriteM7(m7x, value); break;
+            case 0x20: WriteM7(m7y, value); break;
             default:
                 break;
-        }
-        // OAM data ports ($2102-$2104) write linearly into OAM.
-        if (offset == 0x04) oam[oamAddress & 0x21F] = value;
-        if (offset == 0x03) {
-            oam[0x200 + (oamAddress & 0x1F)] = value;
-            oamAddress = uint8_t(oamAddress + 1);
         }
     }
 
@@ -226,23 +246,22 @@ public:
     }
 
     // Tilemap entry for a screen position, honouring the 32x32/64x32 layout bits.
-    uint16_t TilemapEntry(int layer, int px, int py) const {
+    uint16_t TilemapEntry(int layer, int px, int py, int tileSize = 8) const {
         const uint32_t mapBase = uint32_t(regs[0x07 + layer] & 0xFC) << 8;
         const uint32_t charBase = uint32_t(regs[0x0B + layer] & 0x0F) << 12;
         (void)charBase;
-        const int sizeBits = (layer == 0) ? (regs[0x05] >> 4) & 0x03 : 0;
+        const int sizeBits = regs[0x07 + layer] & 0x03;
         const int width = (sizeBits & 1) ? 64 : 32;
-        const int scale = 8;
-        int tileX = px / scale;
-        int tileY = py / scale;
-        if (width == 64) {
-            const int screen = (tileX >= 32) ? 1 : 0;
-            tileX &= 31;
-            const uint32_t address = mapBase + uint32_t(tileY) * 32 + uint32_t(tileX) +
-                                     uint32_t(screen) * 0x400;
-            return vram[address & 0x7FFF];
-        }
-        const uint32_t address = mapBase + uint32_t(tileY % 32) * 32 + uint32_t(tileX % 32);
+        const int height = (sizeBits & 2) ? 64 : 32;
+        int tileX = px / tileSize;
+        int tileY = py / tileSize;
+        const int screenX = (width == 64 && tileX >= 32) ? 1 : 0;
+        const int screenY = (height == 64 && tileY >= 32) ? 1 : 0;
+        tileX &= 31;
+        tileY &= 31;
+        uint32_t address = mapBase + uint32_t(screenX) * 0x400;
+        if (screenY) address += uint32_t(width == 64 ? 0x800 : 0x400);
+        address += uint32_t(tileY) * 32 + uint32_t(tileX);
         return vram[address & 0x7FFF];
     }
 
@@ -292,7 +311,7 @@ private:
                             if (sx < 0 || sx >= kWidth || sy < 0 || sy >= kHeight) continue;
                             int color = 0;
                             for (int bit = 0; bit < 4; bit += 2) {
-                                const uint32_t plane = address + uint32_t(py * 2) + (bit ? 8u : 0u);
+                                const uint32_t plane = address + uint32_t(py) + (bit ? 8u : 0u);
                                 const uint8_t low = uint8_t(vram[plane & 0x7FFF] & 0xFF);
                                 const uint8_t high = uint8_t(vram[plane & 0x7FFF] >> 8);
                                 color |= ((low >> (7 - px)) & 1) << bit;
@@ -350,32 +369,41 @@ private:
         return (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
     }
 
+    void WriteM7(int16_t& reg, uint8_t value) {
+        reg = int16_t(m7byte | (value << 8));
+        m7byte = value;
+    }
+
+    static int SignExtend13(int value) {
+        value &= 0x1FFF;
+        return (value & 0x1000) ? value - 0x2000 : value;
+    }
+
     void RenderMode7(uint32_t* out) {
         if (!BgEnabled(0)) return;
-        const int centerX = 128, centerY = 112;
-        const bool wrap = (regs[0x1A] & 0x80) == 0;
+        const bool wrap = (regs[0x1A] & 0x80) != 0;
         const bool flipX = (regs[0x1A] & 0x01) != 0;
         const bool flipY = (regs[0x1A] & 0x02) != 0;
+        // M7X/M7Y and the BG1 scroll registers (M7HOFS/M7VOFS) are 13-bit signed.
+        const int cx = SignExtend13(m7x);
+        const int cy = SignExtend13(m7y);
+        const int hofs = SignExtend13(bgH[0]);
+        const int vofs = SignExtend13(bgV[0]);
         for (int y = 0; y < kHeight; ++y) {
+            const int sy = flipY ? (kHeight - 1 - y) : y;
             for (int x = 0; x < kWidth; ++x) {
-                const int dx = x - centerX;
-                const int dy = y - centerY;
-                int64_t px = (int64_t(m7a) * dx + int64_t(m7b) * dy) >> 8;
-                int64_t py = (int64_t(m7c) * dx + int64_t(m7d) * dy) >> 8;
-                px += 128;
-                py += 128;
-                px &= 0x3FF;
-                py &= 0x3FF;
-                if (!wrap && (px >= 1024 || py >= 1024)) continue;
-                const int tileX = int((px >> 3) & 0x7F);
-                const int tileY = int((py >> 3) & 0x7F);
-                const int fineX = int(px & 7) ^ (flipX ? 7 : 0);
-                const int fineY = int(py & 7) ^ (flipY ? 7 : 0);
-                const uint8_t tile = uint8_t(vram[(tileY * 128 + tileX) & 0x7FFF] & 0xFF);
-                const uint32_t address = uint32_t(tile) * 64u + uint32_t(fineY) * 8u + uint32_t(fineX);
-                const uint8_t color = (address & 1)
-                    ? uint8_t(vram[(address >> 1) & 0x7FFF] >> 8)
-                    : uint8_t(vram[(address >> 1) & 0x7FFF] & 0xFF);
+                const int sx = flipX ? (kWidth - 1 - x) : x;
+                const int64_t dx = sx + hofs - cx;
+                const int64_t dy = sy + vofs - cy;
+                int64_t tx = (int64_t(m7a) * dx + int64_t(m7b) * dy + (int64_t(cx) << 8)) >> 8;
+                int64_t ty = (int64_t(m7c) * dx + int64_t(m7d) * dy + (int64_t(cy) << 8)) >> 8;
+                if (!wrap && (((tx | ty) & ~int64_t(0x3FF)) != 0)) continue;
+                const int px = int(tx) & 0x3FF;
+                const int py = int(ty) & 0x3FF;
+                // Mode 7: the 128x128 tilemap lives in the low bytes of VRAM and
+                // the 8x8 character data in the high bytes.
+                const int tile = vram[((py >> 3) * 128 + (px >> 3)) & 0x7FFF] & 0xFF;
+                const int color = vram[(tile * 64 + (py & 7) * 8 + (px & 7)) & 0x7FFF] >> 8;
                 if (color == 0) continue;
                 if (!WindowAllows(0, x)) continue;
                 out[y * kWidth + x] = ApplyMath(0, Color(color));
@@ -395,13 +423,19 @@ private:
                 const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + bgH[layer];
                 const int sy = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) + bgV[layer];
                 if (!WindowAllows(layer, x)) continue;
-                const uint16_t entry = TilemapEntry(layer, sx, sy);
-                const int tile = entry & 0x03FF;
+                const int tileSize = ((regs[0x05] >> (4 + layer)) & 1) ? 16 : 8;
+                const uint16_t entry = TilemapEntry(layer, sx, sy, tileSize);
                 const int palette = (entry >> 10) & 0x07;
                 const bool flipX = (entry & 0x4000) != 0;
                 const bool flipY = (entry & 0x8000) != 0;
-                const int px = flipX ? 7 - (sx & 7) : (sx & 7);
-                const int py = flipY ? 7 - (sy & 7) : (sy & 7);
+                int fineX = sx % tileSize;
+                int fineY = sy % tileSize;
+                if (flipX) fineX = tileSize - 1 - fineX;
+                if (flipY) fineY = tileSize - 1 - fineY;
+                int tile = entry & 0x03FF;
+                if (tileSize == 16) tile = (tile + (fineY >> 3) * 16 + (fineX >> 3)) & 0x03FF;
+                const int px = fineX & 7;
+                const int py = fineY & 7;
                 const uint32_t tileAddress = charBase + uint32_t(tile) * uint32_t(bpp * 4);
                 int color = 0;
                 if (bpp == 2) {
@@ -409,7 +443,7 @@ private:
                     color = int(((plane >> (7 - px)) & 1) | (((plane >> (15 - px)) & 1) << 1));
                 } else {
                     for (int bit = 0; bit < bpp; bit += 2) {
-                        const uint32_t plane = tileAddress + uint32_t(py * 2) +
+                        const uint32_t plane = tileAddress + uint32_t(py) +
                                                uint32_t((bit / 2) * 8);
                         const uint16_t word = vram[plane & 0x7FFF];
                         const uint8_t low = uint8_t(word & 0xFF);

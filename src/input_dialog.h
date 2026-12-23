@@ -69,8 +69,12 @@ inline bool HandleListKey(State* st, UINT vk) {
         }
         // Modifier-only presses are almost never what the user meant.
         if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU) return true;
-        st->keys[st->captureRow] = vk;
         const int row = st->captureRow;
+        const UINT previous = st->keys[row];
+        for (int i = 0; i < JB_COUNT; ++i) {
+            if (i != row && st->keys[i] == vk) st->keys[i] = previous;
+        }
+        st->keys[row] = vk;
         st->captureRow = -1;
         RefreshList(st);
         char text[128];
