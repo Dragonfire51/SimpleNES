@@ -185,6 +185,10 @@ private:
     mutable uint8_t m_apuLastRead[4] = {};
     mutable uint32_t m_wramPort = 0;  // $2181-$2183 address for the $2180 data port
     uint8_t m_io[kIoWindow];
+    uint8_t m_mulA = 0;
+    uint16_t m_mulDivResult = 0;
+    uint16_t m_divDividend = 0;
+    uint16_t m_divQuotient = 0;
     const uint8_t* m_rom = nullptr;
     size_t m_romBytes = 0;
     std::vector<uint8_t>* m_sram = nullptr;
@@ -267,6 +271,10 @@ private:
         }
         if (full == 0x4218) return uint8_t(m_buttons & 0xFF);        // JOY1L
         if (full == 0x4219) return uint8_t((m_buttons >> 8) & 0xFF); // JOY1H
+        if (full == 0x4214) return uint8_t(m_divQuotient & 0xFF);     // RDDIVL
+        if (full == 0x4215) return uint8_t(m_divQuotient >> 8);       // RDDIVH
+        if (full == 0x4216) return uint8_t(m_mulDivResult & 0xFF);    // RDMPYL / remainder
+        if (full == 0x4217) return uint8_t(m_mulDivResult >> 8);      // RDMPYH / remainder
         if (full == 0x2180) {                     // WMDATA: read and step
             const uint8_t value = m_wram[m_wramPort & (kWramBytes - 1)];
             m_wramPort = (m_wramPort + 1) & (kWramBytes - 1);
@@ -328,6 +336,18 @@ private:
             m_wramPort = (m_wramPort & ~(0xFFu << shift)) | (uint32_t(value) << shift);
             m_wramPort &= (kWramBytes - 1);
             return;
+        }
+        if (io == 0x4202) {
+            m_mulA = value;
+        } else if (io == 0x4203) {
+            m_mulDivResult = uint16_t(m_mulA) * value;
+        } else if (io == 0x4204) {
+            m_divDividend = uint16_t((m_divDividend & 0xFF00) | value);
+        } else if (io == 0x4205) {
+            m_divDividend = uint16_t((m_divDividend & 0x00FF) | (uint16_t(value) << 8));
+        } else if (io == 0x4206) {
+            m_divQuotient = value ? uint16_t(m_divDividend / value) : 0xFFFF;
+            m_mulDivResult = value ? uint16_t(m_divDividend % value) : m_divDividend;
         }
         m_io[address & (kIoWindow - 1)] = value;
         ++m_ioWrites;

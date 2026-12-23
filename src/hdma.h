@@ -65,7 +65,10 @@ public:
                 const uint8_t value = bus.Peek(channel.data + uint32_t(i));
                 bus.Write(0x2100u + bbad + uint32_t(i), value);
             }
-            if (!channel.repeat) channel.data = (channel.data + uint32_t(bytes)) & 0xFFFFFF;
+            // Indirect tables hold one address per scanline, so the data pointer
+            // advances even when the count byte has the repeat bit set.
+            if (!channel.repeat || (control & 0x40))
+                channel.data = (channel.data + uint32_t(bytes)) & 0xFFFFFF;
             --channel.lines;
         }
     }

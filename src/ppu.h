@@ -30,6 +30,7 @@ public:
     bool cgramLow = true;
     uint16_t oamAddress = 0;  // 9-bit word address; bit 8 selects the high table
     uint8_t oamFlip = 0;      // 0 = low byte of the pair, 1 = high byte
+    uint8_t fixedColor[3] = {};  // COLDATA red/green/blue, 5 bits each
     uint8_t latch = 0;          // $2139/$213A style low/high latch
     uint8_t m7Latch = 0;
     uint8_t latchedH = 0;
@@ -60,6 +61,7 @@ public:
         m7b = m7c = 0;
         m7x = m7y = 0;
         m7byte = 0;
+        std::memset(fixedColor, 0, sizeof(fixedColor));
         needMultiply = false;
         multiplyResult = 0;
         std::memset(bgH, 0, sizeof(bgH));
@@ -143,6 +145,11 @@ public:
                 }
                 cgramLow = !cgramLow;
                 break;
+            case 0x32:
+                if (value & 0x20) fixedColor[0] = value & 0x1F;
+                if (value & 0x40) fixedColor[1] = value & 0x1F;
+                if (value & 0x80) fixedColor[2] = value & 0x1F;
+                break;
             case 0x02:  // OAMADDL
                 oamAddress = uint16_t(((regs[0x03] & 1) << 8) | value);
                 oamFlip = 0;
@@ -224,33 +231,44 @@ public:
     void RenderLine(uint32_t* out, int y) {
         if (y < 0 || y >= kHeight) return;
         const uint32_t backdrop = Color(0);
-        for (int x = 0; x < kWidth; ++x) out[y * kWidth + x] = backdrop;
+        const bool backdropMath = (regs[0x31] & 0x20) != 0;
+        const bool subscreenMath = (regs[0x30] & 0x02) != 0;
+        for (int x = 0; x < kWidth; ++x) {
+            uint32_t color = backdrop;
+            if (backdropMath && ColorWindowAllows(x)) {
+                color = subscreenMath ? ApplySubMath(5, backdrop, FixedColor())
+                                      : ApplyMath(5, backdrop);
+            }
+            out[y * kWidth + x] = color;
+        }
         if (ForcedBlank()) return;
+        bool opaque[kWidth] = {};
         const int mode = BgMode();
         if (mode == 0) {
-            for (int layer = 0; layer < 4; ++layer) RenderBg(out, layer, 2, y);
+            for (int layer = 0; layer < 4; ++layer) RenderBg(out, layer, 2, y, opaque);
         } else if (mode == 2) {
-            RenderBg(out, 0, 4, y);
-            RenderBg(out, 1, 4, y);
+            RenderBg(out, 0, 4, y, opaque);
+            RenderBg(out, 1, 4, y, opaque);
         } else if (mode == 3) {
-            RenderBg(out, 0, 8, y);
-            RenderBg(out, 1, 4, y);
+            RenderBg(out, 0, 8, y, opaque);
+            RenderBg(out, 1, 4, y, opaque);
         } else if (mode == 4) {
-            RenderBg(out, 0, 8, y);
-            RenderBg(out, 1, 2, y);
+            RenderBg(out, 0, 8, y, opaque);
+            RenderBg(out, 1, 2, y, opaque);
         } else if (mode == 5) {
-            RenderBg(out, 0, 4, y);
-            RenderBg(out, 1, 2, y);
+            RenderBg(out, 0, 4, y, opaque);
+            RenderBg(out, 1, 2, y, opaque);
         } else if (mode == 6) {
-            RenderBg(out, 0, 4, y);
+            RenderBg(out, 0, 4, y, opaque);
         } else if (mode == 7) {
-            RenderMode7(out, y);
+            RenderMode7(out, y, opaque);
         } else if (mode == 1) {
-            RenderBg(out, 0, 4, y);
-            RenderBg(out, 1, 4, y);
-            RenderBg(out, 2, 2, y);
+            RenderBg(out, 0, 4, y, opaque);
+            RenderBg(out, 1, 4, y, opaque);
+            RenderBg(out, 2, 2, y, opaque);
         }
-        RenderSprites(out, y);
+        RenderSprites(out, y, opaque);
+        RenderSubscreen(out, opaque, y, backdrop, mode);
     }
 
     // Tilemap entry for a screen position, honouring the 32x32/64x32 layout bits.
@@ -279,7 +297,7 @@ private:
         {16, 16, 64, 64}, {32, 32, 64, 64}, {16, 32, 32, 64}, {16, 32, 32, 64},
     };
 
-    void RenderSprites(uint32_t* out, int onlyY = -1) {
+    void RenderSprites(uint32_t* out, int onlyY = -1, bool* opaque = nullptr) {
         if (!(regs[0x2C] & 0x10)) return;  // $212C bit 4: OBJ enabled
         const uint8_t objsel = regs[0x01];
         const int sizeCode = (objsel >> 5) & 0x07;
@@ -328,6 +346,7 @@ private:
                             }
                             if (color == 0) continue;
                             out[sy * kWidth + sx] = ApplyMath(-1, Color(palette + color));
+                            if (opaque) opaque[sx] = true;
                         }
                     }
                 }
@@ -335,25 +354,48 @@ private:
         }
     }
 
-    // $212E TMW gates each layer; W12SEL/W34SEL pick the window and inversion,
-    // WH0-WH3 give the left/right edges. Approximation: the logical OR of the
-    // two windows per layer, without the per-window combine logic.
-    bool WindowAllows(int layer, int x) const {
-        if (!(regs[0x2E] & (1u << layer))) return true;
+    // $212E TMW gates each layer; W12SEL/W34SEL pick windows 1 and/or 2 and
+    // their inversion, WH0-WH3 give the edges and $212A selects the combine.
+    bool WindowAllows(int layer, int x, bool sub = false) const {
+        const uint8_t mask = sub ? regs[0x2F] : regs[0x2E];
+        if (!(mask & (1u << layer))) return true;
         const uint8_t select = (layer < 2) ? regs[0x23] : regs[0x24];
         const int shift = (layer & 1) * 4;
-        if (((select >> (shift + 1)) & 1) == 0) return true;
-        const bool invert = ((select >> (shift + 2)) & 1) != 0;
-        const int left = regs[0x26 + (layer & 1)];
-        const int right = regs[0x27 + (layer & 1)];
-        const bool inside = x >= left && x <= right;
-        return invert ? !inside : inside;
+        const bool win1Invert = ((select >> shift) & 1) != 0;
+        const bool win1Enable = ((select >> (shift + 1)) & 1) != 0;
+        const bool win2Invert = ((select >> (shift + 2)) & 1) != 0;
+        const bool win2Enable = ((select >> (shift + 3)) & 1) != 0;
+        if (!win1Enable && !win2Enable) return true;
+        const bool inside1 = x >= regs[0x26] && x <= regs[0x27];
+        const bool inside2 = x >= regs[0x28] && x <= regs[0x29];
+        const bool mask1 = win1Invert ? !inside1 : inside1;
+        const bool mask2 = win2Invert ? !inside2 : inside2;
+        bool masked;
+        if (win1Enable && win2Enable) {
+            const int logic = (regs[0x2A] >> (layer * 2)) & 0x03;
+            switch (logic) {
+                case 1: masked = mask1 && mask2; break;
+                case 2: masked = mask1 != mask2; break;
+                case 3: masked = mask1 == mask2; break;
+                default: masked = mask1 || mask2; break;
+            }
+        } else {
+            masked = win1Enable ? mask1 : mask2;
+        }
+        return !masked;
     }
 
-    // $2130 CGWSEL bit 1 enables colour math; $2131 CGADSUB picks subtract
-    // (bit 7), halving (bit 6) and the layers (bits 0-4, 4 = OBJ).
+    uint32_t FixedColor() const {
+        const uint32_t r = (fixedColor[0] << 3) | (fixedColor[0] >> 2);
+        const uint32_t g = (fixedColor[1] << 3) | (fixedColor[1] >> 2);
+        const uint32_t b = (fixedColor[2] << 3) | (fixedColor[2] >> 2);
+        return (r << 16) | (g << 8) | b;
+    }
+
+    // Fixed-colour variant of the colour math, used for main-screen layers.
+    // $2131 CGADSUB picks subtract (bit 7), halving (bit 6) and the layers
+    // (bits 0-4, 4 = OBJ, 5 = backdrop).
     uint32_t ApplyMath(int layer, uint32_t color) const {
-        if ((regs[0x30] & 0x02) == 0) return color;
         const uint8_t adsub = regs[0x31];
         const int bit = (layer < 0) ? 4 : layer;
         if (((adsub >> bit) & 1) == 0) return color;
@@ -365,17 +407,88 @@ private:
         if (halve) {
             r >>= 1; g >>= 1; b >>= 1;
         } else {
-            const uint8_t coldata = regs[0x32];
-            const int value = coldata & 0x1F;
-            const int scaled = (value << 3) | (value >> 2);
-            if (coldata & 0x20) r = subtract ? r - scaled : r + scaled;
-            if (coldata & 0x40) g = subtract ? g - scaled : g + scaled;
-            if (coldata & 0x80) b = subtract ? b - scaled : b + scaled;
-            r = std::clamp(r, 0, 255);
-            g = std::clamp(g, 0, 255);
-            b = std::clamp(b, 0, 255);
+            const int sr = (fixedColor[0] << 3) | (fixedColor[0] >> 2);
+            const int sg = (fixedColor[1] << 3) | (fixedColor[1] >> 2);
+            const int sb = (fixedColor[2] << 3) | (fixedColor[2] >> 2);
+            r = subtract ? r - sr : r + sr;
+            g = subtract ? g - sg : g + sg;
+            b = subtract ? b - sb : b + sb;
         }
+        r = std::clamp(r, 0, 255);
+        g = std::clamp(g, 0, 255);
+        b = std::clamp(b, 0, 255);
         return (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+    }
+
+    // Subscreen variant of the colour math: used when $2130 bit 1 is set.
+    uint32_t ApplySubMath(int layer, uint32_t main, uint32_t sub) const {
+        if ((regs[0x30] & 0x02) == 0) return main;
+        const uint8_t adsub = regs[0x31];
+        if (((adsub >> layer) & 1) == 0) return main;
+        const bool subtract = (adsub & 0x80) != 0;
+        const bool halve = (adsub & 0x40) != 0;
+        int r = int((main >> 16) & 0xFF);
+        int g = int((main >> 8) & 0xFF);
+        int b = int(main & 0xFF);
+        const int sr = int((sub >> 16) & 0xFF);
+        const int sg = int((sub >> 8) & 0xFF);
+        const int sb = int(sub & 0xFF);
+        r = subtract ? r - sr : r + sr;
+        g = subtract ? g - sg : g + sg;
+        b = subtract ? b - sb : b + sb;
+        if (halve) {
+            r >>= 1; g >>= 1; b >>= 1;
+        }
+        r = std::clamp(r, 0, 255);
+        g = std::clamp(g, 0, 255);
+        b = std::clamp(b, 0, 255);
+        return (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+    }
+
+    bool ColorWindowAllows(int x) const {
+        const int mode = (regs[0x30] >> 4) & 0x03;
+        if (mode == 3) return false;
+        if (mode == 0) return true;
+        const uint8_t select = regs[0x25];
+        if ((select & 0x20) == 0) return true;
+        const bool invert = (select & 0x10) != 0;
+        const bool inside = x >= regs[0x26] && x <= regs[0x27];
+        const bool allowed = invert ? !inside : inside;
+        return mode == 2 ? !allowed : allowed;
+    }
+
+    void RenderSubscreen(uint32_t* out, const bool* opaque, int y, uint32_t backdrop, int mode) {
+        if ((regs[0x30] & 0x02) == 0 || (regs[0x31] & 0x20) == 0) return;
+        uint32_t sub[kWidth];
+        for (int x = 0; x < kWidth; ++x) sub[x] = 0xFFFFFFFF;
+        const uint8_t ts = regs[0x2D];
+        if (mode == 0) {
+            for (int layer = 0; layer < 4; ++layer)
+                if (ts & (1u << layer)) RenderBgLine(sub, layer, 2, y, nullptr, true);
+        } else if (mode == 1) {
+            if (ts & 0x01) RenderBgLine(sub, 0, 4, y, nullptr, true);
+            if (ts & 0x02) RenderBgLine(sub, 1, 4, y, nullptr, true);
+            if (ts & 0x04) RenderBgLine(sub, 2, 2, y, nullptr, true);
+        } else if (mode == 2) {
+            if (ts & 0x01) RenderBgLine(sub, 0, 4, y, nullptr, true);
+            if (ts & 0x02) RenderBgLine(sub, 1, 4, y, nullptr, true);
+        } else if (mode == 3) {
+            if (ts & 0x01) RenderBgLine(sub, 0, 8, y, nullptr, true);
+            if (ts & 0x02) RenderBgLine(sub, 1, 4, y, nullptr, true);
+        } else if (mode == 4) {
+            if (ts & 0x01) RenderBgLine(sub, 0, 8, y, nullptr, true);
+            if (ts & 0x02) RenderBgLine(sub, 1, 2, y, nullptr, true);
+        } else if (mode == 5) {
+            if (ts & 0x01) RenderBgLine(sub, 0, 4, y, nullptr, true);
+            if (ts & 0x02) RenderBgLine(sub, 1, 2, y, nullptr, true);
+        } else if (mode == 6) {
+            if (ts & 0x01) RenderBgLine(sub, 0, 4, y, nullptr, true);
+        }
+        for (int x = 0; x < kWidth; ++x) {
+            if (opaque[x] || !ColorWindowAllows(x)) continue;
+            const uint32_t operand = sub[x] == 0xFFFFFFFF ? FixedColor() : sub[x];
+            out[y * kWidth + x] = ApplySubMath(5, backdrop, operand);
+        }
     }
 
     void WriteM7(int16_t& reg, uint8_t value) {
@@ -388,7 +501,7 @@ private:
         return (value & 0x1000) ? value - 0x2000 : value;
     }
 
-    void RenderMode7(uint32_t* out, int onlyY = -1) {
+    void RenderMode7(uint32_t* out, int onlyY = -1, bool* opaque = nullptr) {
         if (!BgEnabled(0)) return;
         const bool wrap = (regs[0x1A] & 0x80) != 0;
         const bool flipX = (regs[0x1A] & 0x01) != 0;
@@ -418,56 +531,63 @@ private:
                 if (color == 0) continue;
                 if (!WindowAllows(0, x)) continue;
                 out[y * kWidth + x] = ApplyMath(0, Color(color));
+                if (opaque) opaque[x] = true;
             }
         }
     }
 
-    void RenderBg(uint32_t* out, int layer, int bpp, int onlyY = -1) {
+    void RenderBg(uint32_t* out, int layer, int bpp, int onlyY = -1, bool* opaque = nullptr) {
         if (!BgEnabled(layer)) return;
+        const int firstY = onlyY >= 0 ? onlyY : 0;
+        const int lastY = onlyY >= 0 ? onlyY : kHeight - 1;
+        for (int y = firstY; y <= lastY; ++y) {
+            RenderBgLine(out + y * kWidth, layer, bpp, y, opaque, false);
+        }
+    }
+
+    void RenderBgLine(uint32_t* row, int layer, int bpp, int y, bool* opaque, bool sub) {
         const bool charLow = layer < 2;
         const uint8_t charReg = charLow ? 0x0B : 0x0C;
         const int nibble = (layer & 1) ? 4 : 0;
         const uint32_t charBase = uint32_t((regs[charReg] >> nibble) & 0x0F) << 12;
         const int mosaic = ((regs[0x06] >> (layer + 4)) & 1) ? ((regs[0x06] & 0x0F) + 1) : 1;
-        const int firstY = onlyY >= 0 ? onlyY : 0;
-        const int lastY = onlyY >= 0 ? onlyY : kHeight - 1;
-        for (int y = firstY; y <= lastY; ++y) {
-            for (int x = 0; x < kWidth; ++x) {
-                const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + bgH[layer];
-                const int sy = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) + bgV[layer];
-                if (!WindowAllows(layer, x)) continue;
-                const int tileSize = ((regs[0x05] >> (4 + layer)) & 1) ? 16 : 8;
-                const uint16_t entry = TilemapEntry(layer, sx, sy, tileSize);
-                const int palette = (entry >> 10) & 0x07;
-                const bool flipX = (entry & 0x4000) != 0;
-                const bool flipY = (entry & 0x8000) != 0;
-                int fineX = sx % tileSize;
-                int fineY = sy % tileSize;
-                if (flipX) fineX = tileSize - 1 - fineX;
-                if (flipY) fineY = tileSize - 1 - fineY;
-                int tile = entry & 0x03FF;
-                if (tileSize == 16) tile = (tile + (fineY >> 3) * 16 + (fineX >> 3)) & 0x03FF;
-                const int px = fineX & 7;
-                const int py = fineY & 7;
-                const uint32_t tileAddress = charBase + uint32_t(tile) * uint32_t(bpp * 4);
-                int color = 0;
-                if (bpp == 2) {
-                    const uint16_t plane = vram[(tileAddress + uint32_t(py)) & 0x7FFF];
-                    color = int(((plane >> (7 - px)) & 1) | (((plane >> (15 - px)) & 1) << 1));
-                } else {
-                    for (int bit = 0; bit < bpp; bit += 2) {
-                        const uint32_t plane = tileAddress + uint32_t(py) +
-                                               uint32_t((bit / 2) * 8);
-                        const uint16_t word = vram[plane & 0x7FFF];
-                        const uint8_t low = uint8_t(word & 0xFF);
-                        const uint8_t high = uint8_t(word >> 8);
-                        color |= ((low >> (7 - px)) & 1) << bit;
-                        color |= ((high >> (7 - px)) & 1) << (bit + 1);
-                    }
+        for (int x = 0; x < kWidth; ++x) {
+            const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + bgH[layer];
+            const int sy = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) + bgV[layer];
+            if (!WindowAllows(layer, x, sub)) continue;
+            const int tileSize = ((regs[0x05] >> (4 + layer)) & 1) ? 16 : 8;
+            const uint16_t entry = TilemapEntry(layer, sx, sy, tileSize);
+            const int palette = (entry >> 10) & 0x07;
+            const bool flipX = (entry & 0x4000) != 0;
+            const bool flipY = (entry & 0x8000) != 0;
+            int fineX = sx % tileSize;
+            int fineY = sy % tileSize;
+            if (flipX) fineX = tileSize - 1 - fineX;
+            if (flipY) fineY = tileSize - 1 - fineY;
+            int tile = entry & 0x03FF;
+            if (tileSize == 16) tile = (tile + (fineY >> 3) * 16 + (fineX >> 3)) & 0x03FF;
+            const int px = fineX & 7;
+            const int py = fineY & 7;
+            const uint32_t tileAddress = charBase + uint32_t(tile) * uint32_t(bpp * 4);
+            int color = 0;
+            if (bpp == 2) {
+                const uint16_t plane = vram[(tileAddress + uint32_t(py)) & 0x7FFF];
+                color = int(((plane >> (7 - px)) & 1) | (((plane >> (15 - px)) & 1) << 1));
+            } else {
+                for (int bit = 0; bit < bpp; bit += 2) {
+                    const uint32_t plane = tileAddress + uint32_t(py) +
+                                           uint32_t((bit / 2) * 8);
+                    const uint16_t word = vram[plane & 0x7FFF];
+                    const uint8_t low = uint8_t(word & 0xFF);
+                    const uint8_t high = uint8_t(word >> 8);
+                    color |= ((low >> (7 - px)) & 1) << bit;
+                    color |= ((high >> (7 - px)) & 1) << (bit + 1);
                 }
-                if (color == 0) continue;  // transparent: lower layers show through
-                out[y * kWidth + x] = ApplyMath(layer, Color(palette * (1 << bpp) + color));
             }
+            if (color == 0) continue;  // transparent: lower layers show through
+            row[x] = sub ? Color(palette * (1 << bpp) + color)
+                         : ApplyMath(layer, Color(palette * (1 << bpp) + color));
+            if (opaque) opaque[x] = true;
         }
     }
 };

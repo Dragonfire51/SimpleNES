@@ -295,6 +295,40 @@ void TestColorMathHalving() {
     CHECK_EQ(pixels[0], 0x7F7F7Fu);
 }
 
+void TestWindowLayer2UsesWindow1() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x001F);
+    SetColor(ppu, 1, 0x03E0);
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x02);  // BG2 on the main screen
+    ppu.Write(0x2100, 0x0F);
+    for (int row = 0; row < 8; ++row) ppu.vram[row] = 0x00FF;
+    ppu.Write(0x2108, 0x04);  // BG2 map base $0400
+    ppu.vram[0x0400] = 0x0000;
+    ppu.Write(0x2126, 8);     // WH0/WH1 belong to window 1
+    ppu.Write(0x2127, 15);
+    ppu.Write(0x2123, 0x30);  // W12SEL: BG2 window 1 enabled, inverted
+    ppu.Write(0x212E, 0x02);  // TMW: BG2 masked
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0xFF0000u);
+    CHECK_EQ(pixels[10], 0x00FF00u);
+}
+
+void TestFixedColorAccumulates() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x0000);
+    ppu.Write(0x2100, 0x0F);
+    ppu.Write(0x2130, 0x02);  // subscreen math; no sub layers -> fixed colour
+    ppu.Write(0x2131, 0x20);  // add to the backdrop
+    ppu.Write(0x2132, 0x30);  // red 16
+    ppu.Write(0x2132, 0x48);  // green 8
+    ppu.Write(0x2132, 0x84);  // blue 4
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0x844221u);
+}
+
 void TestWindowMask() {
     Ppu ppu;
     ppu.Reset();
@@ -308,7 +342,7 @@ void TestWindowMask() {
     ppu.vram[0x0400] = 0x0000;
     ppu.Write(0x2126, 8);    // WH0: left edge 8
     ppu.Write(0x2127, 15);   // WH0: right edge 15
-    ppu.Write(0x2123, 0x02); // W12SEL: BG1 window 1 enabled
+    ppu.Write(0x2123, 0x03); // W12SEL: BG1 window 1 enabled, inverted
     ppu.Write(0x212E, 0x01); // TMW: BG1 masked
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[0], 0xFF0000u);   // outside the window: backdrop (red)
@@ -333,7 +367,9 @@ int main() {
     TestSpriteViaPorts();
     Test64x64Tilemap();
     TestColorMathHalving();
+    TestFixedColorAccumulates();
     TestWindowMask();
+    TestWindowLayer2UsesWindow1();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
