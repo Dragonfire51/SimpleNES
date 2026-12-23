@@ -177,8 +177,8 @@ private:
 
     // Runs one frame in scanline order: vblank first (the NMI handler uploads
     // tiles and sets the PPU up), then 224 visible lines. HDMA runs before each
-    // visible line, the V/H IRQ is checked at the line boundary, and the line is
-    // drawn after the CPU slice so HDMA and IRQ register writes reach it.
+    // visible line and the line is drawn before that line's CPU slice, so an
+    // IRQ handler that waits for HBlank changes the next line.
     void RunCpuFrame(bool render = true) {
         if (render) {
             for (uint32_t& pixel : m_framebuffer) pixel = 0;
@@ -199,10 +199,12 @@ private:
             m_bus.SetHvCounters(0, line);
             m_bus.CheckIrq();
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
+            // Draw with the registers as they were at the start of this line:
+            // an IRQ handler that waits for HBlank changes the next line.
+            if (render) m_ppu.RenderLine(m_framebuffer.data(), line);
             RunCpuSlice(kCpuCyclesPerLine +
                         (frameLine < kCpuCycleRemainder ? 1 : 0), true);
             m_cpu.SetIrqLine(false);
-            if (render) m_ppu.RenderLine(m_framebuffer.data(), line);
         }
         m_bus.SetHblankFlag(false);
         if (render) ++m_ppu.frames;
