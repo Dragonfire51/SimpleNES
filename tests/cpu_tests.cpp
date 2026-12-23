@@ -118,7 +118,7 @@ void TestImmediateWidths() {
     Fixture g;
     g.Load({0x18, 0xFB, 0xC2, 0x20, 0xA9, 0x34, 0x12, 0xE2, 0x20, 0xA9, 0x56});
     g.Run(6);
-    CHECK_EQ(g.cpu.A, 0x0056);
+    CHECK_EQ(g.cpu.A, 0x1256);  // B keeps the high byte in 8-bit mode
 }
 
 void TestAbsoluteAndDirectPage() {
@@ -457,6 +457,23 @@ void TestSerialization() {
     CHECK_EQ(copy.E, 1);
 }
 
+void TestEightBitCompareUsesLowByte() {
+    Fixture f;
+    // Native mode (XCE) lets REP/SEP pick 16/8-bit; A = $FF05, CMP #$0A must
+    // compare $05 (carry clear), not $FF05.
+    f.Load({0x18, 0xFB, 0xC2, 0x20, 0xA9, 0x05, 0xFF, 0xE2, 0x20, 0xC9, 0x0A});
+    f.Run(6);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagC, 0);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagZ, 0);
+    CHECK_EQ(f.cpu.A, 0xFF05);
+
+    // Equal low bytes still set Z and C, even with a non-zero B.
+    f.Load({0x18, 0xFB, 0xC2, 0x20, 0xA9, 0x0A, 0xFF, 0xE2, 0x20, 0xC9, 0x0A});
+    f.Run(6);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagC, Cpu65816::FlagC);
+    CHECK_EQ(f.cpu.P & Cpu65816::FlagZ, Cpu65816::FlagZ);
+}
+
 }  // namespace
 
 int main() {
@@ -467,6 +484,7 @@ int main() {
     TestIndexedReadPageCrossCycles();
     TestAdcSubFlags();
     TestLogicAndCompare();
+    TestEightBitCompareUsesLowByte();
     TestBranches();
     TestSubroutines();
     TestStack();

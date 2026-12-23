@@ -242,7 +242,7 @@ public:
     // CPU is. Keeps the picture visible while a game misbehaves.
     void DrawDebugStrip() {
         uint32_t used = 0;
-        for (uint32_t i = 0; i < Ppu::kVramBytes; ++i) {
+        for (uint32_t i = 0; i < Ppu::kVramWords; ++i) {
             if (m_ppu.vram[i] != 0) ++used;
         }
         char line[128];
@@ -469,6 +469,7 @@ public:
     uint8_t DmaLogReg(int i, int r) const { return m_dmaLogRegs[i][r]; }
     uint32_t DmaLogNonZero(int i) const { return m_dmaLogNonZero[i]; }
     const Apu& GetApu() const { return m_apu; }
+    Apu& GetApuMutable() { return m_apu; }
 
     void SerializeState(std::vector<uint8_t>& out) const {
         out.insert(out.end(), m_bus.Wram(), m_bus.Wram() + Bus::kWramBytes);

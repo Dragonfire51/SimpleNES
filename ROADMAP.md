@@ -61,11 +61,11 @@ keeps each step verifiable.
       backends keep working unchanged.
 - [x] Savestate: VRAM, CGRAM, OAM and PPU registers.
 
-**Hecho en 0.4.0** salvo los detalles anotados arriba (`M7D` fuera del modo 7,
-ventanas aproximadas con OR lógico, modos 5/6 a 256 puntos).
-Pendiente: `$2116/$2117` se tratan como dirección de byte cuando el hardware
-usa dirección de palabra, así que los tilemaps en direcciones impares quedan
-desalineados (por eso `spctest.sfc` no dibuja su texto).
+**Hecho en 0.4.0; cerrado en 0.4.42.** `$2116/$2117` ya son dirección de
+palabra y la VRAM es de 64 KiB de words, así que los tilemaps, los tiles y las
+subidas por DMA caen en su sitio: Super Mario World llega a su pantalla de
+título, al selector de partida y a la introducción. Quedan `M7D` fuera del modo
+7, las ventanas aproximadas con OR lógico y los modos 5/6 a 256 puntos.
 
 ## 0.5.0 "Sound"
 

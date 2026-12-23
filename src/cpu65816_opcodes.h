@@ -259,7 +259,7 @@ inline constexpr OpcodeInfo kOpcodes[256] = {
     {Op::ADC, Mode::AbsY, 4, true},  // 79
     {Op::PLY, Mode::Imp, 4, false},  // 7A
     {Op::TDC, Mode::Imp, 2, false},  // 7B
-    {Op::JMP, Mode::IndL, 6, false},  // 7C
+    {Op::JMP, Mode::IndX, 6, false},  // 7C
     {Op::ADC, Mode::AbsX, 4, true},  // 7D
     {Op::ROR, Mode::AbsX, 7, false},  // 7E
     {Op::ADC, Mode::AblX, 5, false},  // 7F
@@ -355,7 +355,7 @@ inline constexpr OpcodeInfo kOpcodes[256] = {
     {Op::CMP, Mode::AbsY, 4, true},  // D9
     {Op::PHX, Mode::Imp, 3, false},  // DA
     {Op::STP, Mode::Imp, 3, false},  // DB
-    {Op::JMP, Mode::IndX, 6, false},  // DC
+    {Op::JMP, Mode::IndL, 6, false},  // DC
     {Op::CMP, Mode::AbsX, 4, true},  // DD
     {Op::DEC, Mode::AbsX, 7, false},  // DE
     {Op::CMP, Mode::AblX, 5, false},  // DF

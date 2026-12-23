@@ -52,15 +52,28 @@ void TestVramAddressing() {
     CHECK_EQ(ppu.vramAddress, 0x1255);
 }
 
+void TestWordIncrement() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2115, 0x80);  // word access, increment by 1
+    ppu.Write(0x2116, 0x00);
+    ppu.Write(0x2117, 0x12);  // $1200
+    ppu.Write(0x2118, 0x34);
+    ppu.Write(0x2119, 0x12);
+    ppu.Write(0x2118, 0x78);
+    ppu.Write(0x2119, 0x56);
+    CHECK_EQ(ppu.vram[0x1200], 0x1234);
+    CHECK_EQ(ppu.vram[0x1201], 0x5678);  // the second word must not be skipped
+    CHECK_EQ(ppu.vramAddress, 0x1202);
+}
+
 void TestTilemapEntry() {
     Ppu ppu;
     ppu.Reset();
     ppu.Write(0x2107, 0x04);  // BG1SC: map base $0400
-    ppu.vram[0x0400] = 0x34;
-    ppu.vram[0x0401] = 0x12;
+    ppu.vram[0x0400] = 0x1234;
     CHECK_EQ(ppu.TilemapEntry(0, 0, 0), 0x1234);
-    ppu.vram[0x0402] = 0x11;  // next tile on the row
-    ppu.vram[0x0403] = 0x00;
+    ppu.vram[0x0401] = 0x0011;  // next tile on the row
     CHECK_EQ(ppu.TilemapEntry(0, 8, 0), 0x0011);
 }
 
@@ -75,17 +88,14 @@ void TestMode0Render() {
     ppu.Write(0x210B, 0x00);    // chars at $0000
     ppu.Write(0x212C, 0x01);    // BG1 on
     ppu.Write(0x2100, 0x0F);    // no forced blank
-    for (int row = 0; row < 8; ++row) ppu.vram[row * 2] = 0xFF;  // tile 0: plane 0 all set
-    ppu.vram[0x0400] = 0x00;
-    ppu.vram[0x0401] = 0x00;
+    for (int row = 0; row < 8; ++row) ppu.vram[row] = 0x00FF;  // tile 0: plane 0 all set
+    ppu.vram[0x0400] = 0x0000;
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[0], 0xFF0000u);
 
     // Palette 1, colour 3 -> CGRAM index 7.
-    ppu.vram[16] = 0b11000000;
-    ppu.vram[17] = 0b11000000;
-    ppu.vram[0x0400] = 0x01;
-    ppu.vram[0x0401] = 0x04;  // palette 1
+    ppu.vram[8] = 0xC0C0;      // tile 1, planes 0 and 1: leftmost two pixels
+    ppu.vram[0x0400] = 0x0401;  // palette 1, tile 1
     SetColor(ppu, 7, 0x03E0);
     const auto second = Frame(ppu);
     CHECK_EQ(second[0], 0x00FF00u);
@@ -112,10 +122,9 @@ void TestFlipX() {
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x212C, 0x01);
     ppu.Write(0x2100, 0x0F);
-    ppu.vram[0] = 0x80;  // leftmost pixel of tile 0 is colour 1
+    ppu.vram[0] = 0x0080;  // leftmost pixel of tile 0 is colour 1
     ppu.Write(0x2107, 0x04);
-    ppu.vram[0x0400] = 0x00;
-    ppu.vram[0x0401] = 0x40;  // horizontal flip
+    ppu.vram[0x0400] = 0x4000;  // horizontal flip
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[0], 0x000000u);
     CHECK_EQ(pixels[7], 0xFF0000u);
@@ -132,7 +141,7 @@ void TestMode7() {
     ppu.Write(0x211D, 0x00); ppu.Write(0x211E, 0x00);  // M7B = 0
     ppu.Write(0x211F, 0x00); ppu.Write(0x2120, 0x00);  // M7C = 0
     for (int i = 0; i < 128 * 128; ++i) ppu.vram[i] = 1;      // tilemap: tile 1 everywhere
-    for (int i = 0; i < 128; ++i) ppu.vram[128 + i] = 5;      // tile 1, first row: colour 5
+    ppu.vram[32] = 0x0005;                                    // tile 1, first pixel: colour 5
     const auto pixels = Frame(ppu);
     CHECK_EQ(ppu.m7a, 0x0100);
     CHECK_EQ(pixels[0], 0x00FF00u);  // tile 1 row 0 is colour 5 (green)
@@ -164,10 +173,9 @@ void TestWindowMask() {
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x212C, 0x01);
     ppu.Write(0x2100, 0x0F);
-    for (int row = 0; row < 8; ++row) ppu.vram[row * 2] = 0xFF;
+    for (int row = 0; row < 8; ++row) ppu.vram[row] = 0x00FF;
     ppu.Write(0x2107, 0x04);
-    ppu.vram[0x0400] = 0x00;
-    ppu.vram[0x0401] = 0x00;
+    ppu.vram[0x0400] = 0x0000;
     ppu.Write(0x2126, 8);    // WH0: left edge 8
     ppu.Write(0x2127, 15);   // WH0: right edge 15
     ppu.Write(0x2123, 0x02); // W12SEL: BG1 window 1 enabled
@@ -181,6 +189,7 @@ void TestWindowMask() {
 int main() {
     TestCgramColor();
     TestVramAddressing();
+    TestWordIncrement();
     TestTilemapEntry();
     TestMode0Render();
     TestTransparencyAndBlank();

@@ -237,44 +237,49 @@ public:
                 break;
             case Op::AND: {
                 const uint16_t value = ReadW(bus, imm, ea, wideA, direct, info);
-                A = wideA ? uint16_t(A & value) : uint16_t(uint8_t(A & value));
+                A = wideA ? uint16_t(A & value) : KeepB(A & value);
                 SetNZ(A, wideA);
                 break;
             }
             case Op::ORA: {
                 const uint16_t value = ReadW(bus, imm, ea, wideA, direct, info);
-                A = wideA ? uint16_t(A | value) : uint16_t(uint8_t(A | value));
+                A = wideA ? uint16_t(A | value) : KeepB(A | value);
                 SetNZ(A, wideA);
                 break;
             }
             case Op::EOR: {
                 const uint16_t value = ReadW(bus, imm, ea, wideA, direct, info);
-                A = wideA ? uint16_t(A ^ value) : uint16_t(uint8_t(A ^ value));
+                A = wideA ? uint16_t(A ^ value) : KeepB(A ^ value);
                 SetNZ(A, wideA);
                 break;
             }
             case Op::CMP: {
                 const uint16_t value = ReadW(bus, imm, ea, wideA, direct, info);
-                SetNZ(uint16_t(A - value), wideA);
-                SetFlag(FlagC, A >= value);
+                const uint16_t lhs = wideA ? A : uint16_t(A & 0xFF);
+                SetNZ(uint16_t(lhs - value), wideA);
+                SetFlag(FlagC, lhs >= value);
                 break;
             }
             case Op::CPX: {
                 const uint16_t value = ReadW(bus, imm, ea, wideXY, direct, info);
-                SetNZ(uint16_t(X - value), wideXY);
-                SetFlag(FlagC, X >= value);
+                const uint16_t lhs = wideXY ? X : uint16_t(X & 0xFF);
+                SetNZ(uint16_t(lhs - value), wideXY);
+                SetFlag(FlagC, lhs >= value);
                 break;
             }
             case Op::CPY: {
                 const uint16_t value = ReadW(bus, imm, ea, wideXY, direct, info);
-                SetNZ(uint16_t(Y - value), wideXY);
-                SetFlag(FlagC, Y >= value);
+                const uint16_t lhs = wideXY ? Y : uint16_t(Y & 0xFF);
+                SetNZ(uint16_t(lhs - value), wideXY);
+                SetFlag(FlagC, lhs >= value);
                 break;
             }
-            case Op::LDA:
-                A = ReadW(bus, imm, ea, wideA, direct, info);
+            case Op::LDA: {
+                const uint16_t value = ReadW(bus, imm, ea, wideA, direct, info);
+                A = wideA ? value : KeepB(value);
                 SetNZ(A, wideA);
                 break;
+            }
             case Op::LDX:
                 X = ReadW(bus, imm, ea, wideXY, direct, info);
                 SetNZ(X, wideXY);
@@ -321,7 +326,8 @@ public:
             case Op::INC:
             case Op::DEC: {
                 if (info.mode == Mode::Acc) {
-                    A = Shift(info.op, A, wideA);
+                    const uint16_t result = Shift(info.op, A, wideA);
+                    A = wideA ? result : KeepB(result);
                 } else {
                     const uint16_t value = ReadW(bus, 0, ea, wideA, direct, info);
                     WriteW(bus, ea, Shift(info.op, value, wideA), wideA, direct);
@@ -359,8 +365,8 @@ public:
             case Op::BRL:
                 PC = uint16_t(ea);
                 break;
-            case Op::JMP:  // Abl mode is JML: the bank byte is part of the target
-                if (info.mode == Mode::Abl) PB = uint8_t(ea >> 16);
+            case Op::JMP:  // JML targets carry their own bank byte
+                if (info.mode == Mode::Abl || info.mode == Mode::IndL) PB = uint8_t(ea >> 16);
                 PC = uint16_t(ea);
                 break;
             case Op::JSR: {
@@ -406,10 +412,12 @@ public:
             case Op::PHA: PushW(bus, A, wideA); break;
             case Op::PHX: PushW(bus, X, wideXY); break;
             case Op::PHY: PushW(bus, Y, wideXY); break;
-            case Op::PLA:
-                A = PullW(bus, wideA);
+            case Op::PLA: {
+                const uint16_t value = PullW(bus, wideA);
+                A = wideA ? value : KeepB(value);
                 SetNZ(A, wideA);
                 break;
+            }
             case Op::PLX:
                 X = PullW(bus, wideXY);
                 SetNZ(X, wideXY);
@@ -477,11 +485,11 @@ public:
                 SetNZ(Y, wideXY);
                 break;
             case Op::TXA:
-                A = wideA ? X : uint16_t(uint8_t(X));
+                A = wideA ? X : KeepB(X);
                 SetNZ(A, wideA);
                 break;
             case Op::TYA:
-                A = wideA ? Y : uint16_t(uint8_t(Y));
+                A = wideA ? Y : KeepB(Y);
                 SetNZ(A, wideA);
                 break;
             case Op::TSX:
@@ -675,6 +683,10 @@ private:
         return low | (uint32_t(bus.Read(next)) << 16);
     }
 
+    // In 8-bit accumulator mode the B byte is a separate register: operations on
+    // A must leave it untouched instead of zero-extending the byte result.
+    uint16_t KeepB(uint16_t value) const { return uint16_t((A & 0xFF00) | (value & 0xFF)); }
+
     void Write16(Bus& bus, uint32_t address, uint16_t value) {
         bus.Write(address, uint8_t(value));
         const uint32_t next = (address & 0xFF0000) | uint16_t(address + 1);
@@ -709,14 +721,15 @@ private:
     }
 
     void Push8(Bus& bus, uint8_t value) {
-        bus.Write(0x0100u | (S & 0xFF), value);
+        bus.Write(S, value);
         S = uint16_t(S - 1);
         if (E) S = uint16_t(0x0100 | uint8_t(S));
     }
 
     uint8_t Pull8(Bus& bus) {
-        S = uint16_t((E ? 0x0100 : (S & 0xFF00)) | uint8_t(S + 1));
-        return bus.Read(0x0100u | (S & 0xFF));
+        S = uint16_t(S + 1);
+        if (E) S = uint16_t(0x0100 | uint8_t(S));
+        return bus.Read(S);
     }
 
     void Push16(Bus& bus, uint16_t value) {
@@ -779,7 +792,7 @@ private:
                     : uint16_t(uint8_t(A) + uint8_t(value) + (TestFlag(FlagC) ? 1 : 0));
                 SetFlag(FlagC, carry);
                 SetFlag(FlagV, ((uint8_t(A) ^ result) & ~(uint8_t(A) ^ uint8_t(value)) & 0x80) != 0);
-                A = uint16_t(result);
+                A = KeepB(result);
                 SetFlag(FlagZ, (binary & 0xFF) == 0);
                 SetFlag(FlagN, (result & 0x80) != 0);
             }
@@ -802,7 +815,7 @@ private:
             const uint8_t result = uint8_t(sum);
             SetFlag(FlagC, sum > 0xFF);
             SetFlag(FlagV, ((a ^ result) & (operand ^ result) & 0x80) != 0);
-            A = uint16_t(result);
+            A = KeepB(result);
             SetNZ(A, false);
         }
     }

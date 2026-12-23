@@ -116,6 +116,22 @@ void TestInstructions() {
     CHECK_EQ(spc.a, 0x9F);
     CHECK_EQ(spc.psw & 0x80, 0x80);
 }
+void TestRunClocksRequestedRate() {
+    Apu apu;
+    apu.Reset();
+    const uint64_t before = apu.spc.cycles;
+    for (int i = 0; i < 1000; ++i) apu.Run(1);
+    const uint64_t delta = apu.spc.cycles - before;
+    // The carry absorbs instruction overshoot: 1000 requested APU cycles stay
+    // within one SPC instruction instead of growing to ~3250.
+    CHECK_EQ(delta >= 1000 && delta <= 1008, true);
+
+    Apu dsp;
+    dsp.Reset();
+    dsp.Run(32000);  // 1.024 MHz / 32 = 32 kHz
+    CHECK_EQ(dsp.AvailableSamples() >= 995 && dsp.AvailableSamples() <= 1005, true);
+}
+
 }  // namespace
 
 int main() {
@@ -123,6 +139,7 @@ int main() {
     TestUploadAndRun();
     TestPortLatch();
     TestInstructions();
+    TestRunClocksRequestedRate();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
