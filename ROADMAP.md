@@ -115,7 +115,8 @@ colours and scroll offsets instead of only seeing the vblank values.
       per-line PPU renderer (`Ppu::RenderLine`).
 - [x] Host tests for direct/indirect HDMA, HBlank polling and an IRQ handler.
 
-Still approximate: HDMA starts on the first visible line rather than consuming
+**0.6.1** draws each line before its CPU slice, so an HBlank IRQ handler changes
+the next line. Still approximate: HDMA starts on the first visible line rather than consuming
 vblank entries, H-IRQ only matches H=0, and the CPU does not stall on DMA or
 HDMA register access.
 
