@@ -8,18 +8,20 @@
 #include "cpu65816.h"
 #include "font6x8.h"
 #include "apu.h"
+#include "hdma.h"
 #include "ppu.h"
 
-// Owns the machine: the 65816 plus its bus, and a stand-in PPU. Without a
-// cartridge it draws an animated test pattern so the video backends can be
-// compared. With one loaded it runs the real CPU and shows a status screen,
-// since the PPU (0.4.0) does not exist yet. The on-screen display lives in the
-// framebuffer so it shows up on every video backend.
+// Owns the machine: the 65816, its bus, the PPU, the APU and the HDMA engine.
+// Without a cartridge it draws an animated test pattern so the video backends
+// can be compared. With one loaded it runs real scanlines and the on-screen
+// display lives in the framebuffer so it shows up on every video backend.
 class SnesCore {
 public:
     static constexpr int WIDTH = 256;
     static constexpr int HEIGHT = 224;
     static constexpr int MESSAGE_FRAMES = 150;  // ~2.5 s at 60 Hz
+    // 262 lines * 1364 master cycles / 6 = ~59.5k CPU cycles per 60 Hz frame.
+    static constexpr int kCpuCyclesPerFrame = 59561;
 
 private:
     // Vertical colour bars, then a sweep line and per-channel ramps that expose
@@ -36,6 +38,7 @@ private:
     Cpu65816 m_cpu;
     Ppu m_ppu;
     Apu m_apu;
+    Hdma m_hdma;
     uint8_t m_dmaLog[64][4] = {};
     uint32_t m_dmaLogSize[64] = {};
     uint32_t m_dmaLogSrc[64] = {};
@@ -145,21 +148,64 @@ private:
         DrawText(6, 18, line, 0x9FB8D0);
     }
 
-    void RunCpuFrame() {
-        m_bus.SetVblankFlag(true);
-        if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
-        int budget = kCpuCyclesPerFrame;
-        while (budget > 0) {
+    static constexpr int kScanlines = 262;
+    static constexpr int kVisibleLines = 224;
+    static constexpr int kVblankLines = kScanlines - kVisibleLines;
+    static constexpr int kCpuCyclesPerLine = kCpuCyclesPerFrame / kScanlines;
+    static constexpr int kCpuCycleRemainder = kCpuCyclesPerFrame % kScanlines;
+    // HBlank starts near the end of the ~227 CPU cycles in a scanline. The
+    // exact pixel is not modelled, but games that poll HVBJOY ($4212 bit 6)
+    // must see the flag change inside one line or they spin forever.
+    static constexpr int kHblankStartCycle = 170;
+
+    int RunCpuSlice(int cycles, bool hblank) {
+        int elapsed = 0;
+        while (elapsed < cycles) {
             const int used = m_cpu.Step(m_bus);
-            budget -= used;
+            elapsed += used;
             if ((++m_pcSampleCount & 0x3F) == 0) ++m_pcHist[(m_cpu.PC >> 4) & 0xFFF];
             // The SPC700 runs at 1.024 MHz against the ~3.58 MHz S-CPU.
             m_apuAcc += uint64_t(used) * 286u;
             const int apuCycles = int(m_apuAcc / 1000u);
             m_apuAcc %= 1000u;
             m_apu.Run(apuCycles);
+            if (hblank) m_bus.SetHblankFlag(elapsed >= kHblankStartCycle);
+        }
+        m_bus.SetHblankFlag(false);
+        return elapsed;
+    }
+
+    // Runs one frame in scanline order: vblank first (the NMI handler uploads
+    // tiles and sets the PPU up), then 224 visible lines. HDMA runs before each
+    // visible line, the V/H IRQ is checked at the line boundary, and the line is
+    // drawn after the CPU slice so HDMA and IRQ register writes reach it.
+    void RunCpuFrame(bool render = true) {
+        if (render) {
+            for (uint32_t& pixel : m_framebuffer) pixel = 0;
+        }
+        m_hdma.StartFrame(m_bus);
+        m_bus.SetVblankFlag(true);
+        if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
+
+        for (int line = 0; line < kVblankLines; ++line) {
+            m_bus.SetHvCounters(0, kVisibleLines + line);
+            RunCpuSlice(kCpuCyclesPerLine + (line < kCpuCycleRemainder ? 1 : 0), false);
         }
         m_bus.SetVblankFlag(false);
+
+        for (int line = 0; line < kVisibleLines; ++line) {
+            const int frameLine = kVblankLines + line;
+            m_hdma.RunLine(m_bus);
+            m_bus.SetHvCounters(0, line);
+            m_bus.CheckIrq();
+            m_cpu.SetIrqLine(m_bus.IrqAsserted());
+            RunCpuSlice(kCpuCyclesPerLine +
+                        (frameLine < kCpuCycleRemainder ? 1 : 0), true);
+            m_cpu.SetIrqLine(false);
+            if (render) m_ppu.RenderLine(m_framebuffer.data(), line);
+        }
+        m_bus.SetHblankFlag(false);
+        if (render) ++m_ppu.frames;
     }
 
     void DrawCpuMonitor() {
@@ -235,9 +281,6 @@ private:
 public:
     SnesCore() : m_framebuffer(WIDTH * HEIGHT, 0) { m_bus.SetApu(&m_apu); }
 
-    // 262 lines * 1364 master cycles / 6 = ~59.5k CPU cycles per 60 Hz frame.
-    static constexpr int kCpuCyclesPerFrame = 59561;
-
     // One-line diagnostic strip: what the PPU is being told to draw and where the
     // CPU is. Keeps the picture visible while a game misbehaves.
     void DrawDebugStrip() {
@@ -256,12 +299,11 @@ public:
 
     // Runs one emulated frame without painting it, for test ROMs that only
     // report through VRAM or the APU ports.
-    void RunCpuFrameOnly() { RunCpuFrame(); }
+    void RunCpuFrameOnly() { RunCpuFrame(false); }
 
     void RunFrame() {
         if (m_cartridgeAttached) {
             RunCpuFrame();
-            m_ppu.Render(m_framebuffer.data());
             if (m_ppu.ForcedBlank()) DrawBlankHint();
             DrawDebugStrip();
         } else {
@@ -283,6 +325,7 @@ public:
         m_bus.SetCartridge(rom, bytes, mapping, sram);
         m_ppu.Reset();
         m_apu.Reset();
+        m_hdma.Reset();
         m_apuAcc = 0;
         m_bus.m_onApuWrite = [this](int port, uint8_t value) {
             if (m_apuLogCount < 32) {
@@ -339,7 +382,11 @@ public:
                 ++m_bgLogCount;
             }
             if (offset == 0x420B) { ++m_dmaStarts; m_last420B = value; RunDma(); }
-            if (offset == 0x420C) { ++m_hdmaWrites; m_last420C = value; }
+            if (offset == 0x420C) {
+                ++m_hdmaWrites;
+                m_last420C = value;
+                m_hdma.SetEnabled(value, m_bus);
+            }
             if (offset >= 0x2100 && offset <= 0x213F) ++m_ppuWrites[offset - 0x2100];
         };
         m_bus.m_onIoRead = [this](uint32_t address) -> uint8_t {
@@ -358,6 +405,7 @@ public:
         m_bus.Reset();
         m_ppu.Reset();
         m_apu.Reset();
+        m_hdma.Reset();
         m_apuAcc = 0;
         m_cpu.Reset(m_bus);
         m_frameCounter = 0;

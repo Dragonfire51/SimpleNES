@@ -91,6 +91,110 @@ void TestPairMode() {
     core.RunDma();
     CHECK_EQ(core.GetPpu().vram[0], 0x3412);  // VMDATAL low byte, VMDATAH high byte
 }
+void TestHdmaDirect() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    // LoROM $009000 is file offset $1000. Entry: four lines, four bytes each.
+    rom[0x1000] = 0x04;
+    for (int i = 0; i < 4; ++i) rom[0x1001 + i] = uint8_t(0x0F);
+    rom[0x1005] = 0x00;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4300, 0x00);  // mode 0, direct
+    bus.Write(0x4301, 0x00);  // $2100 INIDISP
+    bus.Write(0x4302, 0x00);  // table $009000
+    bus.Write(0x4303, 0x90);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x420C, 0x01);
+    core.RunFrame();
+    CHECK_EQ(core.GetPpu().Inidisp(), 0x0F);
+}
+
+void TestHdmaRepeat() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    rom[0x1000] = 0x82;  // repeat bit + two lines
+    rom[0x1001] = 0x0F;
+    rom[0x1002] = 0x00;  // end
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4300, 0x00);
+    bus.Write(0x4301, 0x00);
+    bus.Write(0x4302, 0x00);
+    bus.Write(0x4303, 0x90);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x420C, 0x01);
+    core.RunFrame();
+    CHECK_EQ(core.GetPpu().Inidisp(), 0x0F);
+}
+
+void TestHdmaIndirect() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    // Entry: two lines, 16-bit data address $9100, then data in ROM.
+    rom[0x1000] = 0x02;
+    rom[0x1001] = 0x00;
+    rom[0x1002] = 0x91;
+    rom[0x1003] = 0x00;
+    rom[0x1100] = 0x03;
+    rom[0x1101] = 0x03;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4300, 0x40);  // indirect HDMA, mode 0
+    bus.Write(0x4301, 0x00);
+    bus.Write(0x4302, 0x00);
+    bus.Write(0x4303, 0x90);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x4307, 0x00);  // indirect bank
+    bus.Write(0x420C, 0x01);
+    core.RunFrame();
+    CHECK_EQ(core.GetPpu().Inidisp(), 0x03);
+}
+
+void TestHblankFlag() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    // Poll HVBJOY until HBlank starts, then leave a marker in WRAM.
+    const uint8_t code[] = {0x2C, 0x12, 0x42, 0x50, 0xFB,
+                            0xA9, 0x01, 0x85, 0x00, 0x4C, 0x00, 0x80};
+    std::memcpy(rom.data(), code, sizeof(code));
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    core.RunFrame();
+    CHECK_EQ(core.GetBus().Wram()[0], 0x01);
+}
+
+void TestIrqHandler() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    // Reset at $8000 loops; the emulation-mode IRQ vector points at $8010.
+    const uint8_t reset[] = {0x58, 0xEA, 0x4C, 0x00, 0x80};
+    const uint8_t irq[] = {0xA9, 0x01, 0x85, 0x00, 0xAD, 0x11, 0x42, 0x40};
+    std::memcpy(rom.data(), reset, sizeof(reset));
+    std::memcpy(rom.data() + 0x10, irq, sizeof(irq));
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+    rom[0x7FFE] = 0x10;
+    rom[0x7FFF] = 0x80;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4200, 0x10);  // V-IRQ enabled, NMI off
+    bus.Write(0x4209, 0x10);  // line 16
+    core.RunFrame();
+    CHECK_EQ(bus.Wram()[0], 0x01);  // handler ran
+    CHECK_EQ(bus.IrqFlag(), 0);     // reading $4211 acknowledged it
+}
+
 void TestMachineReset() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
@@ -118,6 +222,11 @@ void TestMachineReset() {
 
 int main() {
     TestMachineReset();
+    TestHdmaDirect();
+    TestHdmaIndirect();
+    TestHdmaRepeat();
+    TestHblankFlag();
+    TestIrqHandler();
     TestPairMode();
     TestVramUpload();
     TestCgramUpload();

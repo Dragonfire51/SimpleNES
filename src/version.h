@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.5.7"
-#define EMU_CODENAME "Sound"
+#define EMU_VERSION "0.6.0"
+#define EMU_CODENAME "Scanline"
 
 namespace version {
 
@@ -15,6 +15,9 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.0", "HDMA channels 0-7 run every visible scanline, with direct and indirect tables, repeat entries and transfer modes 0-7."},
+    {"0.6.0", "V/H IRQ and $4211/$4212 HBlank timing drive status-bar splits and other mid-frame register changes."},
+    {"0.6.0", "The CPU runs in scanline slices and the PPU draws one line at a time, so HDMA and IRQ writes reach the line they belong to."},
     {"0.5.7", "BG1-BG4 vertical scroll uses the write-twice latch, so levels scrolled down no longer draw blank rows."},
     {"0.5.7", "Super Mario World's Yoshi's House shows its roof, posts and ground instead of a black background."},
     {"0.5.6", "The Emulation menu adds pause/resume (P), single-frame advance (F10) and console reset (Ctrl+R)."},

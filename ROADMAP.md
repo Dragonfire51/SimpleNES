@@ -99,7 +99,27 @@ Still missing: APU savestate, pitch modulation and audio-clock pacing.
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 
-## 0.6.0 "Input and timing"
+## 0.6.0 "Scanline"
+
+**Hecho en 0.6.0.** The frame now runs in scanline order: vblank first for NMI
+and DMA, then 224 visible lines. HDMA transfers its table entry before each
+line, V/H IRQ is checked at the line boundary, and the PPU draws that line with
+the registers as they stand. Super Mario World's title and levels keep their
+colours and scroll offsets instead of only seeing the vblank values.
+
+- [x] `src/hdma.h`: eight HDMA channels, direct and indirect tables, repeat
+      entries, transfer modes 0-7 and `$420C` enable/restart.
+- [x] V-IRQ and H-IRQ (H=0) with `$4207-$420A`, `$4211` acknowledge and
+      `$4212` HBlank; games that poll HBlank no longer spin forever.
+- [x] CPU slices of 227/228 cycles per line, NMI only during vblank, and a
+      per-line PPU renderer (`Ppu::RenderLine`).
+- [x] Host tests for direct/indirect HDMA, HBlank polling and an IRQ handler.
+
+Still approximate: HDMA starts on the first visible line rather than consuming
+vblank entries, H-IRQ only matches H=0, and the CPU does not stall on DMA or
+HDMA register access.
+
+## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
 resets the console; holding Tab runs at the selected 2x/4x/8x speed. Input already
@@ -114,7 +134,7 @@ reaches the auto-joypad registers from the configured keys.
 - [ ] Frame skip and a stable 60.0988 Hz / 50.0 Hz (PAL) pacing loop.
 - [ ] Region detection from the header plus a manual override.
 
-## 0.7.0 "Compatibility and quality of life"
+## 0.8.0 "Compatibility and quality of life"
 
 - [ ] Recent ROM list and a ROM browser window.
 - [ ] Automatic SRAM load/save with a size taken from the header.
@@ -150,7 +170,7 @@ reaches the auto-joypad registers from the configured keys.
 ## Suggested order
 
 ```
-0.3.0 bus + CPU ──► 0.4.0 PPU ──► 0.6.0 input/timing ──► 1.0.0 playable
+0.3.0 bus + CPU ──► 0.4.0 PPU ──► 0.6.0 scanline ──► 0.7.0 input/timing ──► 1.0.0 playable
                         │                    ▲
                         └──► 0.5.0 APU ──────┘
 ```
