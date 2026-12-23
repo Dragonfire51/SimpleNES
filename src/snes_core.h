@@ -50,7 +50,7 @@ private:
     uint64_t m_nmiEnables = 0;
     struct Reg4200Write { uint8_t value; uint32_t pc; };
     Reg4200Write m_reg4200[16] = {};
-    struct ApuLogEntry { uint32_t pc; uint8_t port; uint8_t value; uint8_t dir; };
+    struct ApuLogEntry { uint64_t cyc; uint32_t pc; uint8_t port; uint8_t value; uint8_t dir; };
     ApuLogEntry m_apuLog[32] = {};
     int m_apuLogCount = 0;
     ApuLogEntry m_apuReadLog[32] = {};
@@ -279,6 +279,7 @@ public:
                 e.port = uint8_t(0x2140 + port);
                 e.value = value;
                 e.dir = 1;
+                e.cyc = m_cpu.TotalCycles();
             }
         };
         m_bus.m_onApuRead = [this](int port, uint8_t value) {
@@ -288,6 +289,7 @@ public:
                 e.port = uint8_t(0x2140 + port);
                 e.value = value;
                 e.dir = 0;
+                e.cyc = m_cpu.TotalCycles();
             }
         };
         m_bus.m_onIoWrite = [this](uint32_t address, uint8_t value) {
@@ -428,6 +430,7 @@ public:
     uint8_t ApuLogPort(int i) const { return m_apuLog[i].port; }
     uint8_t ApuLogValue(int i) const { return m_apuLog[i].value; }
     uint8_t ApuLogDir(int i) const { return m_apuLog[i].dir; }
+    uint64_t ApuLogCyc(int i) const { return m_apuLog[i].cyc; }
     int ApuReadLogCount() const { return m_apuReadLogCount; }
     uint32_t ApuReadLogPc(int i) const { return m_apuReadLog[i].pc; }
     uint8_t ApuReadLogPort(int i) const { return m_apuReadLog[i].port; }
