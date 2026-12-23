@@ -88,14 +88,19 @@ std::string SramPath() {
     return RomBasePath() + ".srm";
 }
 
+double g_displayFps = 0.0;
+
 void UpdateTitle() {
-    std::string title = "SNES Emu " EMU_VERSION " - Backend: ";
+    char fps[32];
+    std::snprintf(fps, sizeof(fps), " - %.1f FPS", g_displayFps);
+    std::string title = "SimpleNES " EMU_VERSION " - Backend: ";
     title += g_video ? g_video->GetName() : "none";
     if (g_rom.IsLoaded()) {
         std::string romTitle = g_rom.Title();
         if (romTitle.size() > 40) romTitle = romTitle.substr(0, 40);
         title += " - " + romTitle;
     }
+    title += fps;
     SetWindowTextA(g_hwnd, title.c_str());
 }
 
@@ -507,7 +512,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     AdjustWindowRect(&rc, style, TRUE);
 
     g_hwnd = CreateWindowExA(
-        0, wc.lpszClassName, "SNES Emu", style,
+        0, wc.lpszClassName, "SimpleNES", style,
         CW_USEDEFAULT, CW_USEDEFAULT,
         rc.right - rc.left, rc.bottom - rc.top,
         nullptr, CreateMainMenu(), hInstance, nullptr);
@@ -547,6 +552,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&lastTime);
     const double targetFrameSec = 1.0 / 60.0988;  // NTSC SNES frame rate.
+    // Without this Sleep(1) is rounded up to the 15.6 ms timer tick, which
+    // makes the loop miss every other frame (~30 fps) on many systems.
+    timeBeginPeriod(1);
+    double accumulator = 0.0;
+    LARGE_INTEGER fpsTime{};
+    QueryPerformanceCounter(&fpsTime);
+    int framesSinceFps = 0;
 
     MSG msg{};
     bool running = true;
@@ -563,20 +575,42 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         if (!running) break;
 
         QueryPerformanceCounter(&now);
-        const double elapsed =
+        double elapsed =
             static_cast<double>(now.QuadPart - lastTime.QuadPart) / static_cast<double>(freq.QuadPart);
-        if (elapsed >= targetFrameSec) {
-            lastTime = now;
+        lastTime = now;
+        if (elapsed > 0.25) elapsed = 0.25;  // do not spiral after a long stall
+        accumulator += elapsed;
+
+        int ran = 0;
+        while (accumulator >= targetFrameSec && ran < 4) {
             g_snes.RunFrame();
+            accumulator -= targetFrameSec;
+            ++ran;
+            ++framesSinceFps;
+        }
+        if (ran) {
             PushAudio();
             if (g_video) {
                 g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, SnesCore::HEIGHT);
             }
         } else {
-            Sleep(1);
+            const double waitMs = (targetFrameSec - accumulator) * 1000.0;
+            Sleep(waitMs > 1.0 ? static_cast<DWORD>(waitMs) : 1);
+        }
+
+        LARGE_INTEGER fpsNow{};
+        QueryPerformanceCounter(&fpsNow);
+        const double fpsSeconds =
+            static_cast<double>(fpsNow.QuadPart - fpsTime.QuadPart) / static_cast<double>(freq.QuadPart);
+        if (fpsSeconds >= 0.5) {
+            g_displayFps = double(framesSinceFps) / fpsSeconds;
+            framesSinceFps = 0;
+            fpsTime = fpsNow;
+            UpdateTitle();
         }
     }
 
+    timeEndPeriod(1);
     SaveSram();
     g_audio.Stop();
     if (g_accel) DestroyAcceleratorTable(g_accel);
