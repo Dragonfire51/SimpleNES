@@ -11,12 +11,12 @@ class Ppu {
 public:
     static constexpr int kWidth = 256;
     static constexpr int kHeight = 224;
-    static constexpr uint32_t kVramBytes = 0x8000;
+    static constexpr uint32_t kVramWords = 0x8000;
     static constexpr uint32_t kCgramBytes = 0x200;
     static constexpr uint32_t kOamBytes = 0x220;
 
     uint8_t regs[0x40] = {};
-    uint8_t vram[kVramBytes] = {};
+    uint16_t vram[kVramWords] = {};
     uint8_t cgram[kCgramBytes] = {};
     uint8_t oam[kOamBytes] = {};
     uint16_t vramAddress = 0;
@@ -96,15 +96,14 @@ public:
                 break;
             case 0x18:
                 NoteVramWrite();
-                vram[vramAddress & 0x7FFF] = value;
+                vram[vramAddress & 0x7FFF] =
+                    uint16_t((vram[vramAddress & 0x7FFF] & 0xFF00) | value);
                 if (!vramWord) AdvanceVram();
                 break;
             case 0x19:
-                // $2119 is the high byte: it lands at address ^ 1 and does not
-                // touch the low byte (writing both here corrupted every word
-                // upload, which is how games send their tiles).
                 NoteVramWrite();
-                vram[vramAddress ^ 1] = value;
+                vram[vramAddress & 0x7FFF] =
+                    uint16_t((vram[vramAddress & 0x7FFF] & 0x00FF) | (uint16_t(value) << 8));
                 if (vramWord) AdvanceVram();
                 break;
             case 0x21:
@@ -175,8 +174,7 @@ public:
     }
 
     void AdvanceVram() {
-        // Word access steps by whole words, so the low/high pair stays aligned.
-        vramAddress = uint16_t(vramAddress + (vramWord ? vramStep * 2 : vramStep));
+        vramAddress = uint16_t((vramAddress + vramStep) & 0x7FFF);
     }
 
     uint32_t Color(int index) const {
@@ -240,12 +238,12 @@ public:
         if (width == 64) {
             const int screen = (tileX >= 32) ? 1 : 0;
             tileX &= 31;
-            const uint32_t address = mapBase + (uint32_t(tileY) * 32 + uint32_t(tileX)) * 2 +
-                                     uint32_t(screen) * 0x800;
-            return uint16_t(vram[address & 0x7FFF] | (uint16_t(vram[(address + 1) & 0x7FFF]) << 8));
+            const uint32_t address = mapBase + uint32_t(tileY) * 32 + uint32_t(tileX) +
+                                     uint32_t(screen) * 0x400;
+            return vram[address & 0x7FFF];
         }
-        const uint32_t address = mapBase + (uint32_t(tileY % 32) * 32 + uint32_t(tileX % 32)) * 2;
-        return uint16_t(vram[address & 0x7FFF] | (uint16_t(vram[(address + 1) & 0x7FFF]) << 8));
+        const uint32_t address = mapBase + uint32_t(tileY % 32) * 32 + uint32_t(tileX % 32);
+        return vram[address & 0x7FFF];
     }
 
 private:
@@ -263,7 +261,7 @@ private:
         const bool big = (objsel & 0x20) != 0;
         const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
         const int spriteH = kSpriteSizes[sizeCode][big ? 3 : 1];
-        const uint32_t charBase = uint32_t(objsel & 0x07) << 14;
+        const uint32_t charBase = uint32_t(objsel & 0x07) << 13;
         const int tileStep = (objsel & 0x18) ? 1 : 0;
         for (int i = 0; i < 128; ++i) {
             const uint8_t base = uint8_t(i * 4);
@@ -281,7 +279,7 @@ private:
             for (int ty = 0; ty < tilesY; ++ty) {
                 for (int tx = 0; tx < tilesX; ++tx) {
                     const int sequence = ty * 16 + tx * (tileStep ? 2 : 1);
-                    const uint32_t address = charBase + uint32_t((tile + sequence) & 0xFF) * 32u;
+                    const uint32_t address = charBase + uint32_t((tile + sequence) & 0xFF) * 16u;
                     for (int py = 0; py < 8; ++py) {
                         for (int px = 0; px < 8; ++px) {
                             const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
@@ -289,9 +287,9 @@ private:
                             if (sx < 0 || sx >= kWidth || sy < 0 || sy >= kHeight) continue;
                             int color = 0;
                             for (int bit = 0; bit < 4; bit += 2) {
-                                const uint32_t plane = address + uint32_t(py * 2) + (bit ? 16u : 0u);
-                                const uint8_t low = vram[plane & 0x7FFF];
-                                const uint8_t high = vram[(plane + 1) & 0x7FFF];
+                                const uint32_t plane = address + uint32_t(py * 2) + (bit ? 8u : 0u);
+                                const uint8_t low = uint8_t(vram[plane & 0x7FFF] & 0xFF);
+                                const uint8_t high = uint8_t(vram[plane & 0x7FFF] >> 8);
                                 color |= ((low >> (7 - px)) & 1) << bit;
                                 color |= ((high >> (7 - px)) & 1) << (bit + 1);
                             }
@@ -368,9 +366,11 @@ private:
                 const int tileY = int((py >> 3) & 0x7F);
                 const int fineX = int(px & 7) ^ (flipX ? 7 : 0);
                 const int fineY = int(py & 7) ^ (flipY ? 7 : 0);
-                const uint8_t tile = vram[(tileY * 128 + tileX) & 0x7FFF];
-                const uint32_t address = uint32_t(tile) * 128u + uint32_t(fineY) * 16u + uint32_t(fineX);
-                const uint8_t color = vram[address & 0x7FFF];
+                const uint8_t tile = uint8_t(vram[(tileY * 128 + tileX) & 0x7FFF] & 0xFF);
+                const uint32_t address = uint32_t(tile) * 64u + uint32_t(fineY) * 8u + uint32_t(fineX);
+                const uint8_t color = (address & 1)
+                    ? uint8_t(vram[(address >> 1) & 0x7FFF] >> 8)
+                    : uint8_t(vram[(address >> 1) & 0x7FFF] & 0xFF);
                 if (color == 0) continue;
                 if (!WindowAllows(0, x)) continue;
                 out[y * kWidth + x] = ApplyMath(0, Color(color));
@@ -397,19 +397,18 @@ private:
                 const bool flipY = (entry & 0x8000) != 0;
                 const int px = flipX ? 7 - (sx & 7) : (sx & 7);
                 const int py = flipY ? 7 - (sy & 7) : (sy & 7);
-                const uint32_t tileAddress = charBase + uint32_t(tile) * uint32_t(bpp * 8);
+                const uint32_t tileAddress = charBase + uint32_t(tile) * uint32_t(bpp * 4);
                 int color = 0;
                 if (bpp == 2) {
-                    const uint32_t plane = tileAddress + uint32_t(py) * 2;
-                    const uint8_t low = vram[plane & 0x7FFF];
-                    const uint8_t high = vram[(plane + 1) & 0x7FFF];
-                    color = ((low >> (7 - px)) & 1) | (((high >> (7 - px)) & 1) << 1);
+                    const uint16_t plane = vram[(tileAddress + uint32_t(py)) & 0x7FFF];
+                    color = int(((plane >> (7 - px)) & 1) | (((plane >> (15 - px)) & 1) << 1));
                 } else {
                     for (int bit = 0; bit < bpp; bit += 2) {
                         const uint32_t plane = tileAddress + uint32_t(py * 2) +
-                                               uint32_t((bit / 2) * 16);
-                        const uint8_t low = vram[plane & 0x7FFF];
-                        const uint8_t high = vram[(plane + 1) & 0x7FFF];
+                                               uint32_t((bit / 2) * 8);
+                        const uint16_t word = vram[plane & 0x7FFF];
+                        const uint8_t low = uint8_t(word & 0xFF);
+                        const uint8_t high = uint8_t(word >> 8);
                         color |= ((low >> (7 - px)) & 1) << bit;
                         color |= ((high >> (7 - px)) & 1) << (bit + 1);
                     }

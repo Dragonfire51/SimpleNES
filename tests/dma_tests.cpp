@@ -89,8 +89,7 @@ void TestPairMode() {
     bus.Write(0x4306, 0x00);
     bus.Write(0x420B, 0x01);
     core.RunDma();
-    CHECK_EQ(core.GetPpu().vram[0], 0x12);  // VMDATAL wrote the low byte
-    CHECK_EQ(core.GetPpu().vram[1], 0x34);  // VMDATAH wrote the high byte
+    CHECK_EQ(core.GetPpu().vram[0], 0x3412);  // VMDATAL low byte, VMDATAH high byte
 }
 }  // namespace
 

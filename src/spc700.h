@@ -5,6 +5,9 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#ifdef APU_TRACE
+#include <cstdio>
+#endif
 
 class Spc700 {
 public:
@@ -85,6 +88,9 @@ private:
             case 0xF2: return dspAddr;
             case 0xF3: return dspRead ? dspRead(dspAddr) : 0;
             case 0xF4: case 0xF5: case 0xF6: case 0xF7:
+#ifdef APU_TRACE
+                std::fprintf(stderr, "  SPC pc=%04X reads port%c = %02X\n", pc, '0' + (reg - 0xF4), cpuToApu[reg - 0xF4]);
+#endif
                 return cpuToApu[reg - 0xF4];
             case 0xF8: case 0xF9: return 0xFF;
             case 0xFA: case 0xFB: case 0xFC: return timerDiv[reg - 0xFA];
@@ -94,6 +100,9 @@ private:
     void WriteIo(uint8_t reg, uint8_t value) {
         switch (reg) {
             case 0xF1:
+#ifdef APU_TRACE
+                std::fprintf(stderr, "  SPC pc=%04X writes F1 = %02X\n", pc, value);
+#endif
                 control = value;
                 ipl = (value & 0x80) != 0;
                 if (value & 0x10) { timerCount[0] = 0; timerOut[0] = 0; timerAcc[0] = 0; }
@@ -102,7 +111,12 @@ private:
                 break;
             case 0xF2: dspAddr = value; break;
             case 0xF3: if (dspWrite) dspWrite(dspAddr, value); break;
-            case 0xF4: case 0xF5: case 0xF6: case 0xF7: apuToCpu[reg - 0xF4] = value; break;
+            case 0xF4: case 0xF5: case 0xF6: case 0xF7:
+#ifdef APU_TRACE
+                std::fprintf(stderr, "  SPC pc=%04X writes port%c = %02X\n", pc, '0' + (reg - 0xF4), value);
+#endif
+                apuToCpu[reg - 0xF4] = value;
+                break;
             case 0xFA: case 0xFB: case 0xFC: timerDiv[reg - 0xFA] = value; break;
             default: break;
         }

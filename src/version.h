@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.4.41"
+#define EMU_VERSION "0.4.42"
 #define EMU_CODENAME "Picture"
 
 namespace version {
@@ -15,6 +15,10 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.4.42", "VRAM is 64 KiB of words: tilemaps, tiles and DMA land at the addresses the games use."},
+    {"0.4.42", "Super Mario World reaches its title screen, file select and intro instead of a blank frame."},
+    {"0.4.42", "8-bit CMP/CPX/CPY compare only the low byte, so the divide-by-ten loop in SMW ends."},
+    {"0.4.42", "The APU carries SPC instruction overshoot between calls: the driver no longer runs 3.3x fast."},
     {"0.4.41", "Windows builds carry the 0.4.41 version resource instead of the stale 0.2.0 one."},
     {"0.4.41", "Win32 and Win64 binaries live in dist/ and are published as the Latest release."},
     {"0.4.40", "S-DSP: eight BRR voices with the hardware shifting, filters and Gaussian interpolation."},

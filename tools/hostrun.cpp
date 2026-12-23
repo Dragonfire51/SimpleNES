@@ -40,15 +40,15 @@ int main(int argc, char** argv) {
     std::fclose(out);
     {
         std::FILE* dump = std::fopen("/tmp/vram.bin", "wb");
-        std::fwrite(core.GetPpu().vram, 1, Ppu::kVramBytes, dump);
+        std::fwrite(core.GetPpu().vram, 2, Ppu::kVramWords, dump);
         std::fclose(dump);
-        const uint8_t* vram = core.GetPpu().vram;
+        const uint16_t* vram = core.GetPpu().vram;
         std::printf("tilemap $0000: ");
-        for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[i]);
+        for (int i = 0; i < 16; ++i) std::printf("%04X ", vram[i]);
         std::printf("\nfont $4000:    ");
-        for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4000 + i]);
+        for (int i = 0; i < 16; ++i) std::printf("%04X ", vram[0x2000 + i]);
         std::printf("\nfont $4100:    ");
-        for (int i = 0; i < 16; ++i) std::printf("%02X ", vram[0x4100 + i]);
+        for (int i = 0; i < 16; ++i) std::printf("%04X ", vram[0x2080 + i]);
         std::printf("\n");
     }
     for (int i = 0; i < core.ApuLogCount(); ++i)

@@ -1,5 +1,8 @@
 #pragma once
 #include <cstdint>
+#ifdef APU_TRACE
+#include <cstdio>
+#endif
 
 #include "dsp.h"
 #include "spc700.h"
@@ -61,14 +64,21 @@ public:
         for (int i = 0; i < 100000 && (spc.apuToCpu[0] != 0xAA || spc.apuToCpu[1] != 0xBB); ++i) spc.Step();
     }
 
-    void WritePort(int index, uint8_t value) { spc.WritePort(index, value); }
+    void WritePort(int index, uint8_t value) {
+#ifdef APU_TRACE
+        std::fprintf(stderr, "S-CPU -> APU port%d = %02X\n", index, value);
+#endif
+        spc.WritePort(index, value);
+    }
     uint8_t ReadPort(int index) const { return spc.ReadPort(index); }
 
     void Run(int cycles) {
-        int budget = cycles;
-        while (budget > 0) {
+        // Carry the overshoot of the last SPC instruction into the next call, so
+        // averaging over many small calls still clocks the APU at 1.024 MHz.
+        m_apuBudget += cycles;
+        while (m_apuBudget > 0) {
             const int used = spc.Step();
-            budget -= used;
+            m_apuBudget -= used;
             m_dspClock += used;
             while (m_dspClock >= 32) {  // 1.024 MHz / 32 = 32 kHz
                 m_dspClock -= 32;
@@ -85,6 +95,6 @@ public:
     // True once a sound driver has taken over from the IPL ROM.
     bool Ready() const { return !spc.IplEnabled(); }
 
-private:
+    int64_t m_apuBudget = 0;
     int m_dspClock = 0;
 };
