@@ -217,6 +217,7 @@ private:
         const uint16_t full = static_cast<uint16_t>(address);
         if (full >= 0x2140 && full <= 0x2143) {
             const uint8_t v = m_apu ? m_apu->ReadPort(int(full & 3)) : 0;
+            if (m_onApuRead) m_onApuRead(int(full & 3), v);
             ++m_apuReadCount[full & 3];
             m_apuLastRead[full & 3] = v;
             return v;
@@ -287,5 +288,6 @@ private:
 
 public:
     std::function<void(uint32_t, uint8_t)> m_onIoWrite;
+    std::function<void(int, uint8_t)> m_onApuRead;
     std::function<uint8_t(uint32_t)> m_onIoRead;
 };
