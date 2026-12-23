@@ -169,7 +169,15 @@ private:
             const int apuCycles = int(m_apuAcc / 1000u);
             m_apuAcc %= 1000u;
             m_apu.Run(apuCycles);
-            if (hblank) m_bus.SetHblankFlag(elapsed >= kHblankStartCycle);
+            if (hblank) {
+                // H counts 0-339 over the line while the CPU gets ~227 cycles;
+                // scale so an H target in the HBlank range is reached near
+                // kHblankStartCycle instead of only matching H=0.
+                m_bus.SetHCounter((elapsed * 3) / 2);
+                m_bus.CheckIrq();
+                if (m_bus.IrqAsserted()) m_cpu.SetIrqLine(true);
+                m_bus.SetHblankFlag(elapsed >= kHblankStartCycle);
+            }
         }
         m_bus.SetHblankFlag(false);
         return elapsed;
@@ -204,7 +212,7 @@ private:
             if (render) m_ppu.RenderLine(m_framebuffer.data(), line);
             RunCpuSlice(kCpuCyclesPerLine +
                         (frameLine < kCpuCycleRemainder ? 1 : 0), true);
-            m_cpu.SetIrqLine(false);
+            m_cpu.SetIrqLine(m_bus.IrqAsserted());
         }
         m_bus.SetHblankFlag(false);
         if (render) ++m_ppu.frames;

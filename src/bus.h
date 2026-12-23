@@ -48,6 +48,7 @@ public:
         m_hblank = false;
         m_irqFlag = false;
         m_hCounter = 0;
+        m_prevHCounter = 0;
         m_vCounter = 0;
         m_nmiLatch = false;
     }
@@ -157,19 +158,21 @@ public:
 
     void SetHblankFlag(bool on) { m_hblank = on; }
     bool HblankFlag() const { return m_hblank; }
-    void SetHvCounters(int h, int v) { m_hCounter = h; m_vCounter = v; }
+    void SetHvCounters(int h, int v) { m_hCounter = h; m_prevHCounter = h; m_vCounter = v; }
+    void SetHCounter(int h) { m_prevHCounter = m_hCounter; m_hCounter = h; }
 
-    // Called at the start of each scanline. The V match is the one commercial
-    // games use for status-bar splits; H=0 is the only H match the line-level
-    // scheduler can represent.
+    // Called at the start of each scanline and again as the H counter advances.
+    // The V match is the one commercial games use for status-bar splits.
     void CheckIrq() {
         const uint8_t enable = IoByte(0x4200);
-        if ((enable & 0x10) &&
+        if ((enable & 0x20) &&
             m_vCounter == (IoByte(0x4209) | (IoByte(0x420A) << 8))) {
             m_irqFlag = true;
         }
-        if ((enable & 0x20) &&
-            m_hCounter == (IoByte(0x4207) | (IoByte(0x4208) << 8))) {
+        const int hTarget = IoByte(0x4207) | (IoByte(0x4208) << 8);
+        if ((enable & 0x40) &&
+            (m_hCounter == hTarget ||
+             (m_prevHCounter < hTarget && hTarget <= m_hCounter))) {
             m_irqFlag = true;
         }
     }
@@ -200,6 +203,7 @@ private:
     bool m_hblank = false;
     mutable bool m_irqFlag = false;
     int m_hCounter = 0;
+    int m_prevHCounter = 0;
     int m_vCounter = 0;
     mutable bool m_nmiLatch = false;
     // Auto-joypad 16-bit order: B,Y,Select,Start,Up,Down,Left,Right in the

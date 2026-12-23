@@ -134,6 +134,12 @@ absolutas usan el banco de datos `DB`, y `JMP (abs,X)` lee su puntero del banco
 de programa. Con eso *4 Nin Shogi (J)* deja el bucle de espera del APU y llega
 a su pantalla de título.
 
+**0.6.4** arregla las IRQ de `$4200`: los bits 6 y 5 son H y V (estaban
+intercambiados), y el contador H avanza durante la línea con detección de cruce
+del objetivo, no sólo en H=0. *Final Fantasy Mystic Quest* deja de esperar una
+IRQ de V que nunca llegaba y empieza a dibujar; el resto de juegos de prueba
+sigue igual.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

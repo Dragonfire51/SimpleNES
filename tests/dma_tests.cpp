@@ -213,11 +213,50 @@ void TestIrqHandler() {
     SnesCore core;
     core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
     Bus& bus = core.GetBusMutable();
-    bus.Write(0x4200, 0x10);  // V-IRQ enabled, NMI off
+    bus.Write(0x4200, 0x20);  // V-IRQ enabled (NMITIMEN bit 5), NMI off
     bus.Write(0x4209, 0x10);  // line 16
     core.RunFrame();
     CHECK_EQ(bus.Wram()[0], 0x01);  // handler ran
     CHECK_EQ(bus.IrqFlag(), 0);     // reading $4211 acknowledged it
+}
+
+
+void TestIrqEnableBits() {
+    Bus bus;
+    bus.Write(0x4209, 0x10);  // V target 16, not the current line 0
+    bus.Write(0x4207, 0xE8);  // H target 232
+    bus.SetHvCounters(0xE8, 0x00);
+
+    bus.Write(0x4200, 0x20);  // V-IRQ only
+    bus.CheckIrq();
+    CHECK_EQ(bus.IrqFlag(), 0);
+
+    bus.Write(0x4200, 0x40);  // H-IRQ only
+    bus.CheckIrq();
+    CHECK_EQ(bus.IrqFlag(), 1);
+}
+
+void TestHirqTarget() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    const uint8_t reset[] = {0x58, 0xEA, 0x4C, 0x00, 0x80};
+    const uint8_t irq[] = {0xA9, 0x01, 0x85, 0x00, 0xAD, 0x11, 0x42, 0x40};
+    std::memcpy(rom.data(), reset, sizeof(reset));
+    std::memcpy(rom.data() + 0x10, irq, sizeof(irq));
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+    rom[0x7FFE] = 0x10;
+    rom[0x7FFF] = 0x80;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4200, 0x40);  // H-IRQ only
+    bus.Write(0x4207, 0xE8);
+    bus.Write(0x4208, 0x00);
+    core.RunFrame();
+    CHECK_EQ(bus.Wram()[0], 0x01);
+    CHECK_EQ(bus.IrqFlag(), 0);
 }
 
 void TestMachineReset() {
@@ -253,6 +292,8 @@ int main() {
     TestHdmaRepeat();
     TestHblankFlag();
     TestIrqHandler();
+    TestIrqEnableBits();
+    TestHirqTarget();
     TestPairMode();
     TestVramUpload();
     TestCgramUpload();
