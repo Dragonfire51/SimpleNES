@@ -75,25 +75,23 @@ public:
                 }
                 break;
             case Stage::Transfer:
+                // Documented IPL protocol: $2140 carries the byte counter and
+                // the IPL echoes it, $2141 carries the data byte. A zero counter
+                // ends the transfer and the next address pair is the entry point.
                 if (index == 0) {
-                    aram[transferAddress] = value;
-                    transferAddress = uint16_t(transferAddress + 1);
-                    ++bytesUploaded;
-                    // Some games write the byte counter to $2140 and wait for
-                    // it to be echoed there (Super Mario World at $80D3), while
-                    // others use $2141 for the counter; echo on both.
-                    outPorts[0] = value;
-                } else if (index == 1) {
-                    // Index 0 ends the transfer: the next address pair is the entry point.
                     if (value == 0 && transferIndex > 0) {
                         entryPoint = uint16_t(outPorts[2] | (uint16_t(outPorts[3]) << 8));
-                        outPorts[1] = 0;
+                        outPorts[0] = 0;
                         stage = Stage::Run;
                         break;
                     }
-                    transferIndex = uint8_t(value + 1);
-                    outPorts[1] = transferIndex;  // IPL echoes index + 1
+                    transferIndex = value;
+                    outPorts[0] = value;
                     iplDrove = true;
+                } else if (index == 1) {
+                    aram[transferAddress] = value;
+                    transferAddress = uint16_t(transferAddress + 1);
+                    ++bytesUploaded;
                 } else {
                     outPorts[index] = value;
                 }

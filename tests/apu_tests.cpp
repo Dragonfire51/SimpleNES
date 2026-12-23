@@ -33,9 +33,9 @@ void TestIplHandshake() {
 
     const uint8_t program[3] = {0xCD, 0xEF, 0x12};
     for (int i = 0; i < 3; ++i) {
-        apu.WritePort(1, uint8_t(i));
-        apu.WritePort(0, program[i]);
-        CHECK_EQ(apu.ReadPort(1), i + 1);
+        apu.WritePort(1, program[i]);        // $2141: data byte
+        apu.WritePort(0, uint8_t(i + 1));    // $2140: byte counter
+        CHECK_EQ(apu.ReadPort(0), i + 1);    // the IPL echoes the counter
     }
     CHECK_EQ(apu.aram[0x0200], 0xCD);
     CHECK_EQ(apu.aram[0x0201], 0xEF);
@@ -44,7 +44,7 @@ void TestIplHandshake() {
 
     apu.WritePort(2, 0x00);   // entry point $0200
     apu.WritePort(3, 0x02);
-    apu.WritePort(1, 0x00);
+    apu.WritePort(0, 0x00);   // a zero counter ends the transfer
     CHECK_EQ(apu.Ready(), 1);
     CHECK_EQ(apu.entryPoint, 0x0200);
 }
