@@ -1,4 +1,5 @@
-// Host tests for the APU boot link: the IPL handshake and the upload path.
+// Host tests for the APU boot link: the real IPL handshake, the upload path and
+// a few SPC700 instruction cases. No Windows needed.
 #include <cstdio>
 #include "apu.h"
 
@@ -14,57 +15,114 @@ void Report(bool ok, const char* what, int line, unsigned got, unsigned want) {
 }
 #define CHECK_EQ(a, b) Report((a) == (b), #a " == " #b, __LINE__, unsigned(a), unsigned(b))
 
-// Mirrors what a game does at boot: $BBAA, address + $CC, then data blocks.
-void TestIplHandshake() {
-    Apu apu;
-    apu.Reset();
-    CHECK_EQ(apu.stage == Apu::Stage::WaitIpl, 1);
-
-    apu.WritePort(0, 0xAA);   // STA $2140 stores the low byte first
-    apu.WritePort(1, 0xBB);
-    CHECK_EQ(apu.ReadPort(0), 0xAA);
-    CHECK_EQ(apu.ReadPort(1), 0xBB);
-    CHECK_EQ(apu.stage == Apu::Stage::WaitAddress, 1);
-
-    apu.WritePort(2, 0x00);
-    apu.WritePort(3, 0x02);
-    apu.WritePort(1, 0xCC);
-    CHECK_EQ(apu.ReadPort(1), 0xCC);
-
-    const uint8_t program[3] = {0xCD, 0xEF, 0x12};
-    for (int i = 0; i < 3; ++i) {
-        apu.WritePort(1, program[i]);        // $2141: data byte
-        apu.WritePort(0, uint8_t(i + 1));    // $2140: byte counter
-        CHECK_EQ(apu.ReadPort(0), program[i]);  // the IPL echoes the data byte
+// Runs the APU until a port reads the wanted value, or the budget runs out.
+bool RunUntilPort(Apu& apu, int port, uint8_t want, int budget = 2000000) {
+    for (int i = 0; i < budget; ++i) {
+        if (apu.ReadPort(port) == want) return true;
+        apu.Run(2);
     }
-    CHECK_EQ(apu.aram[0x0200], 0xCD);
-    CHECK_EQ(apu.aram[0x0201], 0xEF);
-    CHECK_EQ(apu.aram[0x0202], 0x12);
-    CHECK_EQ(apu.bytesUploaded, 3);
-
+    return false;
 }
 
-void TestIdlePorts() {
+// What a game does at boot: read $BBAA, hand over an address, then a program.
+void Upload(Apu& apu, uint16_t address, const uint8_t* code, int size, uint16_t entry) {
+    CHECK_EQ(apu.ReadPort(0), 0xAA);
+    CHECK_EQ(apu.ReadPort(1), 0xBB);
+    apu.WritePort(2, uint8_t(address));
+    apu.WritePort(3, uint8_t(address >> 8));
+    apu.WritePort(1, 0xCC);
+    apu.WritePort(0, 0xCC);
+    for (int i = 0; i < 40000 && apu.ReadPort(0) != 0xCC; ++i) apu.Run(2);
+    CHECK_EQ(apu.ReadPort(0), 0xCC);
+    for (int i = 0; i < size; ++i) {
+        apu.WritePort(1, code[i]);
+        apu.WritePort(0, uint8_t(i));
+        const bool echoed = RunUntilPort(apu, 0, uint8_t(i));  // IPL echoes the counter
+        Report(echoed, "transfer counter echoed", __LINE__, apu.ReadPort(0), uint8_t(i));
+        apu.Run(8);  // the port is echoed one instruction before the store
+        Report(apu.spc.aram[address + i] == code[i], "byte in ARAM", __LINE__,
+               apu.spc.aram[address + i], code[i]);
+    }
+    apu.WritePort(2, uint8_t(entry));
+    apu.WritePort(3, uint8_t(entry >> 8));
+    apu.WritePort(1, 0x00);
+    apu.WritePort(0, uint8_t(size + 2));
+    for (int i = 0; i < 40000 && apu.ReadPort(0) != uint8_t(size + 2); ++i) apu.Run(2);
+    CHECK_EQ(apu.ReadPort(0), uint8_t(size + 2));
+}
+
+void TestIplAnnounces() {
     Apu apu;
     apu.Reset();
-    CHECK_EQ(apu.ReadPort(0), 0xAA);  // the IPL announces $BBAA at power-on
-    apu.WritePort(0, 0x12);
-    CHECK_EQ(apu.ReadPort(0), 0x12);  // after the handshake the port is a latch
+    CHECK_EQ(apu.ReadPort(0), 0xAA);
+    CHECK_EQ(apu.ReadPort(1), 0xBB);
+    CHECK_EQ(apu.Ready(), 0);
+}
+
+void TestUploadAndRun() {
+    Apu apu;
+    apu.Reset();
+    // MOV A,#$5A ; MOV $F4,A ; MOV $F5,#$A5 ; BRA -2
+    const uint8_t program[] = {0xE8, 0x5A, 0xC4, 0xF4, 0x8F, 0xA5, 0xF5, 0x8F, 0x00, 0xF1, 0x2F, 0xFE};
+    Upload(apu, 0x0300, program, sizeof program, 0x0300);
+    for (int i = 0; i < int(sizeof program); ++i) CHECK_EQ(apu.spc.aram[0x0300 + i], program[i]);
+    for (int i = 0; i < 2000 && apu.ReadPort(0) != 0x5A; ++i) apu.Run(2);
+    apu.Run(32);  // let the driver finish its first instructions
+    CHECK_EQ(apu.ReadPort(0), 0x5A);
+    CHECK_EQ(apu.ReadPort(1), 0xA5);
+    CHECK_EQ(apu.Ready(), 1);
+}
+
+void TestPortLatch() {
+    Apu apu;
+    apu.Reset();
+    apu.ReadPort(0);
+    for (int i = 0; i < 4; ++i) apu.WritePort(i, uint8_t(0x40 + i));
+    for (int i = 0; i < 4; ++i) CHECK_EQ(apu.spc.cpuToApu[i], 0x40 + i);
+}
+
+void TestInstructions() {
+    Spc700 spc;
+    spc.Reset();
+    // MOV A,#$12 ; ADC A,#$34 ; P is 0 at reset with C=0.
+    spc.aram[0x0200] = 0xE8; spc.aram[0x0201] = 0x12;
+    spc.aram[0x0202] = 0x88; spc.aram[0x0203] = 0x34;  // 0x88 = ADC A,#imm
+    spc.pc = 0x0200;
+    spc.Step();
+    CHECK_EQ(spc.a, 0x12);
+    spc.Step();
+    CHECK_EQ(spc.a, 0x46);
+    CHECK_EQ(spc.psw & 0x01, 0);  // no carry
+    CHECK_EQ(spc.psw & 0x08, 0);  // no half carry
+
+    // MOV dp,#imm ; MOV dp,#imm ; INCW dp
+    spc.aram[0x0204] = 0x8F; spc.aram[0x0205] = 0xFF; spc.aram[0x0206] = 0x10;
+    spc.aram[0x0207] = 0x8F; spc.aram[0x0208] = 0xFF; spc.aram[0x0209] = 0x11;
+    spc.aram[0x020A] = 0x3A; spc.aram[0x020B] = 0x10;  // INCW $10
+    spc.pc = 0x0204;
+    spc.Step();
+    spc.Step();
+    spc.Step();
+    CHECK_EQ(spc.aram[0x10], 0x00);
+    CHECK_EQ(spc.aram[0x11], 0x00);
+    CHECK_EQ(spc.psw & 0x02, 0x02);  // Z set by INCW wrapping
+
+    // DAA after 0x99 with H set gives 0x9F, N set.
+    spc.a = 0x99;
+    spc.psw = 0x0A;  // H and Z
+    spc.aram[0x0210] = 0xDF;  // DAA
+    spc.pc = 0x0210;
+    spc.Step();
+    CHECK_EQ(spc.a, 0x9F);
+    CHECK_EQ(spc.psw & 0x80, 0x80);
 }
 }  // namespace
 
-void TestPortMirrorIndependence() {
-    Apu apu;
-    apu.Reset();
-    apu.ReadPort(0);                    // read the IPL word to unlock the ports
-    for (int i = 0; i < 4; ++i) apu.WritePort(i, uint8_t(0x40 + i));
-    for (int i = 0; i < 4; ++i) CHECK_EQ(apu.ReadPort(i), 0x40 + i);
-}
-
 int main() {
-    TestIplHandshake();
-    TestIdlePorts();
-    TestPortMirrorIndependence();
+    TestIplAnnounces();
+    TestUploadAndRun();
+    TestPortLatch();
+    TestInstructions();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

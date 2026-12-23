@@ -7,3 +7,13 @@ for suite in cpu_tests ppu_tests apu_tests dma_tests; do
     $CXX -std=c++17 -Wall -Wextra -O1 -Isrc tests/$suite.cpp -o tests/$suite
     ./tests/$suite
 done
+
+# The SPC700 instruction suite is a real cartridge: it uploads three drivers
+# through the IPL and reports through the APU ports.
+python3 - <<'EOF'
+import zipfile
+with zipfile.ZipFile('snes-tests.zip') as archive:
+    open('/tmp/spctest.sfc', 'wb').write(archive.read('spctest/spctest.sfc'))
+EOF
+$CXX -std=c++17 -Wall -Wextra -O2 -Isrc tests/spctest_rom.cpp -o tests/spctest_rom
+./tests/spctest_rom /tmp/spctest.sfc

@@ -9,6 +9,13 @@ simple_snes.ini
 *.srm
 *.sst
 
+# Host test binaries built by tests/run_tests.sh.
+tests/cpu_tests
+tests/ppu_tests
+tests/apu_tests
+tests/dma_tests
+tests/spctest_rom
+
 # Agent state.
 .openhands/
 SHA256SUMS
