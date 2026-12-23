@@ -16,7 +16,7 @@ BEGIN
             VALUE "FileDescription", "SNES Emu"
             VALUE "FileVersion", "0.4.41"
             VALUE "InternalName", "snes_emu"
-            VALUE "OriginalFilename", "snes_emu64.exe"
+            VALUE "OriginalFilename", "snes_emu.exe"
             VALUE "ProductName", "SNES Emu"
             VALUE "ProductVersion", "0.4.41"
         END
