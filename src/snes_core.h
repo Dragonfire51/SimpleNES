@@ -221,7 +221,7 @@ private:
     }
 
 public:
-    SnesCore() : m_framebuffer(WIDTH * HEIGHT, 0) {}
+    SnesCore() : m_framebuffer(WIDTH * HEIGHT, 0) { m_bus.SetApu(&m_apu); }
 
     // 262 lines * 1364 master cycles / 6 = ~59.5k CPU cycles per 60 Hz frame.
     static constexpr int kCpuCyclesPerFrame = 59561;

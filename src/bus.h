@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "apu.h"
 #include "cartridge.h"
 
 // 65816 address bus: 24 bits, WRAM mirrors, the I/O window, SRAM and the ROM
@@ -127,6 +128,7 @@ public:
 
     // $4210/$4211/$4212 status the shell raises once per frame (no PPU yet).
     void SetButtons(uint16_t buttons) { m_buttons = buttons; }
+    void SetApu(Apu* apu) { m_apu = apu; }
     uint16_t Buttons() const { return m_buttons; }
 
     void SetVblankFlag(bool on) {
@@ -137,6 +139,7 @@ public:
 
 private:
     uint8_t m_wram[kWramBytes];
+    Apu* m_apu = nullptr;
     mutable uint32_t m_wramPort = 0;  // $2181-$2183 address for the $2180 data port
     uint8_t m_io[kIoWindow];
     const uint8_t* m_rom = nullptr;
@@ -208,6 +211,8 @@ private:
 
     uint8_t ReadIo(uint32_t address) const {
         const uint16_t full = static_cast<uint16_t>(address);
+        if (full >= 0x2140 && full <= 0x2143)
+            return m_apu ? m_apu->ReadPort(int(full & 3)) : 0;
         if (full == 0x4218) return uint8_t(m_buttons & 0xFF);        // JOY1L
         if (full == 0x4219) return uint8_t((m_buttons >> 8) & 0xFF); // JOY1H
         if (full == 0x2180) {                     // WMDATA: read and step
@@ -248,6 +253,10 @@ private:
         // One register file for $2000-$5FFF, indexed by address & 0x3FFF, so the
         // $21xx PPU, $4016 pad and $42xx CPU blocks keep separate cells.
         const uint16_t io = static_cast<uint16_t>(address) & 0xFFFF;
+        if (io >= 0x2140 && io <= 0x2143) {
+            if (m_apu) m_apu->WritePort(int(io & 3), value);
+            return;
+        }
         if (io == 0x4016) {  // latch the pads: 1 then 0 restarts the shift order
             m_padIndex = 0;
             return;
