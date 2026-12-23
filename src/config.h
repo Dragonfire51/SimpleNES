@@ -35,6 +35,7 @@ public:
 
     int sampleRate = 44100;
     int volume = 100;
+    std::string videoBackend = "opengl";
     UINT joyKeys[2][JB_COUNT] = {};
 
     Config() { SetDefaults(); }
@@ -42,6 +43,7 @@ public:
     void SetDefaults() {
         sampleRate = 44100;
         volume = 100;
+        videoBackend = "opengl";
         const UINT joy1[JB_COUNT] = {  // B, Y, Select, Start, Up, Down, Left, Right, A, X, L, R
             'Z', 'A', VK_RSHIFT, VK_RETURN, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'X', 'S', 'Q', 'W'};
         const UINT joy2[JB_COUNT] = {
@@ -71,6 +73,7 @@ public:
     }
 
     static std::string KeyName(UINT vk) {
+        if (vk == 0) return "Unbound";
         if (vk >= 'A' && vk <= 'Z') return std::string(1, static_cast<char>(vk));
         if (vk >= '0' && vk <= '9') return std::string(1, static_cast<char>(vk));
         if (vk >= VK_F1 && vk <= VK_F24) return "F" + std::to_string(vk - VK_F1 + 1);
@@ -168,6 +171,9 @@ public:
         std::fprintf(file, "sample_rate=%d\n", sampleRate);
         std::fprintf(file, "volume=%d\n\n", volume);
 
+        std::fprintf(file, "[video]\n");
+        std::fprintf(file, "backend=%s\n\n", videoBackend.c_str());
+
         for (int pad = 0; pad < 2; ++pad) {
             std::fprintf(file, "[joy%d]\n", pad + 1);
             for (int i = 0; i < JB_COUNT; ++i) {
@@ -205,6 +211,14 @@ private:
     void Apply(const std::string& section, const std::string& key, const std::string& value) {
         const long number = std::strtol(value.c_str(), nullptr, 10);
 
+        if (section == "video") {
+            if (key == "backend") {
+                const std::string backend = ToLower(value);
+                if (backend == "gdi" || backend == "opengl") videoBackend = backend;
+            }
+            return;
+        }
+
         if (section == "audio") {
             if (key == "sample_rate" && IsKnownSampleRate(static_cast<int>(number))) {
                 sampleRate = static_cast<int>(number);
@@ -221,7 +235,13 @@ private:
 
         for (int i = 0; i < JB_COUNT; ++i) {
             if (key == ToLower(ButtonName(i)) && number > 0 && number < 256) {
-                joyKeys[pad][i] = static_cast<UINT>(number);
+                const UINT bound = static_cast<UINT>(number);
+                // A key can only drive one button: the last entry in the file
+                // wins instead of leaving two rows sharing it.
+                for (int j = 0; j < JB_COUNT; ++j) {
+                    if (j != i && joyKeys[pad][j] == bound) joyKeys[pad][j] = 0;
+                }
+                joyKeys[pad][i] = bound;
                 return;
             }
         }

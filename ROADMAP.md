@@ -67,6 +67,12 @@ subidas por DMA caen en su sitio: Super Mario World llega a su pantalla de
 título, al selector de partida y a la introducción. Quedan `M7D` fuera del modo
 7, las ventanas aproximadas con OR lógico y los modos 5/6 a 256 puntos.
 
+**0.5.5** corrige el resto del camino de imagen: OAM usa las 544 bytes con
+escrituras emparejadas, cada capa tiene su tamaño de mapa (32x32 a 64x64), los
+tiles de 16x16 dibujan sus cuatro subtiles, las filas de 4bpp/8bpp salen de la
+palabra correcta y el modo 7 usa el latch compartido de `$211B-$2120` y el
+producto con signo de `$2134-$2136`.
+
 ## 0.5.0 "Sound"
 
 **Hecho en 0.4.39, 0.4.40 y 0.5.0.** The SPC700 runs the complete instruction

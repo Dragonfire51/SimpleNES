@@ -163,14 +163,104 @@ void TestMode7() {
     ppu.Write(0x2105, 0x07);
     ppu.Write(0x212C, 0x01);
     ppu.Write(0x2100, 0x0F);
-    ppu.Write(0x211B, 0x00); ppu.Write(0x211C, 0x01);  // M7A = $0100
-    ppu.Write(0x211D, 0x00); ppu.Write(0x211E, 0x00);  // M7B = 0
-    ppu.Write(0x211F, 0x00); ppu.Write(0x2120, 0x00);  // M7C = 0
-    for (int i = 0; i < 128 * 128; ++i) ppu.vram[i] = 1;      // tilemap: tile 1 everywhere
-    ppu.vram[32] = 0x0005;                                    // tile 1, first pixel: colour 5
+    ppu.Write(0x211B, 0x00); ppu.Write(0x211B, 0x01);  // M7A = $0100
+    ppu.Write(0x211E, 0x00); ppu.Write(0x211E, 0x01);  // M7D = $0100
+    ppu.vram[0] = 0x0500;  // tilemap tile 0 (low byte), character pixel colour 5 (high byte)
     const auto pixels = Frame(ppu);
     CHECK_EQ(ppu.m7a, 0x0100);
-    CHECK_EQ(pixels[0], 0x00FF00u);  // tile 1 row 0 is colour 5 (green)
+    CHECK_EQ(pixels[0], 0x00FF00u);
+}
+
+void Test4bppPlaneRows() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 1, 0x001F);  // red
+    SetColor(ppu, 2, 0x03E0);  // green
+    ppu.Write(0x2105, 0x01);   // mode 1, BG1 4bpp
+    ppu.Write(0x2107, 0x04);
+    ppu.Write(0x210B, 0x00);
+    ppu.Write(0x212C, 0x01);
+    ppu.Write(0x2100, 0x0F);
+    ppu.vram[0] = 0x0080;  // row 0, plane 0: colour 1 at x=0
+    ppu.vram[1] = 0x8000;  // row 1, plane 1: colour 2 at x=0
+    ppu.vram[0x0400] = 0x0000;
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0xFF0000u);
+    CHECK_EQ(pixels[256], 0x00FF00u);
+}
+
+void Test16x16BgTiles() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 1, 0x001F);
+    SetColor(ppu, 2, 0x03E0);
+    SetColor(ppu, 3, 0x7C00);
+    SetColor(ppu, 4, 0x03FF);
+    ppu.Write(0x2105, 0x11);  // mode 1, BG1 16x16 tiles
+    ppu.Write(0x2107, 0x04);
+    ppu.Write(0x210B, 0x00);
+    ppu.Write(0x212C, 0x01);
+    ppu.Write(0x2100, 0x0F);
+    ppu.vram[0x0000] = 0x0080;        // tile 0, top-left: colour 1
+    ppu.vram[0x0010] = 0x8000;        // tile 1, top-right: colour 2
+    ppu.vram[0x0100] = 0x8080;        // tile 16, bottom-left: colour 3
+    ppu.vram[0x0118] = 0x0080;        // tile 17, bottom-right: colour 4
+    ppu.vram[0x0400] = 0x0000;
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0xFF0000u);
+    CHECK_EQ(pixels[8], 0x00FF00u);
+    CHECK_EQ(pixels[8 * 256], 0x0000FFu);
+    CHECK_EQ(pixels[8 * 256 + 8], 0xFFFF00u);
+}
+
+void TestOamPorts() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2102, 0x00);
+    ppu.Write(0x2104, 0x12);
+    ppu.Write(0x2104, 0x34);
+    CHECK_EQ(ppu.oam[0], 0x12);
+    CHECK_EQ(ppu.oam[1], 0x34);
+    ppu.Write(0x2103, 0x01);  // address $100: high table
+    ppu.Write(0x2104, 0xAA);
+    ppu.Write(0x2104, 0xBB);
+    CHECK_EQ(ppu.oam[0x200], 0xAA);
+    CHECK_EQ(ppu.oam[0x201], 0xBB);
+}
+
+void TestSpriteViaPorts() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0x80 + 1, 0x001F);
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x2101, 0x00);
+    ppu.Write(0x212C, 0x10);  // OBJ on, no BG
+    ppu.Write(0x2100, 0x0F);
+    ppu.Write(0x2102, 0x00);
+    ppu.Write(0x2104, 0x00);  // sprite 0 X
+    ppu.Write(0x2104, 0x00);  // sprite 0 Y
+    ppu.Write(0x2104, 0x00);  // tile
+    ppu.Write(0x2104, 0x00);  // palette, no flips
+    ppu.Write(0x2103, 0x01);  // high table
+    ppu.Write(0x2104, 0x00);  // size 8x8, X high 0
+    ppu.Write(0x2104, 0x00);
+    ppu.vram[0x0000] = 0x0080;  // tile 0, pixel 0, colour 1
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
+}
+
+void Test64x64Tilemap() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2107, 0x07);  // BG1 map $0400, 64x64
+    ppu.vram[0x0400] = 0x1111;
+    ppu.vram[0x0800] = 0x2222;
+    ppu.vram[0x0C00] = 0x3333;
+    ppu.vram[0x1000] = 0x4444;
+    CHECK_EQ(ppu.TilemapEntry(0, 0, 0), 0x1111);
+    CHECK_EQ(ppu.TilemapEntry(0, 256, 0), 0x2222);
+    CHECK_EQ(ppu.TilemapEntry(0, 0, 256), 0x3333);
+    CHECK_EQ(ppu.TilemapEntry(0, 256, 256), 0x4444);
 }
 
 void TestColorMathHalving() {
@@ -222,6 +312,11 @@ int main() {
     TestTransparencyAndBlank();
     TestFlipX();
     TestMode7();
+    Test4bppPlaneRows();
+    Test16x16BgTiles();
+    TestOamPorts();
+    TestSpriteViaPorts();
+    Test64x64Tilemap();
     TestColorMathHalving();
     TestWindowMask();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

@@ -262,7 +262,7 @@ private:
             default:
                 break;
         }
-        if (m_onIoRead && (offset & 0x2100) == 0x2100) {
+        if (m_onIoRead && full >= 0x2100 && full <= 0x213F) {
             const uint8_t value = m_onIoRead(address);
             if (value != 0xFF) return value;
         }

@@ -87,7 +87,7 @@ public:
             return false;
         }
         m_rate = sampleRate;
-        m_bufferFrames = std::clamp(sampleRate / 50, 256, kMaxBufferFrames);
+        m_bufferFrames = std::clamp(sampleRate / 100, 256, kMaxBufferFrames);
         m_resampler.Reset(sampleRate);
         m_resampler.SetVolume(m_volume);
         m_ringRead = m_ringWrite = m_ringCount = 0;
@@ -146,19 +146,25 @@ public:
 
     void Pump() {
         if (!m_active || !m_handle) return;
-        for (int i = 0; i < kBuffers; ++i) {
-            WAVEHDR& header = m_headers[i];
-            if (!(header.dwFlags & WHDR_DONE)) continue;
-            int16_t* dst = m_data[i];
-            int filled = 0;
-            int16_t left = 0, right = 0;
-            while (filled < m_bufferFrames && RingPop(left, right)) {
+        // Queue only full buffers. Padding a short ring with zeroes every frame
+        // inserts a gap into every buffer, which is heard as a periodic buzz.
+        while (m_ringCount >= m_bufferFrames) {
+            int slot = -1;
+            for (int i = 0; i < kBuffers; ++i) {
+                if (m_headers[i].dwFlags & WHDR_DONE) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot < 0) break;
+
+            WAVEHDR& header = m_headers[slot];
+            int16_t* dst = m_data[slot];
+            for (int filled = 0; filled < m_bufferFrames; ++filled) {
+                int16_t left = 0, right = 0;
+                RingPop(left, right);
                 dst[filled * 2] = left;
                 dst[filled * 2 + 1] = right;
-                ++filled;
-            }
-            if (filled < m_bufferFrames) {
-                std::memset(dst + filled * 2, 0, size_t(m_bufferFrames - filled) * 4);
             }
             header.dwBufferLength = DWORD(m_bufferFrames * 4);
             header.dwFlags &= ~DWORD(WHDR_DONE);

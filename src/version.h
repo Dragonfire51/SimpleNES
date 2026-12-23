@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.5.4"
+#define EMU_VERSION "0.5.5"
 #define EMU_CODENAME "Sound"
 
 namespace version {
@@ -15,6 +15,15 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.5.5", "A key drives one button: rebinding Z to A moves it off B instead of leaving both bound."},
+    {"0.5.5", "4bpp and 8bpp tiles read their plane rows from the right words, so the 4bpp test image is sharp."},
+    {"0.5.5", "OAM is 544 bytes of paired low/high writes; sprites keep their tiles, positions and attributes."},
+    {"0.5.5", "Each BG layer uses its own 32x32/64x32/32x64/64x64 map size, and 16x16 tiles draw four subtiles."},
+    {"0.5.5", "Mode 7 writes use the shared $211B-$2120 byte latch and $2134-$2136 return the signed product."},
+    {"0.5.5", "PPU reads in $2134-$213F now reach the PPU, so Mode 7 matrix code no longer reads zeroes."},
+    {"0.5.5", "The Video menu backend is saved as [video] backend and restored at startup; OpenGL no longer waits for vsync."},
+    {"0.5.5", "waveOut queues only full 10 ms buffers, so a short sample ring no longer inserts a gap every frame."},
+    {"0.5.5", "The Windows resource carries 0.5.5, and a PPU reset clears Mode 7, scroll and latch state between ROMs."},
     {"0.5.4", "Joypad registers use the hardware layout: A/X/L/R in $4218, B/Y/Select/Start/Up/Down/Left/Right in $4219."},
     {"0.5.4", "The Input dialog bindings are used at run time; arrow keys reach the D-pad and Z can be bound to A."},
     {"0.5.3", "A 1 ms timer and a frame accumulator keep the loop at 60 fps instead of ~30."},
