@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.4.42"
-#define EMU_CODENAME "Picture"
+#define EMU_VERSION "0.5.0"
+#define EMU_CODENAME "Sound"
 
 namespace version {
 
@@ -15,6 +15,9 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.5.0", "waveOut output: three polled 16-bit stereo buffers, no extra libraries or threads."},
+    {"0.5.0", "The DSP's 32 kHz stream is resampled to the Audio menu rate with linear interpolation."},
+    {"0.5.0", "Sample Rate and Volume now take effect immediately; About shows whether waveOut opened."},
     {"0.4.42", "VRAM is 64 KiB of words: tilemaps, tiles and DMA land at the addresses the games use."},
     {"0.4.42", "Super Mario World reaches its title screen, file select and intro instead of a blank frame."},
     {"0.4.42", "8-bit CMP/CPX/CPY compare only the low byte, so the divide-by-ten loop in SMW ends."},
@@ -99,12 +102,12 @@ inline constexpr ChangelogEntry kChangelog[] = {
 };
 
 inline constexpr const char* kPending[] = {
-    "Audio output (waveOut) and APU savestate",
+    "APU savestate (ARAM, SPC700 and DSP registers)",
+    "Audio clock as the master clock (latency and drift)",
     "Hi-res modes 5/6 at 512 pixels wide and interlace",
     "DirectDraw",
     "Direct3D 11",
     "Vulkan",
-    "Audio output (the Audio menu stores the settings only)",
 };
 
 }  // namespace version

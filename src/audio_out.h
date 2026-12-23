@@ -1,0 +1,212 @@
+#pragma once
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#endif
+
+// Linear-interpolation resampler from the DSP's fixed 32 kHz to the rate the
+// sound card was opened with. It keeps one pending frame between calls so
+// chunk boundaries do not reset the phase (that would click every 532 frames).
+class AudioResampler {
+public:
+    void Reset(int outputRate) {
+        m_outputRate = outputRate > 0 ? outputRate : 32000;
+        m_step = 32000.0 / double(m_outputRate);
+        m_pos = 0.0;
+        m_pending.clear();
+    }
+
+    void SetVolume(int percent) { m_volume = std::clamp(percent, 0, 200); }
+
+    int OutputRate() const { return m_outputRate; }
+
+    // in/out are interleaved stereo. Appends the resampled frames to out.
+    void Push(const int16_t* in, int frames, std::vector<int16_t>& out) {
+        if (frames <= 0) return;
+        m_pending.insert(m_pending.end(), in, in + frames * 2);
+        const int available = int(m_pending.size() / 2);
+        while (m_pos <= double(available - 2)) {
+            const int i = int(m_pos);
+            const double frac = m_pos - double(i);
+            const int16_t l0 = m_pending[size_t(i) * 2];
+            const int16_t r0 = m_pending[size_t(i) * 2 + 1];
+            const int16_t l1 = m_pending[size_t(i + 1) * 2];
+            const int16_t r1 = m_pending[size_t(i + 1) * 2 + 1];
+            out.push_back(Scale(l0, l1, frac));
+            out.push_back(Scale(r0, r1, frac));
+            m_pos += m_step;
+        }
+        const int drop = int(m_pos);
+        if (drop > 0) {
+            m_pending.erase(m_pending.begin(), m_pending.begin() + drop * 2);
+            m_pos -= double(drop);
+        }
+    }
+
+private:
+    int16_t Scale(int16_t a, int16_t b, double frac) const {
+        const double value = double(a) + (double(b) - double(a)) * frac;
+        const int32_t scaled = int32_t(value * double(m_volume) / 100.0);
+        return int16_t(std::clamp<int32_t>(scaled, -32768, 32767));
+    }
+
+    int m_outputRate = 32000;
+    int m_volume = 100;
+    double m_step = 1.0;
+    double m_pos = 0.0;
+    std::vector<int16_t> m_pending;
+};
+
+#ifdef _WIN32
+// waveOut output with three small buffers. The UI thread polls the WHDR_DONE
+// flags (CALLBACK_NULL), so no audio thread shares state with the emulator.
+class AudioOut {
+public:
+    ~AudioOut() { Stop(); }
+
+    bool Start(HWND hwnd, int sampleRate, int volume) {
+        Stop();
+        m_hwnd = hwnd;
+        m_volume = std::clamp(volume, 0, 200);
+        WAVEFORMATEX format{};
+        format.wFormatTag = WAVE_FORMAT_PCM;
+        format.nChannels = 2;
+        format.nSamplesPerSec = DWORD(sampleRate);
+        format.wBitsPerSample = 16;
+        format.nBlockAlign = 4;
+        format.nAvgBytesPerSec = DWORD(sampleRate) * 4;
+        if (waveOutOpen(&m_handle, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) !=
+            MMSYSERR_NOERROR) {
+            m_handle = nullptr;
+            return false;
+        }
+        m_rate = sampleRate;
+        m_bufferFrames = std::clamp(sampleRate / 50, 256, kMaxBufferFrames);
+        m_resampler.Reset(sampleRate);
+        m_resampler.SetVolume(m_volume);
+        m_ringRead = m_ringWrite = m_ringCount = 0;
+        for (int i = 0; i < kBuffers; ++i) {
+            WAVEHDR& header = m_headers[i];
+            std::memset(&header, 0, sizeof header);
+            header.lpData = reinterpret_cast<LPSTR>(m_data[i]);
+            header.dwBufferLength = DWORD(m_bufferFrames * 4);
+            if (waveOutPrepareHeader(m_handle, &header, sizeof header) != MMSYSERR_NOERROR) {
+                Stop();
+                return false;
+            }
+            header.dwFlags |= WHDR_DONE;  // Pump fills every buffer before its first write.
+        }
+        m_active = true;
+        Pump();
+        return true;
+    }
+
+    void Stop() {
+        if (!m_handle) return;
+        m_active = false;
+        waveOutReset(m_handle);
+        for (int i = 0; i < kBuffers; ++i) {
+            if (m_headers[i].dwFlags & WHDR_PREPARED) {
+                waveOutUnprepareHeader(m_handle, &m_headers[i], sizeof m_headers[i]);
+            }
+        }
+        waveOutClose(m_handle);
+        m_handle = nullptr;
+    }
+
+    bool Active() const { return m_active; }
+    int SampleRate() const { return m_rate; }
+
+    void SetVolume(int percent) {
+        m_volume = std::clamp(percent, 0, 200);
+        m_resampler.SetVolume(m_volume);
+    }
+
+    void SetSampleRate(int sampleRate) {
+        if (sampleRate == m_rate && m_active) return;
+        if (m_hwnd) Start(m_hwnd, sampleRate, m_volume);
+    }
+
+    // Interleaved stereo frames at the DSP's 32 kHz.
+    void Push(const int16_t* frames, int count) {
+        if (!m_active) return;
+        m_scratch.clear();
+        m_resampler.Push(frames, count, m_scratch);
+        for (size_t i = 0; i + 1 < m_scratch.size(); i += 2) {
+            RingPush(m_scratch[i], m_scratch[i + 1]);
+        }
+        Pump();
+    }
+
+    void Pump() {
+        if (!m_active || !m_handle) return;
+        for (int i = 0; i < kBuffers; ++i) {
+            WAVEHDR& header = m_headers[i];
+            if (!(header.dwFlags & WHDR_DONE)) continue;
+            int16_t* dst = m_data[i];
+            int filled = 0;
+            int16_t left = 0, right = 0;
+            while (filled < m_bufferFrames && RingPop(left, right)) {
+                dst[filled * 2] = left;
+                dst[filled * 2 + 1] = right;
+                ++filled;
+            }
+            if (filled < m_bufferFrames) {
+                std::memset(dst + filled * 2, 0, size_t(m_bufferFrames - filled) * 4);
+            }
+            header.dwBufferLength = DWORD(m_bufferFrames * 4);
+            header.dwFlags &= ~DWORD(WHDR_DONE);
+            if (waveOutWrite(m_handle, &header, sizeof header) != MMSYSERR_NOERROR) {
+                header.dwFlags |= WHDR_DONE;
+            }
+        }
+    }
+
+private:
+    static constexpr int kBuffers = 3;
+    static constexpr int kMaxBufferFrames = 2048;
+    static constexpr int kRingFrames = 32768;
+
+    void RingPush(int16_t left, int16_t right) {
+        if (m_ringCount == kRingFrames) {
+            m_ringRead = (m_ringRead + 1) % kRingFrames;
+            --m_ringCount;
+        }
+        m_ringLeft[m_ringWrite] = left;
+        m_ringRight[m_ringWrite] = right;
+        m_ringWrite = (m_ringWrite + 1) % kRingFrames;
+        ++m_ringCount;
+    }
+
+    bool RingPop(int16_t& left, int16_t& right) {
+        if (!m_ringCount) return false;
+        left = m_ringLeft[m_ringRead];
+        right = m_ringRight[m_ringRead];
+        m_ringRead = (m_ringRead + 1) % kRingFrames;
+        --m_ringCount;
+        return true;
+    }
+
+    HWND m_hwnd = nullptr;
+    HWAVEOUT m_handle = nullptr;
+    int m_rate = 32000;
+    int m_volume = 100;
+    int m_bufferFrames = 1024;
+    bool m_active = false;
+    AudioResampler m_resampler;
+    std::vector<int16_t> m_scratch;
+    WAVEHDR m_headers[kBuffers] = {};
+    int16_t m_data[kBuffers][kMaxBufferFrames * 2] = {};
+    int16_t m_ringLeft[kRingFrames] = {};
+    int16_t m_ringRight[kRingFrames] = {};
+    int m_ringRead = 0;
+    int m_ringWrite = 0;
+    int m_ringCount = 0;
+};
+#endif

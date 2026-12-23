@@ -69,19 +69,20 @@ título, al selector de partida y a la introducción. Quedan `M7D` fuera del mod
 
 ## 0.5.0 "Sound"
 
-**Hecho en 0.4.39 y 0.4.40.** The SPC700 runs the complete instruction set, the
-real IPL boot ROM and its timers (`spctest.sfc`: 1368/1368), and the S-DSP
-decodes BRR voices with ADSR/GAIN, noise, echo and the stereo mixer. Still
-missing: resampling to the output rate, `waveOut` and APU savestate.
+**Hecho en 0.4.39, 0.4.40 y 0.5.0.** The SPC700 runs the complete instruction
+set, the real IPL boot ROM and its timers (`spctest.sfc`: 1368/1368), and the
+S-DSP decodes BRR voices with ADSR/GAIN, noise, echo and the stereo mixer. The
+32 kHz stream is resampled to the Audio menu rate and played through `waveOut`.
+Still missing: APU savestate, pitch modulation and audio-clock pacing.
 
 - [x] `src/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
 - [x] IPL boot ROM transfer protocol so the game can upload its audio driver.
 - [x] `src/dsp.h`: 8 voices, BRR sample decoding, ADSR, gain, pitch
       modulation, noise, echo buffer, master volume.
-- [ ] Mixer resampling from the 32 kHz DSP rate to the configured output rate
-      (22050/32000/44100/48000 Hz already selectable in the Audio menu).
+- [x] Mixer resampling from the 32 kHz DSP rate to the configured output rate
+      (8 kHz through 48 kHz, linear interpolation in `AudioResampler`).
 - [ ] Pitch modulation (`PMON`): the pitch counter ignores it for now.
-- [ ] `src/audio_out.h`: `waveOut` ring buffer (no external libraries) with the
+- [x] `src/audio_out.h`: `waveOut` ring buffer (no external libraries) with the
       0-200% volume applied, replacing the settings-only Audio menu.
 - [ ] Savestate: APU RAM, SPC700 registers, DSP registers.
 - [ ] Latency and drift handling: audio clock as the master clock, frame
