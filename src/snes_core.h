@@ -353,6 +353,16 @@ public:
 
     void ResetCpu() { m_cpu.Reset(m_bus); }
 
+    // Console reset: keeps the cartridge and its SRAM, clears the rest.
+    void ResetMachine() {
+        m_bus.Reset();
+        m_ppu.Reset();
+        m_apu.Reset();
+        m_apuAcc = 0;
+        m_cpu.Reset(m_bus);
+        m_frameCounter = 0;
+    }
+
     // $420B: copies every enabled channel from the A bus to the B bus (PPU
     // registers). Games upload tiles, tilemaps and palettes this way, so without
     // it VRAM stays empty and the screen stays black.

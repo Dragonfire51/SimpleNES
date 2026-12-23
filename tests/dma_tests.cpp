@@ -91,9 +91,33 @@ void TestPairMode() {
     core.RunDma();
     CHECK_EQ(core.GetPpu().vram[0], 0x3412);  // VMDATAL low byte, VMDATAH high byte
 }
+void TestMachineReset() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    sram[0] = 0x5A;
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+
+    core.SetFrameCounter(42);
+    bus.Write(0x2105, 0x07);
+    bus.Write(0x2121, 0x01);
+    bus.Write(0x2122, 0x1F);
+    bus.Write(0x4200, 0x80);
+    CHECK_EQ(core.GetPpu().BgMode(), 7);
+
+    core.ResetMachine();
+    CHECK_EQ(core.GetFrameCounter(), 0);
+    CHECK_EQ(core.GetPpu().BgMode(), 0);
+    CHECK_EQ(core.GetPpu().Color(1), 0);
+    CHECK_EQ(bus.IoByte(0x4200), 0);
+    CHECK_EQ(core.HasCartridge(), 1);
+    CHECK_EQ(sram[0], 0x5A);
+}
 }  // namespace
 
 int main() {
+    TestMachineReset();
     TestPairMode();
     TestVramUpload();
     TestCgramUpload();

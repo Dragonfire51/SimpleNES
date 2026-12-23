@@ -166,8 +166,8 @@ private:
     uint64_t m_ioWrites = 0;
     bool m_vblank = false;
     mutable bool m_nmiLatch = false;
-    // $4218 high nibble = A, X, L, R; $4219 = B, Y, Select, Start, Up,
-    // Down, Left, Right. The low nibble of $4218 reads as zero.
+    // Auto-joypad 16-bit order: B,Y,Select,Start,Up,Down,Left,Right in the
+    // high byte ($4219) and A,X,L,R in the low byte ($4218).
     uint16_t m_buttons = 0;
     mutable int m_padIndex = 0;
 
