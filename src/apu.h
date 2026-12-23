@@ -25,6 +25,10 @@ public:
     void Reset() {
         std::memset(aram, 0, sizeof(aram));
         std::memset(ports, 0, sizeof(ports));
+        // The IPL boot ROM announces itself with the $BBAA word on $2140/$2141,
+        // which is what games compare against before sending the sound driver.
+        outPorts[0] = 0xAA;
+        outPorts[1] = 0xBB;
         std::memset(outPorts, 0, sizeof(outPorts));
         stage = Stage::WaitIpl;
         transferAddress = 0;
@@ -36,6 +40,7 @@ public:
 
     // $2140-$2143 written by the S-CPU.
     void WritePort(int index, uint8_t value) {
+        bool iplDrove = false;
         ports[index & 3] = value;
         switch (stage) {
             case Stage::WaitIpl:
@@ -74,6 +79,7 @@ public:
                     }
                     transferIndex = uint8_t(value + 1);
                     outPorts[1] = transferIndex;  // IPL echoes index + 1
+                    iplDrove = true;
                 } else {
                     outPorts[index] = value;
                 }
@@ -81,7 +87,11 @@ public:
             case Stage::Run:
                 break;
         }
+        // $2140-$2143 are latches: reading one returns the last value written
+        // by either side, so a write mirrors into the readable side unless the
+        // IPL above replaced it with its own handshake value.
         if (stage == Stage::Run && index <= 3) outPorts[index] = value;
+        else if (index <= 3 && !iplDrove) outPorts[index] = value;
     }
 
     // $2140-$2143 read by the S-CPU.
