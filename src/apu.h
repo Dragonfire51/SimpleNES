@@ -14,7 +14,9 @@ public:
 
     uint8_t aram[kAramBytes] = {};
     uint8_t ports[4] = {};
-    uint8_t outPorts[4] = {};       // what the SPC700 side writes back
+    uint8_t outPorts[4] = {};
+    // CPU-visible side of the link: the SPC700 owns what the S-CPU reads.
+    mutable uint8_t apuToCpu[4] = {};       // what the SPC700 side writes back
     Stage stage = Stage::WaitIpl;
     // Once the S-CPU has read the IPL word the ports become a two-way latch:
     // games write a byte counter to $2140 and wait to read it back.
@@ -109,7 +111,8 @@ public:
     // $2140-$2143 read by the S-CPU.
     uint8_t ReadPort(int index) const {
         if (index == 0 && outPorts[0] == 0xAA) iplSeen = true;
-        return outPorts[index & 3];
+        for (int i = 0; i < 4; ++i) apuToCpu[i] = outPorts[i];
+        return apuToCpu[index & 3];
     }
 
     bool Ready() const { return stage == Stage::Run; }
