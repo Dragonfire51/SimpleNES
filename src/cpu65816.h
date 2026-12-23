@@ -104,15 +104,13 @@ public:
                 break;
             }
             case Mode::DpX: {
-                const uint8_t offset = uint8_t(Fetch8(bus) + X);
-                ea = uint16_t(D + offset);
+                ea = DpIndexedAddress(Fetch8(bus), X);
                 direct = true;
                 if (D & 0xFF) ++cycles;
                 break;
             }
             case Mode::DpY: {
-                const uint8_t offset = uint8_t(Fetch8(bus) + Y);
-                ea = uint16_t(D + offset);
+                ea = DpIndexedAddress(Fetch8(bus), Y);
                 direct = true;
                 if (D & 0xFF) ++cycles;
                 break;
@@ -124,8 +122,7 @@ public:
                 break;
             }
             case Mode::IdpX: {
-                const uint8_t offset = uint8_t(Fetch8(bus) + X);
-                ea = ReadDp16At(bus, uint16_t(D + offset));
+                ea = ReadDp16At(bus, DpIndexedAddress(Fetch8(bus), X));
                 if (D & 0xFF) ++cycles;
                 break;
             }
@@ -164,20 +161,20 @@ public:
                 break;
             }
             case Mode::Abs:
-                ea = (uint32_t(PB) << 16) | Fetch16(bus);
+                ea = (uint32_t(DB) << 16) | Fetch16(bus);
                 break;
             case Mode::AbsX: {
                 const uint16_t base = Fetch16(bus);
                 const uint16_t target = uint16_t(base + X);
                 pageCrossed = (base & 0xFF00) != (target & 0xFF00);
-                ea = (uint32_t(PB) << 16) | target;
+                ea = (uint32_t(DB) << 16) | target;
                 break;
             }
             case Mode::AbsY: {
                 const uint16_t base = Fetch16(bus);
                 const uint16_t target = uint16_t(base + Y);
                 pageCrossed = (base & 0xFF00) != (target & 0xFF00);
-                ea = (uint32_t(PB) << 16) | target;
+                ea = (uint32_t(DB) << 16) | target;
                 break;
             }
             case Mode::Abl: {
@@ -193,18 +190,17 @@ public:
             }
             case Mode::Ind: {
                 const uint16_t pointer = Fetch16(bus);
-                ea = (uint32_t(PB) << 16) | Read16(bus, (uint32_t(PB) << 16) | pointer);
+                ea = Read16(bus, pointer);
                 break;
             }
             case Mode::IndX: {
                 const uint16_t pointer = uint16_t(Fetch16(bus) + X);
-                ea = (uint32_t(PB) << 16) | Read16(bus, (uint32_t(PB) << 16) | pointer);
+                ea = Read16(bus, (uint32_t(PB) << 16) | pointer);
                 break;
             }
             case Mode::IndL: {
                 const uint16_t pointer = Fetch16(bus);
-                const uint32_t base = (uint32_t(PB) << 16) | pointer;
-                ea = uint32_t(Read16(bus, base)) | (uint32_t(bus.Read((base + 2) & 0xFFFFFF)) << 16);
+                ea = uint32_t(Read16(bus, pointer)) | (uint32_t(bus.Read(uint32_t(pointer) + 2)) << 16);
                 break;
             }
             case Mode::Rel: {
@@ -669,6 +665,13 @@ private:
     }
 
     // Direct page reads wrap inside the page while DL is zero, like the 6502.
+    // Native mode adds the full 16-bit index to the direct page; emulation
+    // mode with D low byte zero only adds XL/YL, wrapping inside the page.
+    uint16_t DpIndexedAddress(uint8_t offset, uint16_t index) const {
+        if (E && (D & 0xFF) == 0) return uint16_t(D + uint8_t(offset + uint8_t(index)));
+        return uint16_t(D + offset + index);
+    }
+
     uint16_t ReadDp16At(Bus& bus, uint16_t address) {
         const uint16_t low = bus.Read(address);
         const uint16_t next = (D & 0xFF) ? uint16_t(address + 1)

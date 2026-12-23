@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.2"
+#define EMU_VERSION "0.6.3"
 #define EMU_CODENAME "Scanline"
 
 namespace version {
@@ -15,6 +15,8 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.3", "Native-mode direct-page indexed addressing adds the full 16-bit X/Y to the direct page; emulation mode with a page-aligned D still wraps inside the page."},
+    {"0.6.3", "Absolute and absolute-indexed data accesses use the data bank register, and JMP (abs,X) reads its pointer from the program bank, so 4 Nin Shogi (J) reaches its title screen."},
     {"0.6.2", "Super Mario World's title-screen spotlight keeps its blue sky, egg, mountains and grass: windows use the real mask logic and the PPU combines subscreen colour math with the COLDATA fixed colour."},
     {"0.6.2", "Indirect HDMA advances its data address on every scanline even when the repeat bit is set, so per-line window tables reach each line."},
     {"0.6.1", "Each scanline is drawn before its CPU slice, so an HBlank IRQ handler changes the next line rather than the line it interrupted."},
