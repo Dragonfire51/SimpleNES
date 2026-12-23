@@ -8,7 +8,7 @@ RC32 ?= i686-w64-mingw32-windres
 CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra
 # Static libgcc/libstdc++ keeps the exe self-contained (no MinGW runtime DLLs
 # to ship next to it).
-LDLIBS = -mwindows -static -static-libgcc -static-libstdc++ -lgdi32 -lopengl32 -lcomdlg32 -lshell32
+LDLIBS = -mwindows -static -static-libgcc -static-libstdc++ -lgdi32 -lopengl32 -lcomdlg32 -lshell32 -lwinmm
 
 SRC = src/main.cpp
 HDR = $(wildcard src/*.h)

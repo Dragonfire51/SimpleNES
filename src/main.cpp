@@ -9,6 +9,7 @@
 #include <string>
 
 #include "about.h"
+#include "audio_out.h"
 #include "cartridge.h"
 #include "config.h"
 #include "input_dialog.h"
@@ -47,6 +48,23 @@ std::string g_exeDir;
 std::string g_iniPath;
 Cartridge g_rom;
 SnesCore g_snes;
+AudioOut g_audio;
+
+void PushAudio() {
+    if (!g_audio.Active()) return;
+    int16_t frames[2048];
+    int count = 0;
+    int16_t left = 0, right = 0;
+    while (g_snes.GetApuMutable().PopSample(left, right)) {
+        frames[count * 2] = left;
+        frames[count * 2 + 1] = right;
+        if (++count == 1024) {
+            g_audio.Push(frames, count);
+            count = 0;
+        }
+    }
+    if (count) g_audio.Push(frames, count);
+}
 
 int SlotFromStateId(UINT_PTR id) {
     if (id >= ID_STATE_LOAD_FIRST && id < ID_STATE_LOAD_FIRST + SaveState::kSlotCount) {
@@ -202,6 +220,7 @@ void SetSampleRate(int index) {
     g_config.sampleRate = Config::kSampleRates[index];
     SaveConfig();
     CheckAudioMenus();
+    g_audio.SetSampleRate(g_config.sampleRate);
     g_snes.ShowMessage("Sample rate: " + std::to_string(g_config.sampleRate) + " Hz");
 }
 
@@ -210,6 +229,7 @@ void SetVolume(int index) {
     g_config.volume = Config::kVolumes[index];
     SaveConfig();
     CheckAudioMenus();
+    g_audio.SetVolume(g_config.volume);
     g_snes.ShowMessage("Volume: " + std::to_string(g_config.volume) + "%");
 }
 
@@ -431,8 +451,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     ShowInputWindow(1);
                     break;
                 case ID_HELP_ABOUT: {
-                    char audio[64];
-                    std::snprintf(audio, sizeof(audio), "%d Hz, %d%%", g_config.sampleRate, g_config.volume);
+                    char audio[80];
+                    std::snprintf(audio, sizeof(audio), "%d Hz, %d%% (%s)", g_config.sampleRate,
+                                  g_config.volume, g_audio.Active() ? "waveOut" : "silent");
                     const std::string romText = g_rom.Describe();
                     about::Info info;
                     info.backend = g_video ? g_video->GetName() : nullptr;
@@ -509,6 +530,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         CheckMenuRadio(ID_VIDEO_GDI);
     }
 
+    // Silence until a ROM runs; a missing sound device must not stop the app.
+    g_audio.Start(g_hwnd, g_config.sampleRate, g_config.volume);
+
     // Dropping a ROM on the exe (or passing one on the command line) is the
     // quickest way in; the File menu covers the rest.
     if (lpCmdLine && *lpCmdLine) {
@@ -544,6 +568,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         if (elapsed >= targetFrameSec) {
             lastTime = now;
             g_snes.RunFrame();
+            PushAudio();
             if (g_video) {
                 g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, SnesCore::HEIGHT);
             }
@@ -553,6 +578,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     }
 
     SaveSram();
+    g_audio.Stop();
     if (g_accel) DestroyAcceleratorTable(g_accel);
     if (g_video) {
         g_video->Shutdown();
