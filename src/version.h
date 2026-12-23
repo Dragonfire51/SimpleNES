@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.4.28"
+#define EMU_VERSION "0.4.29"
 #define EMU_CODENAME "Picture"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.4.29", "APU transfer follows the documented IPL protocol: $2140 counter, $2141 data."},
     {"0.4.28", "APU ports latch after the handshake, so SMW reaches its transfer loop at $809D."},
     {"0.4.27", "APU: $BBAA announced at reset, counters echoed on $2140 and $2141, $CC accepted on both."},
     {"0.4.26", "APU ports are wired to the bus, echo writes and announce the $BBAA IPL word."},
