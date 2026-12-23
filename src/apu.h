@@ -16,6 +16,9 @@ public:
     uint8_t ports[4] = {};
     uint8_t outPorts[4] = {};       // what the SPC700 side writes back
     Stage stage = Stage::WaitIpl;
+    // Once the S-CPU has read the IPL word the ports become a two-way latch:
+    // games write a byte counter to $2140 and wait to read it back.
+    mutable bool iplSeen = false;
     uint16_t transferAddress = 0;
     uint8_t transferIndex = 0;
     bool firstTransfer = true;
@@ -31,6 +34,7 @@ public:
         outPorts[0] = 0xAA;
         outPorts[1] = 0xBB;
         stage = Stage::WaitIpl;
+        iplSeen = false;
         transferAddress = 0;
         transferIndex = 0;
         firstTransfer = true;
@@ -40,6 +44,7 @@ public:
 
     // $2140-$2143 written by the S-CPU.
     void WritePort(int index, uint8_t value) {
+        bool iplDrove = false;
         ports[index & 3] = value;
         switch (stage) {
             case Stage::WaitIpl:
@@ -88,6 +93,7 @@ public:
                     }
                     transferIndex = uint8_t(value + 1);
                     outPorts[1] = transferIndex;  // IPL echoes index + 1
+                    iplDrove = true;
                 } else {
                     outPorts[index] = value;
                 }
@@ -95,13 +101,14 @@ public:
             case Stage::Run:
                 break;
         }
-        // The S-CPU side is the write port; reads come from the IPL (or from the
-        // game's driver once it runs), so writes only mirror after the transfer.
-        if (stage == Stage::Run && index <= 3) outPorts[index] = value;
+        if (index <= 3 && !iplDrove && (stage == Stage::Run || iplSeen)) outPorts[index] = value;
     }
 
     // $2140-$2143 read by the S-CPU.
-    uint8_t ReadPort(int index) const { return outPorts[index & 3]; }
+    uint8_t ReadPort(int index) const {
+        if (index == 0 && outPorts[0] == 0xAA) iplSeen = true;
+        return outPorts[index & 3];
+    }
 
     bool Ready() const { return stage == Stage::Run; }
 };
