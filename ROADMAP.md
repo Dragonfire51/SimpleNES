@@ -127,6 +127,13 @@ bits de enable/invert reales, las ventanas aplican la lógica AND/OR/XOR/XNOR de
 tenga el bit repeat, y el color math combina la capa de subscreen con el color
 fijo de `COLDATA` (acumulando sus tres escrituras).
 
+**0.6.3** corrige tres modos del 65816 que bloqueaban juegos: la página directa
+indexada suma el índice completo de 16 bits en modo nativo (en emulación con
+`DL=0` sigue envolviendo dentro de la página), las lecturas y escrituras
+absolutas usan el banco de datos `DB`, y `JMP (abs,X)` lee su puntero del banco
+de programa. Con eso *4 Nin Shogi (J)* deja el bucle de espera del APU y llega
+a su pantalla de título.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

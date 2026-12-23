@@ -137,6 +137,37 @@ void TestAbsoluteAndDirectPage() {
     CHECK_EQ(f.bus.Wram()[0x15], 0x00);
 }
 
+void TestDirectPageIndexedUsesWideIndex() {
+    Fixture f;
+    f.Load({0x18, 0xFB,             // CLC / XCE -> native mode
+            0xC2, 0x30,             // REP #$30 -> 16-bit A/X/Y
+            0xA2, 0x00, 0x01,       // LDX #$0100
+            0xB5, 0xF0});           // LDA $F0,X
+    f.cpu.D = 0x1000;
+    f.bus.Wram()[0x11F0] = 0x42;
+    f.bus.Wram()[0x10F0] = 0x99;
+    f.Run(5);
+    CHECK_EQ(f.cpu.A, 0x42);
+
+    // In emulation mode with D low byte zero, dp,X wraps inside the page.
+    Fixture g;
+    g.Load({0xA2, 0x00, 0xB5, 0xF0});  // LDX #$00 / LDA $F0,X
+    g.cpu.X = 0x2100;
+    g.bus.Wram()[0x00F0] = 0x55;
+    g.Run(2);
+    CHECK_EQ(g.cpu.A, 0x55);
+}
+
+void TestAbsoluteUsesDataBank() {
+    Fixture f;
+    f.Load({0xAD, 0x40, 0x00});  // LDA $0040
+    f.cpu.DB = 0x7F;
+    f.bus.Wram()[0x10040] = 0x42;
+    f.bus.Wram()[0x00040] = 0x99;
+    f.Run(1);
+    CHECK_EQ(f.cpu.A, 0x42);
+}
+
 void TestIndexedReadPageCrossCycles() {
     Fixture f;
     f.Load({0xBD, 0xFF, 0x04});  // LDA $04FF,X
@@ -481,6 +512,8 @@ int main() {
     TestResetVector();
     TestImmediateWidths();
     TestAbsoluteAndDirectPage();
+    TestDirectPageIndexedUsesWideIndex();
+    TestAbsoluteUsesDataBank();
     TestIndexedReadPageCrossCycles();
     TestAdcSubFlags();
     TestLogicAndCompare();
