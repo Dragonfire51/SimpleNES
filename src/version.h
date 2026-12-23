@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.5.0"
+#define EMU_VERSION "0.5.1"
 #define EMU_CODENAME "Sound"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.5.1", "tools/hostrun.cpp reports the real VRAM word count instead of a hardcoded zero."},
     {"0.5.0", "waveOut output: three polled 16-bit stereo buffers, no extra libraries or threads."},
     {"0.5.0", "The DSP's 32 kHz stream is resampled to the Audio menu rate with linear interpolation."},
     {"0.5.0", "Sample Rate and Volume now take effect immediately; About shows whether waveOut opened."},

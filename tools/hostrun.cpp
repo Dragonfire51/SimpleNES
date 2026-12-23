@@ -121,7 +121,11 @@ int main(int argc, char** argv) {
             const_cast<uint64_t*>(hist)[best] = 0;
         }
     }
+    uint32_t used = 0;
+    for (uint32_t i = 0; i < Ppu::kVramWords; ++i) {
+        if (core.GetPpu().vram[i] != 0) ++used;
+    }
     std::printf("frames=%d mode=%d blank=%d TM=%02X VRAM use=%u\n", frames, core.GetPpu().BgMode(),
-                core.GetPpu().ForcedBlank(), core.GetBus().IoByte(0x212C), 0u);
+                core.GetPpu().ForcedBlank(), core.GetBus().IoByte(0x212C), used);
     return 0;
 }
