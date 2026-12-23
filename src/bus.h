@@ -289,5 +289,6 @@ private:
 public:
     std::function<void(uint32_t, uint8_t)> m_onIoWrite;
     std::function<void(int, uint8_t)> m_onApuRead;
+    std::function<void(int, uint8_t)> m_onApuWrite;
     std::function<uint8_t(uint32_t)> m_onIoRead;
 };
