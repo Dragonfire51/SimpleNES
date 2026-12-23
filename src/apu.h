@@ -59,21 +59,21 @@ public:
                 }
                 break;
             case Stage::Transfer:
+                // $2140 carries the byte counter and $2141 the data byte; the
+                // IPL echoes the counter on $2140 and nothing else.
                 if (index == 0) {
+                    if (value == 0 && transferIndex > 0) {
+                        entryPoint = uint16_t(outPorts[2] | (uint16_t(outPorts[3]) << 8));
+                        stage = Stage::Run;
+                        outPorts[0] = 0;
+                        break;
+                    }
+                    transferIndex = value;
+                    outPorts[0] = value;
+                } else if (index == 1) {
                     aram[transferAddress] = value;
                     transferAddress = uint16_t(transferAddress + 1);
                     ++bytesUploaded;
-                    outPorts[0] = value;
-                } else if (index == 1) {
-                    // Index 0 ends the transfer: the next address pair is the entry point.
-                    if (value == 0 && transferIndex > 0) {
-                        entryPoint = uint16_t(outPorts[2] | (uint16_t(outPorts[3]) << 8));
-                        outPorts[1] = 0;
-                        stage = Stage::Run;
-                        break;
-                    }
-                    transferIndex = uint8_t(value + 1);
-                    outPorts[1] = transferIndex;  // IPL echoes index + 1
                 } else {
                     outPorts[index] = value;
                 }
