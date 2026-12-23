@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.0"
+#define EMU_VERSION "0.6.1"
 #define EMU_CODENAME "Scanline"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.1", "Each scanline is drawn before its CPU slice, so an HBlank IRQ handler changes the next line rather than the line it interrupted."},
     {"0.6.0", "HDMA channels 0-7 run every visible scanline, with direct and indirect tables, repeat entries and transfer modes 0-7."},
     {"0.6.0", "V/H IRQ and $4211/$4212 HBlank timing drive status-bar splits and other mid-frame register changes."},
     {"0.6.0", "The CPU runs in scanline slices and the PPU draws one line at a time, so HDMA and IRQ writes reach the line they belong to."},
