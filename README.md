@@ -68,6 +68,14 @@ cl /std:c++17 /O2 /EHsc /W4 src\main.cpp res.res /Fe:snes_emu.exe ^
    user32.lib gdi32.lib opengl32.lib comdlg32.lib shell32.lib /link /SUBSYSTEM:WINDOWS
 ```
 
+## Binaries
+
+Each build is published to the rolling
+[Latest release](https://github.com/Dragonfire51/SimpleNES/releases/tag/Latest):
+`snes_emu64.exe`, `snes_emu32.exe` and `SHA256SUMS`. The same versioned files
+are committed under `dist/` as `SimpleSNES-<version>-win64.exe` and
+`SimpleSNES-<version>-win32.exe`, so every release is reproducible from the tree.
+
 ## Usage
 
 - `File > Open ROM...` (`Ctrl+O`) loads `.smc`, `.sfc`, `.fig`, `.swc`, `.bin`
@@ -89,7 +97,7 @@ cl /std:c++17 /O2 /EHsc /W4 src\main.cpp res.res /Fe:snes_emu.exe ^
 - The window is resizable: the picture is stretched with `GL_NEAREST` /
   `COLORONCOLOR` so pixels stay blocky.
 - The title bar shows version, backend and cartridge:
-  `SNES Emu 0.2.0 - Backend: OpenGL - SUPER TEST WORLD`.
+  `SNES Emu 0.4.41 - Backend: OpenGL - SUPER TEST WORLD`.
 
 The emulator starts on OpenGL and falls back to GDI automatically when no
 context can be created.

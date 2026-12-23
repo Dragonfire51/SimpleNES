@@ -1,4 +1,5 @@
 *.exe
+!dist/*.exe
 *.obj
 *.o
 *.pdb
@@ -19,6 +20,8 @@ tests/spctest_rom
 
 # Agent state.
 .openhands/
+# Release checksum files are committed under dist/.
 SHA256SUMS
+!dist/SHA256SUMS
 __pycache__/
 *.pyc
