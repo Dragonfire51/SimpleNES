@@ -52,11 +52,9 @@ void TestIplHandshake() {
 void TestIdlePorts() {
     Apu apu;
     apu.Reset();
-    CHECK_EQ(apu.ReadPort(0), 0x00);
+    CHECK_EQ(apu.ReadPort(0), 0xAA);  // the IPL announces $BBAA at power-on
     apu.WritePort(0, 0x12);
-    // The ports are latches: Super Mario World waits on "CMP $2140" right after
-    // writing to it, so a write must be readable back immediately.
-    CHECK_EQ(apu.ReadPort(0), 0x12);
+    CHECK_EQ(apu.ReadPort(0), 0xAA);  // still the IPL word, not the write
 }
 }  // namespace
 

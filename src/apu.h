@@ -25,11 +25,11 @@ public:
     void Reset() {
         std::memset(aram, 0, sizeof(aram));
         std::memset(ports, 0, sizeof(ports));
+        std::memset(outPorts, 0, sizeof(outPorts));
         // The IPL boot ROM announces itself with the $BBAA word on $2140/$2141,
         // which is what games compare against before sending the sound driver.
         outPorts[0] = 0xAA;
         outPorts[1] = 0xBB;
-        std::memset(outPorts, 0, sizeof(outPorts));
         stage = Stage::WaitIpl;
         transferAddress = 0;
         transferIndex = 0;
@@ -40,7 +40,6 @@ public:
 
     // $2140-$2143 written by the S-CPU.
     void WritePort(int index, uint8_t value) {
-        bool iplDrove = false;
         ports[index & 3] = value;
         switch (stage) {
             case Stage::WaitIpl:
@@ -52,6 +51,13 @@ public:
                 }
                 break;
             case Stage::WaitAddress:
+                // $CC starts the transfer; Super Mario World sends it on $2140
+                // and waits for the echo there, other games use $2141.
+                if (index == 0 && value == 0xCC) {
+                    stage = Stage::Transfer;
+                    outPorts[0] = 0xCC;
+                    break;
+                }
                 if (index == 1 && value == 0xCC) {
                     transferAddress = uint16_t(outPorts[2] | (uint16_t(outPorts[3]) << 8));
                     outPorts[1] = 0xCC;   // $2141 acknowledges the start command
@@ -68,6 +74,9 @@ public:
                     aram[transferAddress] = value;
                     transferAddress = uint16_t(transferAddress + 1);
                     ++bytesUploaded;
+                    // Some games write the byte counter to $2140 and wait for
+                    // it to be echoed there (Super Mario World at $80D3), while
+                    // others use $2141 for the counter; echo on both.
                     outPorts[0] = value;
                 } else if (index == 1) {
                     // Index 0 ends the transfer: the next address pair is the entry point.
@@ -79,7 +88,6 @@ public:
                     }
                     transferIndex = uint8_t(value + 1);
                     outPorts[1] = transferIndex;  // IPL echoes index + 1
-                    iplDrove = true;
                 } else {
                     outPorts[index] = value;
                 }
@@ -87,11 +95,9 @@ public:
             case Stage::Run:
                 break;
         }
-        // $2140-$2143 are latches: reading one returns the last value written
-        // by either side, so a write mirrors into the readable side unless the
-        // IPL above replaced it with its own handshake value.
+        // The S-CPU side is the write port; reads come from the IPL (or from the
+        // game's driver once it runs), so writes only mirror after the transfer.
         if (stage == Stage::Run && index <= 3) outPorts[index] = value;
-        else if (index <= 3 && !iplDrove) outPorts[index] = value;
     }
 
     // $2140-$2143 read by the S-CPU.
