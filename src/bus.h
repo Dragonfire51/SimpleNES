@@ -53,6 +53,15 @@ public:
     }
 
     void Write(uint32_t address, uint8_t value) {
+        {
+            const uint16_t f = static_cast<uint16_t>(address);
+            if (f >= 0x2140 && f <= 0x2143) {
+                ++m_apuWriteCount[f & 3];
+                if (m_apu) m_apu->WritePort(int(f & 3), value);
+                if (m_onApuWrite) m_onApuWrite(int(f & 3), value);
+                return;
+            }
+        }
         m_openBus = value;
         address &= 0xFFFFFF;
         const uint8_t bank = static_cast<uint8_t>(address >> 16);
@@ -130,6 +139,7 @@ public:
     void SetButtons(uint16_t buttons) { m_buttons = buttons; }
     void SetApu(Apu* apu) { m_apu = apu; }
     uint64_t ApuReadCount(int i) const { return m_apuReadCount[i & 3]; }
+    uint64_t ApuWriteCount(int i) const { return m_apuWriteCount[i & 3]; }
     uint8_t ApuLastRead(int i) const { return m_apuLastRead[i & 3]; }
     uint16_t Buttons() const { return m_buttons; }
 
@@ -143,6 +153,7 @@ private:
     uint8_t m_wram[kWramBytes];
     Apu* m_apu = nullptr;
     mutable uint64_t m_apuReadCount[4] = {};
+    mutable uint64_t m_apuWriteCount[4] = {};
     mutable uint8_t m_apuLastRead[4] = {};
     mutable uint32_t m_wramPort = 0;  // $2181-$2183 address for the $2180 data port
     uint8_t m_io[kIoWindow];
