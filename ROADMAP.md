@@ -96,12 +96,16 @@ Still missing: APU savestate, pitch modulation and audio-clock pacing.
 
 ## 0.6.0 "Input and timing"
 
-- [ ] Read the configured keys (`Config::joyKeys`) every frame and drive the
+**Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
+resets the console; holding Tab runs at the selected 2x/4x/8x speed. Input already
+reaches the auto-joypad registers from the configured keys.
+
+- [x] Read the configured keys (`Config::joyKeys`) every frame and drive the
       `$4016`/`$4017` auto-joypad registers.
 - [ ] XInput gamepads (a system DLL, so the no-dependency rule still holds) and
       a controller column next to the keyboard column in the input window.
-- [ ] Pause, frame advance, fast-forward (with a configurable speed) and
-      reset, wired into the menu bar and accelerators.
+- [x] Pause, frame advance, fast-forward (2x/4x/8x) and reset, wired into the
+      Emulation menu and accelerators (P, F10, Tab, Ctrl+R).
 - [ ] Frame skip and a stable 60.0988 Hz / 50.0 Hz (PAL) pacing loop.
 - [ ] Region detection from the header plus a manual override.
 

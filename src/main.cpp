@@ -28,6 +28,10 @@ enum MenuID : UINT_PTR {
     ID_FILE_EXIT = 1002,
     ID_STATE_LOAD_FIRST = 1100,  // + slot (0..9)
     ID_STATE_SAVE_FIRST = 1200,  // + slot (0..9)
+    ID_EMU_PAUSE = 1301,
+    ID_EMU_FRAME_ADVANCE = 1302,
+    ID_EMU_RESET = 1303,
+    ID_EMU_FF_FIRST = 1310,      // + index into kFastForwardSpeeds
     ID_VIDEO_GDI = 2001,
     ID_VIDEO_OGL = 2002,
     ID_VIDEO_DDRAW = 2003,
@@ -49,6 +53,12 @@ std::string g_iniPath;
 Cartridge g_rom;
 SnesCore g_snes;
 AudioOut g_audio;
+bool g_paused = false;
+bool g_frameStep = false;
+bool g_fastForward = false;
+int g_fastForwardSpeed = 2;
+
+constexpr int kFastForwardSpeeds[] = {2, 4, 8};
 
 void PushAudio() {
     if (!g_audio.Active()) return;
@@ -100,6 +110,7 @@ void UpdateTitle() {
         if (romTitle.size() > 40) romTitle = romTitle.substr(0, 40);
         title += " - " + romTitle;
     }
+    if (g_paused) title += " - PAUSED";
     title += fps;
     SetWindowTextA(g_hwnd, title.c_str());
 }
@@ -148,6 +159,8 @@ void LoadRomPath(const std::string& path, bool showErrors) {
     }
 
     g_snes.SetFrameCounter(0);
+    g_paused = false;
+    g_frameStep = false;
     LoadSram();
     g_snes.AttachCartridge(g_rom.Data().data(), g_rom.Data().size(), g_rom.Mapping(),
                            &g_rom.Sram());
@@ -203,7 +216,7 @@ void LoadStateFromSlot(int slot) {
 void CheckAudioMenus() {
     HMENU menubar = GetMenu(g_hwnd);
     if (!menubar) return;
-    HMENU audioMenu = GetSubMenu(menubar, 2);
+    HMENU audioMenu = GetSubMenu(menubar, 3);
     if (!audioMenu) return;
     HMENU rateMenu = GetSubMenu(audioMenu, 0);
     HMENU volumeMenu = GetSubMenu(audioMenu, 1);
@@ -282,6 +295,20 @@ HMENU CreateMainMenu() {
     AppendMenuA(fileMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuA(fileMenu, MF_STRING, ID_FILE_EXIT, "E&xit");
 
+    HMENU emulationMenu = CreatePopupMenu();
+    AppendMenuA(emulationMenu, MF_STRING, ID_EMU_PAUSE, "&Pause\tP");
+    AppendMenuA(emulationMenu, MF_STRING, ID_EMU_FRAME_ADVANCE, "Frame &Advance\tF10");
+    AppendMenuA(emulationMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(emulationMenu, MF_STRING, ID_EMU_RESET, "&Reset\tCtrl+R");
+    HMENU speedMenu = CreatePopupMenu();
+    for (int i = 0; i < 3; ++i) {
+        char label[32];
+        std::snprintf(label, sizeof(label), "%dx", kFastForwardSpeeds[i]);
+        AppendMenuA(speedMenu, MF_STRING, ID_EMU_FF_FIRST + static_cast<UINT_PTR>(i), label);
+    }
+    AppendMenuA(emulationMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(speedMenu),
+                "Fast Forward (hold Tab)");
+
     HMENU videoMenu = CreatePopupMenu();
     AppendMenuA(videoMenu, MF_STRING | MF_CHECKED, ID_VIDEO_OGL, "&OpenGL");
     AppendMenuA(videoMenu, MF_STRING, ID_VIDEO_GDI, "&GDI (Software)");
@@ -313,6 +340,7 @@ HMENU CreateMainMenu() {
     AppendMenuA(helpMenu, MF_STRING, ID_HELP_ABOUT, "&About SNES Emu...");
 
     AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(fileMenu), "&File");
+    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(emulationMenu), "&Emulation");
     AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(videoMenu), "&Video");
     AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(audioMenu), "&Audio");
     AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(inputMenu), "&Input");
@@ -321,9 +349,12 @@ HMENU CreateMainMenu() {
 }
 
 HACCEL CreateAccelerators() {
-    ACCEL entries[1 + 2 * SaveState::kSlotCount] = {};
+    ACCEL entries[4 + 2 * SaveState::kSlotCount] = {};
     int count = 0;
     entries[count++] = {static_cast<BYTE>(FVIRTKEY | FCONTROL), 'O', ID_FILE_OPEN};
+    entries[count++] = {static_cast<BYTE>(FVIRTKEY), 'P', ID_EMU_PAUSE};
+    entries[count++] = {static_cast<BYTE>(FVIRTKEY), VK_F10, ID_EMU_FRAME_ADVANCE};
+    entries[count++] = {static_cast<BYTE>(FVIRTKEY | FCONTROL), 'R', ID_EMU_RESET};
     for (int slot = 0; slot < SaveState::kSlotCount; ++slot) {
         entries[count++] = {static_cast<BYTE>(FVIRTKEY | FSHIFT),
                             static_cast<WORD>(VK_F1 + slot),
@@ -342,13 +373,55 @@ void CheckMenuRadio(UINT_PTR id) {
     if (!menubar) return;
     // The radio items live in the Video popup; the bar itself does not know
     // their IDs, so CheckMenuRadioItem on the bar would be a no-op.
-    HMENU videoMenu = GetSubMenu(menubar, 1);
+    HMENU videoMenu = GetSubMenu(menubar, 2);
     if (!videoMenu) return;
     CheckMenuRadioItem(videoMenu, ID_VIDEO_GDI, ID_VIDEO_VK, static_cast<UINT>(id), MF_BYCOMMAND);
 }
 
+void RefreshEmulationMenu() {
+    HMENU menubar = GetMenu(g_hwnd);
+    if (!menubar) return;
+    HMENU emulationMenu = GetSubMenu(menubar, 1);
+    if (!emulationMenu) return;
+    ModifyMenuA(emulationMenu, ID_EMU_PAUSE, MF_BYCOMMAND | MF_STRING, ID_EMU_PAUSE,
+                g_paused ? "&Resume\tP" : "&Pause\tP");
+    HMENU speedMenu = GetSubMenu(emulationMenu, 4);
+    if (!speedMenu) return;
+    for (int i = 0; i < 3; ++i) {
+        const UINT id = static_cast<UINT>(ID_EMU_FF_FIRST) + static_cast<UINT>(i);
+        const bool current = kFastForwardSpeeds[i] == g_fastForwardSpeed;
+        CheckMenuItem(speedMenu, id, MF_BYCOMMAND | (current ? MF_CHECKED : MF_UNCHECKED));
+    }
+}
+
+void TogglePause() {
+    if (!g_rom.IsLoaded()) return;
+    g_paused = !g_paused;
+    g_frameStep = false;
+    RefreshEmulationMenu();
+    UpdateTitle();
+}
+
+void StepFrame() {
+    if (!g_rom.IsLoaded()) return;
+    g_paused = true;
+    g_frameStep = true;
+    RefreshEmulationMenu();
+    UpdateTitle();
+}
+
+void ResetMachine() {
+    if (!g_rom.IsLoaded()) return;
+    g_snes.ResetMachine();
+    g_paused = false;
+    g_frameStep = false;
+    RefreshEmulationMenu();
+    UpdateTitle();
+    g_snes.ShowMessage("Console reset");
+}
+
 namespace {
-// SNES pad bits as $4218/$4219 expose them.
+// SNES pad bits as the 16-bit auto-joypad value stores them.
 uint16_t g_buttons = 0;
 
 uint16_t ButtonForVk(WPARAM vk, LPARAM lParam) {
@@ -383,10 +456,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_KILLFOCUS:
             g_buttons = 0;
+            g_fastForward = false;
             g_snes.SetButtons(0);
             return 0;
 
         case WM_KEYDOWN: {
+            if (wParam == VK_TAB) {
+                g_fastForward = true;
+                return 0;
+            }
             const uint16_t bit = ButtonForVk(wParam, lParam);
             if (bit) {
                 g_buttons = uint16_t(g_buttons | bit);
@@ -397,6 +475,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         case WM_KEYUP: {
+            if (wParam == VK_TAB) {
+                g_fastForward = false;
+                return 0;
+            }
             const uint16_t bit = ButtonForVk(wParam, lParam);
             if (bit) {
                 g_buttons = uint16_t(g_buttons & ~bit);
@@ -430,6 +512,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
                 return 0;
             }
+            if (id >= ID_EMU_FF_FIRST && id < ID_EMU_FF_FIRST + 3) {
+                g_fastForwardSpeed = kFastForwardSpeeds[id - ID_EMU_FF_FIRST];
+                RefreshEmulationMenu();
+                return 0;
+            }
             if (id >= ID_AUDIO_RATE_FIRST && id < ID_AUDIO_RATE_FIRST + Config::kSampleRateCount) {
                 SetSampleRate(static_cast<int>(id - ID_AUDIO_RATE_FIRST));
                 return 0;
@@ -445,6 +532,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     break;
                 case ID_FILE_EXIT:
                     PostQuitMessage(0);
+                    break;
+                case ID_EMU_PAUSE:
+                    TogglePause();
+                    break;
+                case ID_EMU_FRAME_ADVANCE:
+                    StepFrame();
+                    break;
+                case ID_EMU_RESET:
+                    ResetMachine();
                     break;
                 case ID_VIDEO_GDI:
                     if (SwitchBackend(std::make_unique<VideoGDI>())) {
@@ -533,6 +629,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     DragAcceptFiles(g_hwnd, TRUE);
     ShowWindow(g_hwnd, nCmdShow);
     CheckAudioMenus();
+    RefreshEmulationMenu();
     RefreshBanner();
     UpdateTitle();
 
@@ -604,23 +701,43 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             static_cast<double>(now.QuadPart - lastTime.QuadPart) / static_cast<double>(freq.QuadPart);
         lastTime = now;
         if (elapsed > 0.25) elapsed = 0.25;  // do not spiral after a long stall
-        accumulator += elapsed;
 
-        int ran = 0;
-        while (accumulator >= targetFrameSec && ran < 4) {
-            g_snes.RunFrame();
-            accumulator -= targetFrameSec;
-            ++ran;
-            ++framesSinceFps;
+        bool drew = false;
+        if (g_paused) {
+            accumulator = 0.0;
+            if (g_frameStep && g_rom.IsLoaded()) {
+                g_snes.RunFrame();
+                g_frameStep = false;
+                ++framesSinceFps;
+                drew = true;
+            } else {
+                Sleep(10);
+            }
+        } else {
+            const int speed = g_fastForward ? g_fastForwardSpeed : 1;
+            const double frameSec = targetFrameSec / speed;
+            accumulator += elapsed;
+
+            int ran = 0;
+            while (accumulator >= frameSec && ran < 4 * speed) {
+                g_snes.RunFrame();
+                accumulator -= frameSec;
+                ++ran;
+                ++framesSinceFps;
+            }
+            if (ran) {
+                drew = true;
+            } else {
+                const double waitMs = (frameSec - accumulator) * 1000.0;
+                Sleep(waitMs > 1.0 ? static_cast<DWORD>(waitMs) : 1);
+            }
         }
-        if (ran) {
+
+        if (drew) {
             PushAudio();
             if (g_video) {
                 g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, SnesCore::HEIGHT);
             }
-        } else {
-            const double waitMs = (targetFrameSec - accumulator) * 1000.0;
-            Sleep(waitMs > 1.0 ? static_cast<DWORD>(waitMs) : 1);
         }
 
         LARGE_INTEGER fpsNow{};
