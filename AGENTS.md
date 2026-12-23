@@ -1,3 +1,5 @@
+NEVER output plain text responses, summaries, or tables while tasks remain in ROADMAP.md. Always invoke a file edit or bash tool call on every turn until all milestones are compiled, tested, and committed.
+
 
 ## Versioning rule (do not skip)
 
