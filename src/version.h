@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.4.40"
+#define EMU_VERSION "0.4.41"
 #define EMU_CODENAME "Picture"
 
 namespace version {
@@ -15,6 +15,8 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.4.41", "Windows builds carry the 0.4.41 version resource instead of the stale 0.2.0 one."},
+    {"0.4.41", "Win32 and Win64 binaries live in dist/ and are published as the Latest release."},
     {"0.4.40", "S-DSP: eight BRR voices with the hardware shifting, filters and Gaussian interpolation."},
     {"0.4.40", "Envelopes: ADSR, all four GAIN modes, release and the 32 kHz rate table."},
     {"0.4.40", "Noise, echo (8-tap FIR, feedback ring in ARAM) and the stereo output mixer."},
