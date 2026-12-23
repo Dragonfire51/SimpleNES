@@ -1,22 +1,90 @@
 #pragma once
+#include <cstdint>
+
+#include "dsp.h"
 #include "spc700.h"
 
-// APU side of the S-CPU link: one SPC700 with its 64 KiB ARAM and the four
-// ports. The IPL boot ROM runs for real, so the upload handshake is the
-// hardware's.
+// Stereo sample ring between the emulated DSP and the host audio backend.
+class AudioRing {
+public:
+    static constexpr int kCapacity = 4096;
+
+    void Push(int16_t left, int16_t right) {
+        mLeft[mWrite] = left;
+        mRight[mWrite] = right;
+        mWrite = (mWrite + 1) % kCapacity;
+        if (mCount == kCapacity) mRead = (mRead + 1) % kCapacity;
+        else ++mCount;
+    }
+    bool Pop(int16_t& left, int16_t& right) {
+        if (!mCount) return false;
+        left = mLeft[mRead];
+        right = mRight[mRead];
+        mRead = (mRead + 1) % kCapacity;
+        --mCount;
+        return true;
+    }
+    int Count() const { return mCount; }
+    void Clear() { mRead = mWrite = mCount = 0; }
+
+private:
+    int16_t mLeft[kCapacity] = {};
+    int16_t mRight[kCapacity] = {};
+    int mRead = 0;
+    int mWrite = 0;
+    int mCount = 0;
+};
+
+// APU side of the S-CPU link: one SPC700 with its 64 KiB ARAM, the S-DSP and
+// the four ports. The IPL boot ROM runs for real, so the upload handshake is
+// the hardware's.
 class Apu {
 public:
     Spc700 spc;
+    Dsp dsp;
+    AudioRing audio;
+
+    Apu() {
+        spc.dspRead = [this](uint8_t address) { return dsp.Read(address); };
+        spc.dspWrite = [this](uint8_t address, uint8_t value) { dsp.Write(address, value); };
+        dsp.SetAram(spc.aram);
+    }
 
     void Reset() {
         spc.Reset();
+        dsp.Reset();
+        dsp.SetAram(spc.aram);
+        audio.Clear();
+        m_dspClock = 0;
         // Let the IPL zero its direct page and announce $BBAA before the S-CPU
         // starts polling.
         for (int i = 0; i < 100000 && (spc.apuToCpu[0] != 0xAA || spc.apuToCpu[1] != 0xBB); ++i) spc.Step();
     }
+
     void WritePort(int index, uint8_t value) { spc.WritePort(index, value); }
     uint8_t ReadPort(int index) const { return spc.ReadPort(index); }
-    void Run(int cycles) { spc.Run(cycles); }
+
+    void Run(int cycles) {
+        int budget = cycles;
+        while (budget > 0) {
+            const int used = spc.Step();
+            budget -= used;
+            m_dspClock += used;
+            while (m_dspClock >= 32) {  // 1.024 MHz / 32 = 32 kHz
+                m_dspClock -= 32;
+                int16_t left = 0, right = 0;
+                dsp.Sample(spc.aram, left, right);
+                audio.Push(left, right);
+            }
+        }
+    }
+
+    bool PopSample(int16_t& left, int16_t& right) { return audio.Pop(left, right); }
+    int AvailableSamples() const { return audio.Count(); }
+
     // True once a sound driver has taken over from the IPL ROM.
     bool Ready() const { return !spc.IplEnabled(); }
+
+private:
+    int m_dspClock = 0;
 };

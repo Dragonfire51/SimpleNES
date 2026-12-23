@@ -14,6 +14,7 @@ tests/cpu_tests
 tests/ppu_tests
 tests/apu_tests
 tests/dma_tests
+tests/dsp_tests
 tests/spctest_rom
 
 # Agent state.
