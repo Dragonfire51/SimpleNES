@@ -77,6 +77,32 @@ void TestTilemapEntry() {
     CHECK_EQ(ppu.TilemapEntry(0, 8, 0), 0x0011);
 }
 
+void TestSpriteSizeBit() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2101, 0x03);    // OBSEL: size 8/16, OBJ tiles at $6000
+    ppu.Write(0x2105, 0x00);    // mode 0
+    ppu.Write(0x212C, 0x10);    // OBJ on
+    ppu.Write(0x2100, 0x0F);
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 128 + 15, 0x7FFF);
+    for (int i = 0; i < 0x200; ++i) ppu.vram[0x6000 + i] = 0xFFFF;
+    ppu.oam[0] = 0;             // sprite 0: x=0
+    ppu.oam[1] = 0;             //             y=0
+    ppu.oam[2] = 0;             //             tile 0
+    ppu.oam[3] = 0;             //             palette 0, no flips
+    ppu.oam[0x200] = 0x02;      // high table bit1: large (16x16)
+
+    auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[7 * 256 + 7], 0xFFFFFFu);
+    CHECK_EQ(pixels[15 * 256 + 15], 0xFFFFFFu);  // only inside a 16x16 sprite
+
+    ppu.oam[0x200] = 0x00;      // small (8x8)
+    pixels = Frame(ppu);
+    CHECK_EQ(pixels[7 * 256 + 7], 0xFFFFFFu);
+    CHECK_EQ(pixels[15 * 256 + 15], 0x000000u);
+}
+
 void TestMode0Render() {
     Ppu ppu;
     ppu.Reset();
@@ -191,6 +217,7 @@ int main() {
     TestVramAddressing();
     TestWordIncrement();
     TestTilemapEntry();
+    TestSpriteSizeBit();
     TestMode0Render();
     TestTransparencyAndBlank();
     TestFlipX();

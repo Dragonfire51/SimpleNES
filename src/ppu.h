@@ -256,21 +256,23 @@ private:
         if (!(regs[0x2C] & 0x10)) return;  // $212C bit 4: OBJ enabled
         const uint8_t objsel = regs[0x01];
         const int sizeCode = (objsel >> 5) & 0x07;
-        const int width = kSpriteSizes[sizeCode][(objsel >> 5) & 0 ? 0 : (objsel & 0x20 ? 2 : 0)];
-        (void)width;
-        const bool big = (objsel & 0x20) != 0;
-        const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
-        const int spriteH = kSpriteSizes[sizeCode][big ? 3 : 1];
         const uint32_t charBase = uint32_t(objsel & 0x07) << 13;
-        const int tileStep = (objsel & 0x18) ? 1 : 0;
-        for (int i = 0; i < 128; ++i) {
+        const uint32_t nameGap = uint32_t((objsel >> 3) & 0x03) << 12;
+        // Higher OAM entries have lower priority, so draw 127..0 and let the
+        // earlier (lower-numbered) sprites overwrite the later ones.
+        for (int i = 127; i >= 0; --i) {
             const uint8_t base = uint8_t(i * 4);
             const uint8_t attr = oam[base + 3];
-            const int xHigh = ((oam[0x200 + (i >> 2)] >> ((i & 3) * 2)) & 1) << 8;
+            const uint8_t high = oam[0x200 + (i >> 2)];
+            const int shift = (i & 3) * 2;
+            const int xHigh = ((high >> shift) & 1) << 8;
+            const bool big = ((high >> (shift + 1)) & 1) != 0;
+            const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
+            const int spriteH = kSpriteSizes[sizeCode][big ? 3 : 1];
             const int x0 = int(oam[base]) + xHigh;
             const int y0 = oam[base + 1] + 1;
             if (x0 >= 256 && x0 < 512 - 256) continue;
-            const int tile = oam[base + 2];
+            const int tile = oam[base + 2] | ((attr & 1) << 8);
             const int palette = 128 + ((attr & 0x0E) << 3);
             const bool flipX = (attr & 0x40) != 0;
             const bool flipY = (attr & 0x80) != 0;
@@ -278,8 +280,11 @@ private:
             const int tilesY = (spriteH + 7) / 8;
             for (int ty = 0; ty < tilesY; ++ty) {
                 for (int tx = 0; tx < tilesX; ++tx) {
-                    const int sequence = ty * 16 + tx * (tileStep ? 2 : 1);
-                    const uint32_t address = charBase + uint32_t((tile + sequence) & 0xFF) * 16u;
+                    const int sequence = ty * 16 + tx;
+                    const int tileNumber = (tile + sequence) & 0x1FF;
+                    const uint32_t address = charBase +
+                        (tileNumber >= 0x100 ? 0x1000u + nameGap : 0u) +
+                        uint32_t(tileNumber & 0xFF) * 16u;
                     for (int py = 0; py < 8; ++py) {
                         for (int px = 0; px < 8; ++px) {
                             const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
