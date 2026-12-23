@@ -55,7 +55,7 @@ public:
     void Write(uint32_t address, uint8_t value) {
         {
             const uint16_t f = static_cast<uint16_t>(address);
-            if (f >= 0x2140 && f <= 0x2143) {
+            if (f >= 0x2140 && f <= 0x217F) {
                 ++m_apuWriteCount[f & 3];
                 if (m_apu) m_apu->WritePort(int(f & 3), value);
                 if (m_onApuWrite) m_onApuWrite(int(f & 3), value);
@@ -226,7 +226,7 @@ private:
 
     uint8_t ReadIo(uint32_t address) const {
         const uint16_t full = static_cast<uint16_t>(address);
-        if (full >= 0x2140 && full <= 0x2143) {
+        if (full >= 0x2140 && full <= 0x217F) {
             const uint8_t v = m_apu ? m_apu->ReadPort(int(full & 3)) : 0;
             if (m_onApuRead) m_onApuRead(int(full & 3), v);
             ++m_apuReadCount[full & 3];
@@ -273,7 +273,7 @@ private:
         // One register file for $2000-$5FFF, indexed by address & 0x3FFF, so the
         // $21xx PPU, $4016 pad and $42xx CPU blocks keep separate cells.
         const uint16_t io = static_cast<uint16_t>(address) & 0xFFFF;
-        if (io >= 0x2140 && io <= 0x2143) {
+        if (io >= 0x2140 && io <= 0x217F) {
             if (m_apu) m_apu->WritePort(int(io & 3), value);
             return;
         }

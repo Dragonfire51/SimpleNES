@@ -53,9 +53,18 @@ void TestIdlePorts() {
 }
 }  // namespace
 
+void TestPortMirrorIndependence() {
+    Apu apu;
+    apu.Reset();
+    apu.ReadPort(0);                    // read the IPL word to unlock the ports
+    for (int i = 0; i < 4; ++i) apu.WritePort(i, uint8_t(0x40 + i));
+    for (int i = 0; i < 4; ++i) CHECK_EQ(apu.ReadPort(i), 0x40 + i);
+}
+
 int main() {
     TestIplHandshake();
     TestIdlePorts();
+    TestPortMirrorIndependence();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
