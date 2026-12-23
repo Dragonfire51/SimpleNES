@@ -351,22 +351,20 @@ namespace {
 // SNES pad bits as $4218/$4219 expose them.
 uint16_t g_buttons = 0;
 
-uint16_t ButtonForVk(WPARAM vk) {
-    switch (vk) {
-        case 'Z': return 0x0080;          // B
-        case 'A': return 0x0040;          // Y
-        case VK_BACK: return 0x0020;      // Select
-        case VK_RETURN: return 0x0010;    // Start
-        case VK_UP: return 0x0008;
-        case VK_DOWN: return 0x0004;
-        case VK_LEFT: return 0x0002;
-        case VK_RIGHT: return 0x0001;
-        case 'X': return 0x8000;          // A
-        case 'S': return 0x4000;          // X
-        case 'Q': return 0x2000;          // L
-        case 'W': return 0x1000;          // R
-        default: return 0;
+uint16_t ButtonForVk(WPARAM vk, LPARAM lParam) {
+    // WM_KEYDOWN reports VK_SHIFT for both sides; the extra bit says which.
+    UINT key = static_cast<UINT>(vk);
+    if (key == VK_SHIFT) key = (lParam & 0x01000000) ? VK_RSHIFT : VK_LSHIFT;
+    static const uint16_t kBits[JB_COUNT] = {
+        0x8000, 0x4000, 0x2000, 0x1000,  // B, Y, Select, Start ($4219)
+        0x0800, 0x0400, 0x0200, 0x0100,  // Up, Down, Left, Right ($4219)
+        0x0080, 0x0040, 0x0020, 0x0010,  // A, X, L, R ($4218)
+    };
+    for (int i = 0; i < JB_COUNT; ++i) {
+        const UINT bound = g_config.joyKeys[0][i];
+        if (bound == key || bound == static_cast<UINT>(vk)) return kBits[i];
     }
+    return 0;
 }
 }  // namespace
 
@@ -383,8 +381,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_ERASEBKGND:
             return 1;
 
+        case WM_KILLFOCUS:
+            g_buttons = 0;
+            g_snes.SetButtons(0);
+            return 0;
+
         case WM_KEYDOWN: {
-            const uint16_t bit = ButtonForVk(wParam);
+            const uint16_t bit = ButtonForVk(wParam, lParam);
             if (bit) {
                 g_buttons = uint16_t(g_buttons | bit);
                 g_snes.SetButtons(g_buttons);
@@ -394,7 +397,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         case WM_KEYUP: {
-            const uint16_t bit = ButtonForVk(wParam);
+            const uint16_t bit = ButtonForVk(wParam, lParam);
             if (bit) {
                 g_buttons = uint16_t(g_buttons & ~bit);
                 g_snes.SetButtons(g_buttons);

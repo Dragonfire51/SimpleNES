@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.5.3"
+#define EMU_VERSION "0.5.4"
 #define EMU_CODENAME "Sound"
 
 namespace version {
@@ -15,6 +15,8 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.5.4", "Joypad registers use the hardware layout: A/X/L/R in $4218, B/Y/Select/Start/Up/Down/Left/Right in $4219."},
+    {"0.5.4", "The Input dialog bindings are used at run time; arrow keys reach the D-pad and Z can be bound to A."},
     {"0.5.3", "A 1 ms timer and a frame accumulator keep the loop at 60 fps instead of ~30."},
     {"0.5.3", "The window title is SimpleNES and shows the measured frame rate twice a second."},
     {"0.5.2", "OBJ size comes from the high OAM bit, so 16x16 sprites draw all four tiles."},
