@@ -166,8 +166,8 @@ private:
     uint64_t m_ioWrites = 0;
     bool m_vblank = false;
     mutable bool m_nmiLatch = false;
-    // $4218 bit 7..0 = B, Y, Select, Start, Up, Down, Left, Right and $4219 bit
-    // 7..4 = A, X, L, R, so the two bytes are stored in that order.
+    // $4218 high nibble = A, X, L, R; $4219 = B, Y, Select, Start, Up,
+    // Down, Left, Right. The low nibble of $4218 reads as zero.
     uint16_t m_buttons = 0;
     mutable int m_padIndex = 0;
 
@@ -250,9 +250,9 @@ private:
             case 0x12:  // $4212 HVBJOY: bit 7 = vblank, bit 0 = auto-joypad busy
                 return m_vblank ? 0x80 : 0x00;
             case 0x16: {  // $4016 JOY1 shift register, B first
-                static const uint16_t order[12] = {0x0080, 0x0040, 0x0020, 0x0010,
-                                                   0x0008, 0x0004, 0x0002, 0x0001,
-                                                   0x8000, 0x4000, 0x2000, 0x1000};
+                static const uint16_t order[12] = {0x8000, 0x4000, 0x2000, 0x1000,
+                                                   0x0800, 0x0400, 0x0200, 0x0100,
+                                                   0x0080, 0x0040, 0x0020, 0x0010};
                 const uint8_t bit = m_padIndex < 12 ? uint8_t((m_buttons & order[m_padIndex]) ? 1 : 0) : 0;
                 ++m_padIndex;
                 return bit;

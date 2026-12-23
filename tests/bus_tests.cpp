@@ -1,0 +1,55 @@
+// Host tests for the joypad registers: $4218 carries A/X/L/R and $4219 the
+// B/Y/Select/Start/d-pad group, while $4016 shifts the twelve buttons.
+#include <cstdio>
+
+#include "bus.h"
+
+namespace {
+int g_failures = 0;
+int g_checks = 0;
+
+void Report(bool ok, const char* what, int line, unsigned got, unsigned want) {
+    ++g_checks;
+    if (ok) return;
+    ++g_failures;
+    std::printf("FAIL line %d  %s: got 0x%X want 0x%X\n", line, what, got, want);
+}
+#define CHECK_EQ(a, b) Report((a) == (b), #a " == " #b, __LINE__, unsigned(a), unsigned(b))
+
+void TestAutoJoypadRegisters() {
+    Bus bus;
+    bus.SetButtons(0x8000 | 0x4000 | 0x2000 | 0x1000 |
+                   0x0800 | 0x0400 | 0x0200 | 0x0100);
+    CHECK_EQ(bus.Peek(0x4218), 0x00);
+    CHECK_EQ(bus.Peek(0x4219), 0xFF);
+
+    bus.SetButtons(0x0080 | 0x0040 | 0x0020 | 0x0010);
+    CHECK_EQ(bus.Peek(0x4218), 0xF0);
+    CHECK_EQ(bus.Peek(0x4219), 0x00);
+
+    bus.SetButtons(0x0080 | 0x0010 | 0x0800 | 0x0100);  // A, R, Up, Right
+    CHECK_EQ(bus.Peek(0x4218), 0x90);
+    CHECK_EQ(bus.Peek(0x4219), 0x09);
+}
+
+void TestSerialJoypad() {
+    Bus bus;
+    bus.SetButtons(0x0080 | 0x0010 | 0x0800 | 0x0100);  // A, R, Up, Right
+    bus.Write(0x4016, 1);
+    bus.Write(0x4016, 0);
+    unsigned serial = 0;
+    for (int i = 0; i < 12; ++i) serial = (serial << 1) | (bus.Peek(0x4016) & 1);
+    CHECK_EQ(serial, 0x099);
+}
+}  // namespace
+
+int main() {
+    TestAutoJoypadRegisters();
+    TestSerialJoypad();
+    if (g_failures) {
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return 1;
+    }
+    std::printf("%d checks, 0 failures\n", g_checks);
+    return 0;
+}

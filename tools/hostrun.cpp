@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
     const int marks[] = {1, 2, 5, 10, 30, 60, 120, 200};
     int next = 0;
     for (int i = 0; i < frames; ++i) {
-        core.SetButtons(((i % 60) < 4 && i >= 5) ? 0x0080 : 0x0000);  // tap B every second
+        core.SetButtons(((i % 60) < 4 && i >= 5) ? 0x8000 : 0x0000);  // tap B every second
         core.RunFrame();
         if (next < 8 && i + 1 == marks[next]) {
             const uint32_t pc = (uint32_t(core.GetCpu().PB) << 16) | core.GetCpu().PC;
