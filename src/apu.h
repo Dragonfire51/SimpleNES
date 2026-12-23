@@ -92,9 +92,9 @@ public:
                     aram[transferAddress] = value;
                     transferAddress = uint16_t(transferAddress + 1);
                     ++bytesUploaded;
-                    // The IPL acknowledges each byte by publishing it on $2140;
-                    // Super Mario World swaps the byte into B and compares.
-                    outPorts[0] = value;
+                    // $2140 publishes the index of the byte just received, which
+                    // is the value a game polls after handing one over.
+                    outPorts[0] = uint8_t(bytesUploaded & 0xFF);
                 } else {
                     outPorts[index] = value;
                 }

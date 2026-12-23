@@ -53,6 +53,8 @@ private:
     struct ApuLogEntry { uint32_t pc; uint8_t port; uint8_t value; };
     ApuLogEntry m_apuLog[32] = {};
     int m_apuLogCount = 0;
+    ApuLogEntry m_apuReadLog[32] = {};
+    int m_apuReadLogCount = 0;
     struct A1Write { uint8_t offset; uint8_t value; uint32_t pc; };
     A1Write m_a1Log[24] = {};
     A1Write m_bgLog[24] = {};
@@ -270,6 +272,14 @@ public:
         m_bus.SetCartridge(rom, bytes, mapping, sram);
         m_ppu.Reset();
         m_apu.Reset();
+        m_bus.m_onApuRead = [this](int port, uint8_t value) {
+            if (m_apuReadLogCount < 32) {
+                m_apuReadLog[m_apuReadLogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
+                m_apuReadLog[m_apuReadLogCount].port = uint8_t(port);
+                m_apuReadLog[m_apuReadLogCount].value = value;
+                ++m_apuReadLogCount;
+            }
+        };
         m_bus.m_onIoWrite = [this](uint32_t address, uint8_t value) {
             const uint32_t offset = address & 0xFFFF;
             if (offset >= 0x2100 && offset <= 0x213F) m_ppu.Write(offset, value);
@@ -395,6 +405,10 @@ public:
     uint32_t ApuLogPc(int i) const { return m_apuLog[i].pc; }
     uint8_t ApuLogPort(int i) const { return m_apuLog[i].port; }
     uint8_t ApuLogValue(int i) const { return m_apuLog[i].value; }
+    int ApuReadLogCount() const { return m_apuReadLogCount; }
+    uint32_t ApuReadLogPc(int i) const { return m_apuReadLog[i].pc; }
+    uint8_t ApuReadLogPort(int i) const { return m_apuReadLog[i].port; }
+    uint8_t ApuReadLogValue(int i) const { return m_apuReadLog[i].value; }
     uint64_t Bg1scWrites() const { return m_bg1scWrites; }
     uint64_t Bg12nbaWrites() const { return m_bg12nbaWrites; }
     uint8_t Bg1scLast() const { return m_bg1scLast; }
