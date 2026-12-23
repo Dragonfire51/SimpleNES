@@ -62,16 +62,18 @@ is why `spctest.sfc` does not draw its text).
 
 ## 0.5.0 "Sound"
 
-**Done in 0.4.39.** The SPC700 runs the complete instruction set, the real IPL
-boot ROM and its timers; `tests/run_tests.sh` runs `spctest.sfc` on the host and
-all 1368 instruction tests pass. Still missing: DSP, samples and audio output.
+**Done in 0.4.39 and 0.4.40.** The SPC700 runs the complete instruction set,
+the real IPL boot ROM and its timers (`spctest.sfc`: 1368/1368), and the S-DSP
+decodes BRR voices with ADSR/GAIN, noise, echo and the stereo mixer. Still
+missing: resampling to the output rate, `waveOut` and APU savestate.
 
-- [x] `src/apu/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
+- [x] `src/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
 - [x] IPL boot ROM transfer protocol so the game can upload its audio driver.
-- [ ] `src/apu/dsp.h`: 8 voices, BRR sample decoding, ADSR, gain, pitch
+- [x] `src/dsp.h`: 8 voices, BRR sample decoding, ADSR, gain, pitch
       modulation, noise, echo buffer, master volume.
 - [ ] Mixer resampling from the 32 kHz DSP rate to the configured output rate
       (22050/32000/44100/48000 Hz already selectable in the Audio menu).
+- [ ] Pitch modulation (`PMON`): the pitch counter ignores it for now.
 - [ ] `src/audio_out.h`: `waveOut` ring buffer (no external libraries) with the
       0-200% volume applied, replacing the settings-only Audio menu.
 - [ ] Savestate: APU RAM, SPC700 registers, DSP registers.

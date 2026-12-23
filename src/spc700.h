@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include <functional>
 
 class Spc700 {
 public:
@@ -21,7 +22,6 @@ public:
     uint8_t aram[0x10000] = {};
     uint8_t cpuToApu[4] = {};   // written by the S-CPU, read here at $F4-$F7
     uint8_t apuToCpu[4] = {};   // written here at $F4-$F7, read by the S-CPU
-    uint8_t dspRegs[0x80] = {};
 
     uint8_t a = 0, x = 0, y = 0, sp = 0xEF, psw = 0x02;
     uint16_t pc = 0xFFC0;
@@ -31,7 +31,6 @@ public:
         std::memset(aram, 0, sizeof aram);
         std::memset(cpuToApu, 0, sizeof cpuToApu);
         std::memset(apuToCpu, 0, sizeof apuToCpu);
-        std::memset(dspRegs, 0, sizeof dspRegs);
         a = x = y = 0;
         sp = 0xEF;
         psw = 0x02;
@@ -47,9 +46,16 @@ public:
         std::memset(timerAcc, 0, sizeof timerAcc);
     }
 
+    uint8_t Peek(uint16_t address) const { return Read(address); }
+    void Poke(uint16_t address, uint8_t value) { Write(address, value); }
+
     void WritePort(int index, uint8_t value) { cpuToApu[index & 3] = value; }
     uint8_t ReadPort(int index) const { return apuToCpu[index & 3]; }
     bool IplEnabled() const { return ipl; }
+
+    // The DSP registers live behind ports $F2/$F3; the APU wires these to Dsp.
+    std::function<void(uint8_t, uint8_t)> dspWrite;
+    std::function<uint8_t(uint8_t)> dspRead;
 
     int Step() {
         if (stopped) return 2;
@@ -77,7 +83,7 @@ private:
             case 0xF0: return 0x0A;
             case 0xF1: return control;
             case 0xF2: return dspAddr;
-            case 0xF3: return dspRegs[dspAddr & 0x7F];
+            case 0xF3: return dspRead ? dspRead(dspAddr) : 0;
             case 0xF4: case 0xF5: case 0xF6: case 0xF7:
                 return cpuToApu[reg - 0xF4];
             case 0xF8: case 0xF9: return 0xFF;
@@ -95,7 +101,7 @@ private:
                 if (value & 0x40) { timerCount[2] = 0; timerOut[2] = 0; timerAcc[2] = 0; }
                 break;
             case 0xF2: dspAddr = value; break;
-            case 0xF3: dspRegs[dspAddr & 0x7F] = value; break;
+            case 0xF3: if (dspWrite) dspWrite(dspAddr, value); break;
             case 0xF4: case 0xF5: case 0xF6: case 0xF7: apuToCpu[reg - 0xF4] = value; break;
             case 0xFA: case 0xFB: case 0xFC: timerDiv[reg - 0xFA] = value; break;
             default: break;
