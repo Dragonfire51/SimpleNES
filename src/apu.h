@@ -99,7 +99,10 @@ public:
             case Stage::Run:
                 break;
         }
-        if (index <= 3 && !iplDrove && (stage == Stage::Run || iplSeen)) outPorts[index] = value;
+        // Latch: after the CPU has read the IPL word, every write is readable
+        // back, so handshake loops terminate even with no driver loaded. Before
+        // that the ports must keep the $BBAA word, or the boot check fails.
+        if (index <= 3 && iplSeen) outPorts[index] = value;
     }
 
     // $2140-$2143 read by the S-CPU.
