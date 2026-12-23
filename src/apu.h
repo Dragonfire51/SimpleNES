@@ -79,22 +79,17 @@ public:
                 // the IPL echoes it, $2141 carries the data byte. A zero counter
                 // ends the transfer and the next address pair is the entry point.
                 if (index == 0) {
-                    if (value == 0 && transferIndex > 0) {
-                        entryPoint = uint16_t(outPorts[2] | (uint16_t(outPorts[3]) << 8));
-                        outPorts[0] = 0;
-                        stage = Stage::Run;
-                        break;
-                    }
+                    // A zero counter is a normal index, not a terminator: games
+                    // start at zero and would stop uploading otherwise.
                     transferIndex = value;
-                    outPorts[0] = value;
                     iplDrove = true;
                 } else if (index == 1) {
                     aram[transferAddress] = value;
                     transferAddress = uint16_t(transferAddress + 1);
                     ++bytesUploaded;
-                    // $2140 publishes the index of the byte just received, which
-                    // is the value a game polls after handing one over.
-                    outPorts[0] = uint8_t(bytesUploaded & 0xFF);
+                    // $2140 acknowledges each byte by echoing it back; Super Mario
+                    // World swaps the byte into B and compares against $2140.
+                    outPorts[0] = value;
                 } else {
                     outPorts[index] = value;
                 }
@@ -105,7 +100,10 @@ public:
         // Latch: after the CPU has read the IPL word, every write is readable
         // back, so handshake loops terminate even with no driver loaded. Before
         // that the ports must keep the $BBAA word, or the boot check fails.
-        if (index <= 3 && iplSeen) outPorts[index] = value;
+        // During a transfer the IPL owns $2140, so the CPU's own writes there
+        // must not overwrite the acknowledgement.
+        if (index <= 3 && iplSeen && !(index == 0 && stage == Stage::Transfer))
+            outPorts[index] = value;
     }
 
     // $2140-$2143 read by the S-CPU.

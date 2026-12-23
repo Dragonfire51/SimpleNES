@@ -52,11 +52,9 @@ int main(int argc, char** argv) {
         std::printf("\n");
     }
     for (int i = 0; i < core.ApuLogCount(); ++i)
-        std::printf("  apu write $%04X = $%02X at %02X:%04X\n", core.ApuLogPort(i),
-                    core.ApuLogValue(i), (core.ApuLogPc(i) >> 16) & 0xFF, core.ApuLogPc(i) & 0xFFFF);
-    for (int i = 0; i < core.ApuReadLogCount(); ++i)
-        std::printf("  apu read  $%04X -> $%02X at %02X:%04X\n", 0x2140 + core.ApuReadLogPort(i),
-                    core.ApuReadLogValue(i), (core.ApuReadLogPc(i) >> 16) & 0xFF, core.ApuReadLogPc(i) & 0xFFFF);
+        std::printf("  apu %s $%04X %s $%02X at %02X:%04X\n", core.ApuLogDir(i) ? "wr" : "rd",
+                    core.ApuLogPort(i), core.ApuLogDir(i) ? "=" : "->", core.ApuLogValue(i),
+                    (core.ApuLogPc(i) >> 16) & 0xFF, core.ApuLogPc(i) & 0xFFFF);
     std::printf("APU writes at bus: $2140 x%llu $2141 x%llu $2142 x%llu $2143 x%llu\n",
                 (unsigned long long)core.GetBus().ApuWriteCount(0), (unsigned long long)core.GetBus().ApuWriteCount(1),
                 (unsigned long long)core.GetBus().ApuWriteCount(2), (unsigned long long)core.GetBus().ApuWriteCount(3));
