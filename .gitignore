@@ -19,6 +19,7 @@ tests/dsp_tests
 tests/audio_tests
 tests/bus_tests
 tests/spctest_rom
+tests/sa1_tests
 
 # Agent state.
 .openhands/
