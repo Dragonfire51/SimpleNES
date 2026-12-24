@@ -12,6 +12,7 @@
 // mapping. No Windows headers here: the bus and the CPU are testable on the
 // host with tests/cpu_tests.cpp.
 class Bus {
+    friend class Sa1;
 public:
     static constexpr uint32_t kWramBytes = 0x20000;  // 128 KiB, banks $7E-$7F
     static constexpr uint32_t kSramBytes = 128u * 1024u;
@@ -99,6 +100,10 @@ public:
         }
         WriteSram(address, value);  // ROM and unmapped areas ignore writes
     }
+
+    // SA-1 accesses the S-CPU work RAM through banks $7E/$7F.
+    uint8_t WramRead(uint32_t address) const { return m_wram[address & 0x1FFFF]; }
+    void WramWrite(uint32_t address, uint8_t value) { m_wram[address & 0x1FFFF] = value; }
 
     uint8_t Peek(uint32_t address) const {
         address &= 0xFFFFFF;
@@ -298,6 +303,9 @@ private:
         if (!HasSram(address)) return 0;
         return (*m_sram)[SramOffset(address)];
     }
+
+    uint8_t IoRead(uint32_t address) const { return ReadIo(address); }
+    void IoWrite(uint32_t address, uint8_t value) { WriteIo(address, value); }
 
     bool WriteSram(uint32_t address, uint8_t value) {
         if (!HasSram(address)) return false;

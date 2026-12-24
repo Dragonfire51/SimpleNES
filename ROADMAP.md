@@ -238,6 +238,13 @@ usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
 esperando para siempre en su handshake de NMI. Ahora la espera termina y el
 juego sigue su secuencia de arranque.
 
+**0.6.19** corrige varios detalles del SA-1 que dejaban lecturas de bus abierto
+en su ruta de comandos: el S-CPU ya puede escribir CIWP (`$222A`), cada ventana
+de I-RAM usa su propio registro de protección, y el SA-1 accede a la WRAM del
+S-CPU (`$7E/$7F`) y al estado del PPU (`$4212`) en lugar de recibir `$FF`.
+Super Mario RPG sigue detenido en el handshake de `$3002`, que es el siguiente
+bloqueo.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
