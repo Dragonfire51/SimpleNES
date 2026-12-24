@@ -35,6 +35,8 @@ public:
     uint8_t m7Latch = 0;
     uint8_t latchedH = 0;
     uint8_t latchedV = 0;
+    int beamH = 0;
+    int beamV = 0;
     int16_t m7a = 0x0100, m7b = 0, m7c = 0, m7d = 0x0100;
     int16_t m7x = 0, m7y = 0;
     bool needMultiply = false;
@@ -81,8 +83,8 @@ public:
     uint8_t Read(uint32_t address) {
         switch (address & 0x3F) {
             case 0x37:  // SLHV: latch the counters
-                latchedH = 0x01;
-                latchedV = 0x00;
+                latchedH = uint8_t(beamH);
+                latchedV = uint8_t(beamV);
                 return 0xFF;
             case 0x34:  // MPYL
             case 0x35:  // MPYM
@@ -93,10 +95,10 @@ public:
                 }
                 return uint8_t(uint32_t(multiplyResult) >> ((address & 3) * 8));
             }
-            case 0x38: return latchedH;  // OPHCT low
-            case 0x39: return 0;         // OPHCT high
-            case 0x3A: return latchedV;  // OPVCT low
-            case 0x3B: return 0;         // OPVCT high
+            case 0x3C: return latchedH;  // OPHCT low
+            case 0x3D: return latchedV;  // OPVCT low
+            case 0x3E: return 0;         // STAT77
+            case 0x3F: return 0;         // STAT78
             default: return 0xFF;
         }
     }
@@ -218,6 +220,11 @@ public:
         const uint32_t g = (g5 << 3) | (g5 >> 2);
         const uint32_t b = (b5 << 3) | (b5 >> 2);
         return (r << 16) | (g << 8) | b;
+    }
+
+    void SetBeamPosition(int h, int v) {
+        beamH = h & 0x1FF;
+        beamV = v & 0x1FF;
     }
 
     // Renders one 256x224 frame as 0x00RRGGBB.

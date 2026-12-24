@@ -66,7 +66,9 @@ public:
             return 8;
         }
         if (m_waiting) {
-            if (!m_irqLine || (P & FlagI)) return 1;
+            // WAI resumes on an asserted interrupt even when I is set; the
+            // flag only stops the vector from being taken.
+            if (!m_irqLine) return 1;
             m_waiting = false;
         }
         if (m_irqLine && !(P & FlagI)) {
@@ -397,7 +399,7 @@ public:
             case Op::COP: {
                 if (info.op == Op::BRK) ++PC;  // consume the signature byte
                 const bool brk = info.op == Op::BRK;
-                const uint16_t vector = brk ? (E ? 0xFFFE : 0xFFEE) : (E ? 0xFFF4 : 0xFFE4);
+                const uint16_t vector = brk ? (E ? 0xFFFE : 0xFFE6) : (E ? 0xFFF4 : 0xFFE4);
                 PushInterruptFrame(bus);
                 SetFlag(FlagI, true);
                 SetFlag(FlagD, false);

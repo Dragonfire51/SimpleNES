@@ -176,7 +176,10 @@ public:
             m_irqFlag = true;
         }
     }
-    bool IrqAsserted() const { return m_irqFlag; }
+    bool IrqAsserted() const {
+        const uint8_t enable = IoByte(0x4200);
+        return m_irqFlag && (enable & 0x60) != 0;
+    }
     bool IrqFlag() const { return m_irqFlag; }
     void ClearIrq() { m_irqFlag = false; }
 
@@ -284,32 +287,35 @@ private:
             m_wramPort = (m_wramPort + 1) & (kWramBytes - 1);
             return value;
         }
-        const uint16_t offset = static_cast<uint16_t>(address) & 0x001F;
-        switch (offset) {
-            case 0x10: {  // $4210 RDNMI: bit 7 latches and clears on read
-                const uint8_t value = uint8_t((m_nmiLatch ? 0x80 : 0x00) | 0x02);
-                m_nmiLatch = false;
-                return value;
+        // The CPU registers below are selected by the full address, not by
+        // the low five bits: $2137 has the same low bits as $4016, and a
+        // low-bit match made the PPU latch unreachable.
+        if (full >= 0x4200 && full <= 0x43FF) {
+            const uint16_t offset = static_cast<uint16_t>(full) & 0x001F;
+            switch (offset) {
+                case 0x10: {  // $4210 RDNMI: bit 7 latches and clears on read
+                    const uint8_t value = uint8_t((m_nmiLatch ? 0x80 : 0x00) | 0x02);
+                    m_nmiLatch = false;
+                    return value;
+                }
+                case 0x11: {  // $4211 TIMEUP: reading acknowledges the IRQ
+                    const uint8_t value = m_irqFlag ? 0x80 : 0x00;
+                    m_irqFlag = false;
+                    return value;
+                }
+                case 0x12:  // $4212 HVBJOY: bit 7 = vblank, bit 6 = hblank, bit 0 = busy
+                    return uint8_t((m_vblank ? 0x80 : 0x00) | (m_hblank ? 0x40 : 0x00));
+                default:
+                    break;
             }
-            case 0x11: {  // $4211 TIMEUP: reading acknowledges the IRQ
-                const uint8_t value = m_irqFlag ? 0x80 : 0x00;
-                m_irqFlag = false;
-                return value;
-            }
-            case 0x12:  // $4212 HVBJOY: bit 7 = vblank, bit 6 = hblank, bit 0 = busy
-                return uint8_t((m_vblank ? 0x80 : 0x00) | (m_hblank ? 0x40 : 0x00));
-            case 0x16: {  // $4016 JOY1 shift register, B first
-                static const uint16_t order[12] = {0x8000, 0x4000, 0x2000, 0x1000,
-                                                   0x0800, 0x0400, 0x0200, 0x0100,
-                                                   0x0080, 0x0040, 0x0020, 0x0010};
-                const uint8_t bit = m_padIndex < 12 ? uint8_t((m_buttons & order[m_padIndex]) ? 1 : 0) : 0;
-                ++m_padIndex;
-                return bit;
-            }
-            case 0x17:
-                return 0;
-            default:
-                break;
+        }
+        if (full == 0x4016) {  // JOY1 shift register, B first
+            static const uint16_t order[12] = {0x8000, 0x4000, 0x2000, 0x1000,
+                                               0x0800, 0x0400, 0x0200, 0x0100,
+                                               0x0080, 0x0040, 0x0020, 0x0010};
+            const uint8_t bit = m_padIndex < 12 ? uint8_t((m_buttons & order[m_padIndex]) ? 1 : 0) : 0;
+            ++m_padIndex;
+            return bit;
         }
         if (m_onIoRead && full >= 0x2100 && full <= 0x213F) {
             const uint8_t value = m_onIoRead(address);
@@ -354,6 +360,7 @@ private:
             m_mulDivResult = value ? uint16_t(m_divDividend % value) : m_divDividend;
         }
         m_io[address & (kIoWindow - 1)] = value;
+        if (io == 0x4200 && (value & 0x60) == 0) m_irqFlag = false;
         ++m_ioWrites;
         if (m_onIoWrite) m_onIoWrite(address, value);
     }

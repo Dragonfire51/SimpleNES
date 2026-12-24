@@ -294,6 +294,22 @@ int CaptionFrameY() {
     return y;
 }
 
+// Ask DWM for a glass frame on Vista/7. The custom caption still paints over
+// it, but the border and inactive glass follow the system Aero theme.
+void EnableAeroGlass(HWND hwnd) {
+    struct Margins { int left, right, top, bottom; };
+    using ExtendFn = HRESULT(WINAPI*)(HWND, const Margins*);
+    static ExtendFn extend = [] {
+        HMODULE dwm = LoadLibraryA("dwmapi.dll");
+        if (!dwm) return static_cast<ExtendFn>(nullptr);
+        return reinterpret_cast<ExtendFn>(
+            reinterpret_cast<uintptr_t>(GetProcAddress(dwm, "DwmExtendFrameIntoClientArea")));
+    }();
+    if (!extend) return;
+    const Margins margins{8, 8, 8, 8};
+    extend(hwnd, &margins);
+}
+
 void PaintTitleBar(HWND hwnd) {
     RECT window{};
     GetWindowRect(hwnd, &window);
@@ -301,16 +317,25 @@ void PaintTitleBar(HWND hwnd) {
     menuInfo.cbSize = sizeof(menuInfo);
     int menuTop = 0;
     const bool hasMenu = GetMenuBarInfo(hwnd, OBJID_MENU, 0, &menuInfo) != FALSE;
+    RECT client{};
+    GetClientRect(hwnd, &client);
+    POINT clientOrigin{0, 0};
+    ClientToScreen(hwnd, &clientOrigin);
+    const int clientTop = clientOrigin.y - window.top;
     if (hasMenu) {
-        menuTop = menuInfo.rcBar.top - window.top;
+        menuTop = clientTop - GetSystemMetrics(SM_CYMENU);
     } else {
-        menuTop = CaptionFrameY() * 2 + GetSystemMetrics(SM_CYCAPTION);
+        menuTop = clientTop;
+    }
+    if (menuTop <= CaptionFrameY() + 4) {
+        menuTop = CaptionFrameY() + GetSystemMetrics(SM_CYCAPTION);
     }
     const int frameX = CaptionFrameX();
     RECT title{frameX, CaptionFrameY(), (window.right - window.left) - frameX, menuTop};
     if (title.bottom <= title.top + 4) return;
 
-    HDC dc = GetWindowDC(hwnd);
+    HDC dc = GetDCEx(hwnd, nullptr, DCX_WINDOW | DCX_CACHE);
+    if (!dc) dc = GetWindowDC(hwnd);
     if (!dc) return;
     const bool active = GetActiveWindow() == hwnd;
     aero::FillGradient(dc, title, active ? RGB(105, 181, 216) : RGB(168, 194, 205),
@@ -351,6 +376,11 @@ void PaintTitleBar(HWND hwnd) {
         aero::PaintCaptionButton(dc, buttonRect, button.kind, g_ncHotButton == button.hit, active);
         buttonX -= buttonW;
     }
+
+    RECT frame{0, 0, window.right - window.left, window.bottom - window.top};
+    HBRUSH frameBrush = CreateSolidBrush(active ? RGB(70, 140, 180) : RGB(120, 150, 160));
+    FrameRect(dc, &frame, frameBrush);
+    DeleteObject(frameBrush);
     ReleaseDC(hwnd, dc);
 }
 
@@ -948,6 +978,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         rc.right - rc.left, rc.bottom - rc.top,
         nullptr, CreateMainMenu(), hInstance, nullptr);
     if (!g_hwnd) return -1;
+    EnableAeroGlass(g_hwnd);
 
     g_accel = CreateAccelerators();
     ApplyMenuTheme(GetMenu(g_hwnd));
@@ -1053,11 +1084,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
                     ++framesSinceFps;
                 }
             } else if (accumulator >= frameSec) {
-                // At real speed run at most one frame per pass. If Windows
-                // delayed us, drop the missed time instead of running two or
-                // three frames back-to-back, which looks like a speed burst.
+                // At real speed run at most one frame per pass; the remainder
+                // keeps the next pass on schedule. If Windows delayed us by a
+                // whole frame, drop the backlog instead of bursting.
                 g_snes.RunFrame();
-                accumulator = 0.0;
+                accumulator -= frameSec;
+                // After a long stall, drop the backlog instead of running a
+                // burst of catch-up frames.
+                if (accumulator > frameSec) accumulator = 0.0;
                 ran = 1;
                 ++framesSinceFps;
             }
@@ -1066,7 +1100,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
                 drew = true;
             } else {
                 const double waitMs = (frameSec - accumulator) * 1000.0;
-                Sleep(waitMs > 1.0 ? static_cast<DWORD>(waitMs) : 1);
+                if (waitMs > 2.0) Sleep(static_cast<DWORD>(waitMs - 1.0));
+                // Sleep rounds up to the timer tick, which is enough to lose
+                // a frame per second. Spin for the last millisecond instead.
+                for (;;) {
+                    QueryPerformanceCounter(&now);
+                    const double slice =
+                        static_cast<double>(now.QuadPart - lastTime.QuadPart) /
+                        static_cast<double>(freq.QuadPart);
+                    lastTime = now;
+                    accumulator += slice;
+                    if (accumulator >= frameSec) break;
+                    if (slice > 0.002) Sleep(0);
+                }
             }
         }
 
