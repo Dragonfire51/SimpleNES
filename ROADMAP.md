@@ -157,6 +157,16 @@ descarta el tiempo perdido en vez de recuperarlo de golpe, que era lo que hacía
 que SMW pareciera acelerarse tras un tirón. También se corrigen los modos DMA
 2/5/6/7. FFMQ sigue pendiente de la ruta de tilemaps.
 
+**0.6.7** mantiene el resto del tiempo entre pasadas en vez de ponerlo a cero
+en cada frame, así que el ritmo normal se queda en los 60,1 Hz de la SNES y no
+se queda en ~57 cuando el trabajo y `Sleep` se pasan un poco. La línea de IRQ
+respeta los bits H/V de `$4200`, cae al deshabilitarla o reconocerla y
+`$213C/$213D` devuelven la posición real del haz; el BRK nativo usa `$FFE6`.
+La barra Aero calcula su rectángulo desde el origen del cliente, pide el marco
+de cristal a DWM y dibuja el borde, así que el título no se queda con el marco
+nativo. FFMQ ya pasa de su rutina de sincronización, pero sigue en pantalla
+forzada en blanco: queda la ruta de tilemaps.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

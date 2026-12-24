@@ -162,6 +162,9 @@ private:
         int elapsed = 0;
         while (elapsed < cycles) {
             const int used = m_cpu.Step(m_bus);
+            // A handler can disable $4200 or acknowledge $4211 mid-slice; the
+            // CPU must see the line drop immediately or it re-enters the IRQ.
+            m_cpu.SetIrqLine(m_bus.IrqAsserted());
             elapsed += used;
             if ((++m_pcSampleCount & 0x3F) == 0) ++m_pcHist[(m_cpu.PC >> 4) & 0xFFF];
             // The SPC700 runs at 1.024 MHz against the ~3.58 MHz S-CPU.
@@ -193,10 +196,12 @@ private:
         }
         m_hdma.StartFrame(m_bus);
         m_bus.SetVblankFlag(true);
+        m_ppu.SetBeamPosition(0, kVisibleLines);
         if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
 
         for (int line = 0; line < kVblankLines; ++line) {
             m_bus.SetHvCounters(0, kVisibleLines + line);
+            m_ppu.SetBeamPosition(0, kVisibleLines + line);
             RunCpuSlice(kCpuCyclesPerLine + (line < kCpuCycleRemainder ? 1 : 0), false);
         }
         m_bus.SetVblankFlag(false);
@@ -205,6 +210,7 @@ private:
             const int frameLine = kVblankLines + line;
             m_hdma.RunLine(m_bus);
             m_bus.SetHvCounters(0, line);
+            m_ppu.SetBeamPosition(0, line);
             m_bus.CheckIrq();
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
             // Draw with the registers as they were at the start of this line:

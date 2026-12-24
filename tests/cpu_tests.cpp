@@ -55,7 +55,8 @@ struct Fixture {
         Vector(0x7FFC, 0x8000);  // RESET
         Vector(0x7FFE, 0xC000);  // IRQ/BRK, emulation vector
         Vector(0x7FEA, 0xE000);  // NMI, native vector
-        Vector(0x7FEE, 0xD000);  // IRQ/BRK, native vector
+        Vector(0x7FE6, 0xB000);  // BRK, native vector
+        Vector(0x7FEE, 0xD000);  // IRQ, native vector
         Vector(0x7FE4, 0xB000);  // COP, native vector
         Vector(0x7FF4, 0xA000);  // COP, emulation vector
         cpu.PC = 0x8000;
@@ -406,7 +407,7 @@ void TestBrkVector() {
     g.Load({0x00, 0x00});
     g.cpu.E = false;
     g.Run(1);
-    CHECK_EQ(g.cpu.PC, 0xD000);
+    CHECK_EQ(g.cpu.PC, 0xB000);
     CHECK_EQ(g.cpu.S, 0x01FB);
 }
 
@@ -433,6 +434,16 @@ void TestWaiAndStp() {
     g.Run(1);
     CHECK_EQ(g.cpu.Stopped(), 1);
     CHECK_EQ(g.cpu.Step(g.bus), 1);
+
+    Fixture h;
+    h.Load({0xCB, 0xA9, 0x42});  // WAI; LDA #$42
+    h.Run(1);
+    CHECK_EQ(h.cpu.Waiting(), 1);
+    h.cpu.SetIrqLine(true);  // I is set, so this resumes without vectoring
+    CHECK_EQ(h.cpu.Step(h.bus), 2);
+    CHECK_EQ(h.cpu.Waiting(), 0);
+    CHECK_EQ(h.cpu.PC, 0x8003);
+    CHECK_EQ(h.cpu.A, 0x42);
 }
 
 void TestBusMapping() {

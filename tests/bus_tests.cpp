@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "bus.h"
+#include "ppu.h"
 
 namespace {
 int g_failures = 0;
@@ -32,6 +33,15 @@ void TestAutoJoypadRegisters() {
     CHECK_EQ(bus.Peek(0x4219), 0x09);
 }
 
+void TestPpuCounterRead() {
+    Bus bus;
+    Ppu ppu;
+    bus.m_onIoRead = [&ppu](uint32_t address) { return ppu.Read(address); };
+    ppu.SetBeamPosition(7, 216);
+    bus.Peek(0x2137);  // SLHV must reach the PPU, not the $4016 case
+    CHECK_EQ(bus.Peek(0x213D), 216);
+}
+
 void TestSerialJoypad() {
     Bus bus;
     bus.SetButtons(0x0080 | 0x0010 | 0x0800 | 0x0100);  // A, R, Up, Right
@@ -45,6 +55,7 @@ void TestSerialJoypad() {
 
 int main() {
     TestAutoJoypadRegisters();
+    TestPpuCounterRead();
     TestSerialJoypad();
     if (g_failures) {
         std::printf("%d checks, %d failures\n", g_checks, g_failures);

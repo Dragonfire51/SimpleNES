@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.6"
-#define EMU_CODENAME "Scanline"
+#define EMU_VERSION "0.6.7"
+#define EMU_CODENAME "Pace"
 
 namespace version {
 
@@ -15,6 +15,12 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.7", "Frame pacing keeps the elapsed-time remainder between passes instead of resetting it every frame, so normal speed holds the 60.1 Hz SNES rate rather than drifting down when frame work and Sleep take slightly longer than one frame."},
+    {"0.6.7", "The IRQ line follows $4200's H and V enable bits and drops as soon as a handler disables or acknowledges it, and $213C/$213D latch the real beam position instead of fixed values. Native-mode BRK vectors through $FFE6."},
+    {"0.6.7", "CPU I/O reads are selected by the full address, so $2137 no longer aliases the $4016 joypad case and the PPU H/V latch is reachable. WAI resumes on an asserted IRQ even when I is set, matching the hardware wake-up rule."},
+    {"0.6.7", "Final Fantasy Mystic Quest gets past its IRQ synchronisation instead of stopping at $8253, although its forced-blank screen still needs the tilemap path."},
+    {"0.6.7", "The Aero caption derives its rectangle from the client origin, so the glossy Vista-style title bar is painted even when the menu bar reports no usable rectangle."},
+    {"0.6.7", "The Aero caption asks DWM for the glass frame and draws a matching border, so Vista/7 keeps the real glass while the custom caption and buttons stay on top."},
     {"0.6.6", "Aero now lives in the menus, title bar and buttons: owner-drawn glass menu entries, a Vista-style caption with glossy minimise/maximise/close buttons, and re-skinned dialog buttons. The emulator image fills the client at its aspect ratio again, including when maximised."},
     {"0.6.6", "The GDI backend renders through an off-screen bitmap and repaints on WM_PAINT, removing the black flicker; OpenGL clears to black and uses the same full-window scaling."},
     {"0.6.6", "Normal-speed pacing runs at most one frame per pass and drops missed time instead of catching up in bursts, so a scheduling hiccup no longer makes the game run fast. Fast forward still batches frames."},
