@@ -91,6 +91,32 @@ void TestPairMode() {
     core.RunDma();
     CHECK_EQ(core.GetPpu().vram[0], 0x3412);  // VMDATAL low byte, VMDATAH high byte
 }
+void TestWramDma() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    rom[0x40] = 0x5A;
+    rom[0x41] = 0xA5;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x2181, 0x00);  // WMADD = $1000
+    bus.Write(0x2182, 0x10);
+    bus.Write(0x2183, 0x00);
+    bus.Write(0x4300, 0x00);  // mode 0
+    bus.Write(0x4301, 0x80);  // B bus: WMDATA
+    bus.Write(0x4302, 0x40);
+    bus.Write(0x4303, 0x80);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x4305, 0x02);
+    bus.Write(0x4306, 0x00);
+    bus.Write(0x420B, 0x01);
+    core.RunDma();
+
+    CHECK_EQ(bus.Wram()[0x1000], 0x5A);
+    CHECK_EQ(bus.Wram()[0x1001], 0xA5);
+}
+
 void TestHdmaDirect() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
@@ -285,6 +311,7 @@ void TestMachineReset() {
 }  // namespace
 
 int main() {
+    TestWramDma();
     TestMachineReset();
     TestHdmaDirect();
     TestHdmaIndirect();

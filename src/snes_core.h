@@ -479,6 +479,11 @@ public:
                         m_apuLog[m_apuLogCount].value = byte;
                         ++m_apuLogCount;
                     }
+                } else if (target >= 0x80 && target <= 0x83) {
+                    // WMDATA/WMADD are B-bus registers as well. Games upload
+                    // code and tables to WRAM through $2180; sending those
+                    // bytes to the PPU both loses the upload and corrupts VRAM.
+                    m_bus.Write(0x2100u + target, byte);
                 } else {
                     m_ppu.Write(0x2100u + target, byte);
                 }

@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.4"
+#define EMU_VERSION "0.6.5"
 #define EMU_CODENAME "Scanline"
 
 namespace version {
@@ -15,6 +15,8 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.5", "Frutiger Aero interface: the GDI and OpenGL clients draw a sky-to-water backdrop with glass, bubbles and a glossy screen bezel; About and Input are re-skinned and the menu bar uses the same cool palette."},
+    {"0.6.5", "DMA channels that target $2180-$2183 now write through the WRAM data port instead of the PPU, so games can upload code and tables to WRAM without corrupting VRAM."},
     {"0.6.4", "NMITIMEN's H and V IRQ enables use bits 6 and 5 again, and the H counter advances through each scanline so an H target in HBlank fires; games that wait for a mid-line IRQ, including Final Fantasy Mystic Quest, no longer hang."},
     {"0.6.3", "Native-mode direct-page indexed addressing adds the full 16-bit X/Y to the direct page; emulation mode with a page-aligned D still wraps inside the page."},
     {"0.6.3", "Absolute and absolute-indexed data accesses use the data bank register, and JMP (abs,X) reads its pointer from the program bank, so 4 Nin Shogi (J) reaches its title screen."},

@@ -103,7 +103,7 @@ double g_displayFps = 0.0;
 void UpdateTitle() {
     char fps[32];
     std::snprintf(fps, sizeof(fps), " - %.1f FPS", g_displayFps);
-    std::string title = "SimpleNES " EMU_VERSION " - Backend: ";
+    std::string title = "SimpleNES " EMU_VERSION " \xB7 Aero - Backend: ";
     title += g_video ? g_video->GetName() : "none";
     if (g_rom.IsLoaded()) {
         std::string romTitle = g_rom.Title();
@@ -346,6 +346,16 @@ HMENU CreateMainMenu() {
     AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(inputMenu), "&Input");
     AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(helpMenu), "&Help");
     return menubar;
+}
+
+void ApplyMenuTheme(HMENU menu) {
+    if (!menu) return;
+    static HBRUSH background = CreateSolidBrush(RGB(235, 250, 255));
+    MENUINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
+    info.hbrBack = background;
+    SetMenuInfo(menu, &info);
 }
 
 HACCEL CreateAccelerators() {
@@ -614,7 +624,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         g_config.Save(g_iniPath);
     }
 
-    RECT rc{0, 0, SnesCore::WIDTH * 2, SnesCore::HEIGHT * 2};
+    RECT rc{0, 0, SnesCore::WIDTH * 2 + 64, SnesCore::HEIGHT * 2 + 64};
     const DWORD style = WS_OVERLAPPEDWINDOW;
     AdjustWindowRect(&rc, style, TRUE);
 
@@ -626,6 +636,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     if (!g_hwnd) return -1;
 
     g_accel = CreateAccelerators();
+    ApplyMenuTheme(GetMenu(g_hwnd));
     DragAcceptFiles(g_hwnd, TRUE);
     ShowWindow(g_hwnd, nCmdShow);
     CheckAudioMenus();

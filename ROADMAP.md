@@ -140,6 +140,14 @@ del objetivo, no sólo en H=0. *Final Fantasy Mystic Quest* deja de esperar una
 IRQ de V que nunca llegaba y empieza a dibujar; el resto de juegos de prueba
 sigue igual.
 
+**0.6.5** añade la piel **Frutiger Aero** a los dos binarios: degradado de cielo
+a agua, marco de cristal, burbujas y bisel brillante alrededor de la imagen;
+About, Input y los botones usan el mismo tratamiento, y la barra de menús toma
+el fondo azul hielo. También corrige el DMA a `$2180-$2183`: ahora escribe por
+el puerto de WRAM en lugar de enviar los bytes al PPU, así que las subidas de
+código/tablas a WRAM no pierden datos ni corrompen la VRAM. FFMQ sigue
+arrancando pero sus tilemaps aún necesitan una pasada de PPU.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
@@ -180,8 +188,9 @@ reaches the auto-joypad registers from the configured keys.
 
 ## Cross-cutting work
 
-- [ ] Tests: the ZIP, cartridge, CPU, DMA and SPC700 tests exist (the latter
-      runs `spctest.sfc`); the PPU still needs golden frame hashes.
+- [x] Tests: the ZIP, cartridge, CPU, DMA and SPC700 tests exist (the latter
+      runs `spctest.sfc`); the DMA suite covers WRAM-port uploads too. The PPU
+      still needs golden frame hashes.
 - [ ] Documentation: keep `README.md` and the About dialog in sync with each
       release, and add a `docs/` page per subsystem.
 - [ ] Localisation: the UI is US English only; Spanish is the author's language,
