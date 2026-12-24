@@ -224,6 +224,13 @@ el handshake del APU en una prueba aislada. Aerobiz arranca sin basura en los
 registros del PPU. Mega Man X sigue detenido en su handshake del APU, que es el
 siguiente trabajo.
 
+**0.6.17** añade el coprocesador SA-1: un segundo 65816, 2 KiB de I-RAM, las
+ventanas bancarias de ROM/BW-RAM, los registros de bitmap y aritmética, el
+temporizador y las DMA normal y de conversión de caracteres. Super Mario RPG
+arranca, muestra su logo y ejecuta el código de arranque del SA-1; el
+intercambio de comandos con el S-CPU queda pendiente. También corrige `JMP` y
+`JSR` absolutos para que usen el banco de programa y no el de datos.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

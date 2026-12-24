@@ -10,6 +10,7 @@
 #include "apu.h"
 #include "hdma.h"
 #include "ppu.h"
+#include "sa1.h"
 
 // Owns the machine: the 65816, its bus, the PPU, the APU and the HDMA engine.
 // Without a cartridge it draws an animated test pattern so the video backends
@@ -35,6 +36,7 @@ private:
     std::vector<uint32_t> m_framebuffer;
     uint32_t m_frameCounter = 0;
     Bus m_bus;
+    Sa1 m_sa1{m_bus};
     Cpu65816 m_cpu;
     Ppu m_ppu;
     Apu m_apu;
@@ -170,6 +172,7 @@ private:
         int elapsed = 0;
         while (elapsed < cycles) {
             const int used = m_cpu.Step(m_bus);
+            if (m_sa1.Configured()) m_sa1.Run(used * 3);
             // A handler can disable $4200 or acknowledge $4211 mid-slice; the
             // CPU must see the line drop immediately or it re-enters the IRQ.
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
@@ -349,6 +352,24 @@ public:
                          std::vector<uint8_t>* sram) {
         m_bus.Reset();
         m_bus.SetCartridge(rom, bytes, mapping, sram);
+        const bool hasSa1 = mapping.find("SA1") != std::string::npos;
+        m_sa1.Configure(hasSa1 ? rom : nullptr, hasSa1 ? bytes : 0, hasSa1 ? sram : nullptr);
+        m_sa1.onCpuIrq = [this](bool line) { m_bus.SetSa1Irq(line); };
+        if (hasSa1) {
+            m_bus.m_sa1Read = [this](uint32_t address) { return m_sa1.ReadSa1(address); };
+            m_bus.m_sa1Write = [this](uint32_t address, uint8_t value) {
+                m_sa1.WriteSa1(address, value);
+            };
+            m_bus.m_sa1CpuRead = [this](uint32_t address) { return m_sa1.ReadCpu(address); };
+            m_bus.m_sa1CpuWrite = [this](uint32_t address, uint8_t value) {
+                m_sa1.WriteCpu(address, value);
+            };
+        } else {
+            m_bus.m_sa1Read = nullptr;
+            m_bus.m_sa1Write = nullptr;
+            m_bus.m_sa1CpuRead = nullptr;
+            m_bus.m_sa1CpuWrite = nullptr;
+        }
         m_ppu.Reset();
         m_apu.Reset();
         m_hdma.Reset();
@@ -435,6 +456,7 @@ public:
         m_hdma.Reset();
         m_apuAcc = 0;
         m_cpuSliceDebt = 0;
+        m_sa1.Reset();
         m_cpu.Reset(m_bus);
         m_frameCounter = 0;
     }
@@ -510,6 +532,9 @@ public:
     }
 
     bool HasCartridge() const { return m_cartridgeAttached; }
+    bool HasSa1() const { return m_sa1.Configured(); }
+    const Sa1& GetSa1() const { return m_sa1; }
+    Sa1& GetSa1Mutable() { return m_sa1; }
     const Cpu65816& Cpu() const { return m_cpu; }
     const Bus& GetBus() const { return m_bus; }
     Bus& GetBusMutable() { return m_bus; }
