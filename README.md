@@ -1,6 +1,6 @@
 # SimpleNES
 
-**Version 0.6.6 "Scanline"**
+**Version 0.6.7 "Pace"**
 
 A SNES emulator for Win32 in C++17 with no external dependencies: only the
 Windows API and OpenGL 1.1. The 65816, PPU, SPC700 and DSP run real cartridges;
@@ -76,11 +76,13 @@ cl /std:c++17 /O2 /EHsc /W4 src\main.cpp res.res /Fe:snes_emu.exe ^
 
 ## Binaries
 
-Each build is published to the rolling
-[Latest release](https://github.com/Dragonfire51/SimpleNES/releases/tag/Latest):
-`snes_emu64.exe`, `snes_emu32.exe` and `SHA256SUMS`. The same versioned files
-are committed under `dist/` as `SimpleSNES-<version>-win64.exe` and
-`SimpleSNES-<version>-win32.exe`, so every release is reproducible from the tree.
+Each build is published twice: to the rolling
+[Latest release](https://github.com/Dragonfire51/SimpleNES/releases/tag/Latest)
+and to the immutable `v<version>` release, with the same binaries and notes.
+Assets are `SimpleSNES-<version>-win64.exe`, `SimpleSNES-<version>-win32.exe`
+and `SHA256SUMS`; the versioned files are also committed under `dist/`, so every
+release is reproducible from the tree. Release notes mirror the `kChangelog`
+entries for the released version in `src/version.h`.
 
 ## Usage
 
