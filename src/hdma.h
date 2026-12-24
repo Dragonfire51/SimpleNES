@@ -61,9 +61,10 @@ public:
             }
 
             const uint8_t bbad = bus.IoByte(base + 1);
+            const uint8_t* offsets = kModeOffsets[mode];
             for (int i = 0; i < bytes; ++i) {
                 const uint8_t value = bus.Peek(channel.data + uint32_t(i));
-                bus.Write(0x2100u + bbad + uint32_t(i), value);
+                bus.Write(0x2100u + bbad + offsets[i], value);
             }
             // Indirect tables hold one address per scanline, so the data pointer
             // advances even when the count byte has the repeat bit set.
@@ -76,7 +77,14 @@ public:
     uint8_t Enabled() const { return m_enabled; }
 
 private:
-    static constexpr int kModeBytes[8] = {1, 2, 2, 4, 4, 4, 4, 4};
+    static constexpr int kModeBytes[8] = {1, 2, 2, 4, 4, 4, 2, 4};
+    // B-bus offsets per transfer mode. Modes 2/6 write the same register twice
+    // (low and high byte), and modes 3/7 repeat B/B+1, so a per-byte increment
+    // would send the high byte of a scroll register to its neighbour.
+    static constexpr uint8_t kModeOffsets[8][4] = {
+        {0, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0, 0}, {0, 0, 1, 1},
+        {0, 1, 2, 3}, {0, 1, 0, 1}, {0, 0, 0, 0}, {0, 0, 1, 1},
+    };
 
     struct Channel {
         uint32_t table = 0;

@@ -181,6 +181,11 @@ pantalla, así que el mapa del mundo de Super Mario World deja de llenarse de
 estrellas y baldosas rotas. Un DMA de longitud cero transfiere 64 KiB, y la
 salida de audio corrige el resampler según los frames encolados en waveOut.
 
+**0.6.10** corrige los patrones de la HDMA: los modos 2 y 6 escriben los dos
+bytes en el mismo registro B, y los modos 3, 5 y 7 usan su secuencia real. Las
+tablas de scroll y color por línea dejan de derramarse al registro vecino, que
+rompía el fondo de E.V.O. y los efectos raster de otros juegos.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
