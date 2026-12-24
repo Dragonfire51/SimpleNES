@@ -1,16 +1,18 @@
 # SimpleNES
 
-**Version 0.6.4 "Scanline"**
+**Version 0.6.5 "Scanline"**
 
 A SNES emulator for Win32 in C++17 with no external dependencies: only the
 Windows API and OpenGL 1.1. The 65816, PPU, SPC700 and DSP run real cartridges;
 the frame is scheduled in scanlines so HDMA, V/H IRQ and status-bar splits land
-on the right lines.
+on the right lines. The window wears a Frutiger Aero skin: sky-to-water
+gradient, glass screen bezel and glossy About/Input panels.
 
 ## Layout
 
 | File | Contents |
 | --- | --- |
+| `src/aero_theme.h` | Shared Frutiger Aero palette, gradient, glass and bubble painting. |
 | `src/video_backend.h` | `IVideoBackend` interface (`Init`/`Present`/`Resize`/`Shutdown`). |
 | `src/video_gdi.h` | Software backend using `StretchDIBits` (fallback and debugging). |
 | `src/video_opengl.h` | OpenGL 1.1 backend using a `GL_BGRA` texture and `GL_NEAREST`. |

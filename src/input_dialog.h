@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <string>
 
+#include "aero_theme.h"
 #include "config.h"
 
 // Per-pad key mapping window (Input > Joy 1 / Joy 2). Editing happens on a
@@ -144,10 +145,10 @@ inline LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 DWORD style;
             };
             const ButtonSpec buttons[] = {
-                {"Default", IDC_DEFAULT, 14, BS_PUSHBUTTON},
-                {"Save", IDC_SAVE, 134, BS_PUSHBUTTON},
-                {"OK", IDOK, 234, BS_DEFPUSHBUTTON},
-                {"Cancel", IDCANCEL, 334, BS_PUSHBUTTON},
+                {"Default", IDC_DEFAULT, 14, BS_OWNERDRAW},
+                {"Save", IDC_SAVE, 134, BS_OWNERDRAW},
+                {"OK", IDOK, 234, BS_OWNERDRAW},
+                {"Cancel", IDCANCEL, 334, BS_OWNERDRAW},
             };
             for (const ButtonSpec& spec : buttons) {
                 HWND button = CreateWindowExA(0, "BUTTON", spec.text,
@@ -203,6 +204,54 @@ inline LRESULT CALLBACK DialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
             }
             break;
 
+        case WM_ERASEBKGND:
+            return 1;
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC dc = BeginPaint(hwnd, &ps);
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            aero::PaintBackdrop(dc, client);
+            RECT panel{8, 8, client.right - 8, client.bottom - 8};
+            aero::PaintGlassPanel(dc, panel, RGB(246, 255, 255), 14);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        case WM_CTLCOLORSTATIC: {
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, aero::kInkSoft);
+            static HBRUSH panel = CreateSolidBrush(RGB(246, 255, 255));
+            return reinterpret_cast<LRESULT>(panel);
+        }
+
+        case WM_CTLCOLORLISTBOX: {
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            SetBkColor(dc, RGB(250, 255, 255));
+            SetTextColor(dc, aero::kInk);
+            static HBRUSH list = CreateSolidBrush(RGB(250, 255, 255));
+            return reinterpret_cast<LRESULT>(list);
+        }
+
+        case WM_DRAWITEM: {
+            auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+            if (!item) break;
+            const UINT id = item->CtlID;
+            const char* text = id == IDC_DEFAULT ? "Default"
+                               : id == IDC_SAVE  ? "Save"
+                               : id == IDOK      ? "OK"
+                               : id == IDCANCEL  ? "Cancel"
+                                                 : nullptr;
+            if (!text) break;
+            aero::PaintButton(item->hDC, item->rcItem, text,
+                              (item->itemState & ODS_SELECTED) != 0,
+                              (item->itemState & ODS_SELECTED) != 0,
+                              id == IDOK);
+            return TRUE;
+        }
+
         case WM_CLOSE:
             DestroyWindow(hwnd);
             return 0;
@@ -224,7 +273,7 @@ inline bool Show(HWND parent, int pad, Config& config, const std::string& iniPat
         wc.lpfnWndProc = detail::DialogProc;
         wc.hInstance = GetModuleHandleA(nullptr);
         wc.hCursor = LoadCursorA(nullptr, IDC_ARROW);
-        wc.hbrBackground = GetSysColorBrush(COLOR_3DFACE);
+        wc.hbrBackground = nullptr;
         wc.lpszClassName = "SnesEmuInputClass";
         registered = RegisterClassA(&wc) != 0;
         if (!registered) return false;

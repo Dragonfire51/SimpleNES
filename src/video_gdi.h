@@ -1,4 +1,5 @@
 #pragma once
+#include "aero_theme.h"
 #include "video_backend.h"
 
 // Software fallback and debugging aid: blits the framebuffer with StretchDIBits.
@@ -35,17 +36,26 @@ public:
         }
 
         HDC hdc = GetDC(m_hwnd);
+        RECT client{0, 0, m_clientW, m_clientH};
+        aero::PaintBackdrop(hdc, client);
+        const aero::Layout layout = aero::ComputeLayout(m_clientW, m_clientH);
+        aero::PaintCard(hdc, layout);
+        aero::PaintBrand(hdc, client);
+
         // COLORONCOLOR drops pixels instead of averaging them, so the upscale
         // stays as blocky as the GL_NEAREST path in the OpenGL backend.
         SetStretchBltMode(hdc, COLORONCOLOR);
+        const int screenW = layout.screen.right - layout.screen.left;
+        const int screenH = layout.screen.bottom - layout.screen.top;
         StretchDIBits(
             hdc,
-            0, 0, m_clientW, m_clientH,
+            layout.screen.left, layout.screen.top, screenW, screenH,
             0, 0, texWidth, texHeight,
             framebuffer,
             &m_bmi,
             DIB_RGB_COLORS,
             SRCCOPY);
+        aero::PaintBezel(hdc, layout);
         ReleaseDC(m_hwnd, hdc);
     }
 

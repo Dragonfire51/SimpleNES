@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 
+#include "aero_theme.h"
 #include "snes_core.h"
 #include "version.h"
 
@@ -65,31 +66,26 @@ inline void BuildBody(const Info& info, char* out, int capacity) {
 }
 
 inline void Paint(HDC dc, const RECT& client, const Info& info) {
-    RECT area = client;
-    HBRUSH background = GetSysColorBrush(COLOR_WINDOW);
-    FillRect(dc, &area, background);
+    aero::PaintBackdrop(dc, client);
     SetBkMode(dc, TRANSPARENT);
 
     char title[128];
-    wsprintfA(title, "SNES Emu %s \"%s\"", EMU_VERSION, EMU_CODENAME);
+    wsprintfA(title, "SimpleNES %s  \xB7  Aero Edition", EMU_VERSION);
 
-    SetRect(&area, 18, 14, client.right - 18, 48);
+    RECT area{18, 13, client.right - 18, 46};
     SelectObject(dc, g_headerFont);
-    SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+    SetTextColor(dc, RGB(9, 58, 81));
     DrawTextA(dc, title, -1, &area, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
-    HPEN pen = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DSHADOW));
-    HGDIOBJ oldPen = SelectObject(dc, pen);
-    MoveToEx(dc, 18, 52, nullptr);
-    LineTo(dc, client.right - 18, 52);
-    SelectObject(dc, oldPen);
-    DeleteObject(pen);
+    RECT panel{14, 52, client.right - 14, client.bottom - 14};
+    aero::PaintGlassPanel(dc, panel, RGB(246, 255, 255), 18);
 
     char body[4096];
     BuildBody(info, body, static_cast<int>(sizeof(body)));
 
-    SetRect(&area, 18, 62, client.right - 18, client.bottom - 14);
+    SetRect(&area, panel.left + 16, panel.top + 12, panel.right - 16, panel.bottom - 10);
     SelectObject(dc, g_bodyFont);
+    SetTextColor(dc, aero::kInk);
     DrawTextA(dc, body, -1, &area, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
 }
 
@@ -102,6 +98,8 @@ inline LRESULT CALLBACK AboutProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             SetWindowLongPtrA(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
             return 0;
         }
+        case WM_ERASEBKGND:
+            return 1;
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             HDC dc = BeginPaint(hwnd, &ps);
@@ -142,7 +140,7 @@ inline void Show(HWND parent, const Info& info) {
         wc.lpfnWndProc = AboutProc;
         wc.hInstance = GetModuleHandleA(nullptr);
         wc.hCursor = LoadCursorA(nullptr, IDC_ARROW);
-        wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+        wc.hbrBackground = nullptr;
         wc.lpszClassName = "SnesEmuAboutClass";
         registered = RegisterClassA(&wc) != 0;
         if (!registered) return;
