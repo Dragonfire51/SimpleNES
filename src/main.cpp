@@ -1064,6 +1064,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             DispatchMessageA(&msg);
         }
         if (!running) break;
+        // Tab can lose its WM_KEYUP when the window is deactivated; polling the
+        // key state keeps a stuck fast-forward from running the game at 2x.
+        if (g_fastForward && !(GetAsyncKeyState(VK_TAB) & 0x8000)) g_fastForward = false;
 
         QueryPerformanceCounter(&now);
         double elapsed =
@@ -1097,16 +1100,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
                     ++framesSinceFps;
                 }
             } else if (accumulator >= frameSec) {
-                // At real speed run at most one frame per pass; the remainder
-                // keeps the next pass on schedule. If Windows delayed us by a
-                // whole frame, drop the backlog instead of bursting.
-                g_snes.RunFrame();
-                accumulator -= frameSec;
-                // After a long stall, drop the backlog instead of running a
-                // burst of catch-up frames.
-                if (accumulator > frameSec) accumulator = 0.0;
-                ran = 1;
-                ++framesSinceFps;
+                // Catch up at most two frames so a short stall does not turn
+                // into permanent slow motion. A larger backlog is capped so a
+                // long freeze cannot produce a burst of emulated frames.
+                const int budget = accumulator >= frameSec * 2.0 ? 2 : 1;
+                while (accumulator >= frameSec && ran < budget) {
+                    g_snes.RunFrame();
+                    accumulator -= frameSec;
+                    ++ran;
+                    ++framesSinceFps;
+                }
+                if (accumulator > frameSec) accumulator = frameSec;
             }
 
             if (ran) {
