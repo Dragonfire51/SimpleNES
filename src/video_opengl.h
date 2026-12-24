@@ -1,9 +1,6 @@
 #pragma once
 #include <GL/gl.h>
 
-#include <algorithm>
-#include <cmath>
-
 #include "aero_theme.h"
 #include "video_backend.h"
 
@@ -25,110 +22,6 @@ class VideoOpenGL final : public IVideoBackend {
     int m_texH = 0;
     int m_clientW = 1;
     int m_clientH = 1;
-
-    static void SetColor(COLORREF color, float alpha = 1.0f) {
-        glColor4f(GetRValue(color) / 255.0f, GetGValue(color) / 255.0f,
-                  GetBValue(color) / 255.0f, alpha);
-    }
-
-    static void DrawBubbleGL(int cx, int cy, int radius, COLORREF tint) {
-        if (radius < 2) return;
-        const int segments = 18;
-        glBegin(GL_TRIANGLE_FAN);
-        SetColor(aero::Mix(aero::kGlass, tint, 70), 0.55f);
-        glVertex2f(float(cx), float(cy));
-        for (int i = 0; i <= segments; ++i) {
-            const double a = (2.0 * 3.14159265358979323846 * i) / segments;
-            glVertex2f(float(cx) + float(std::cos(a) * radius),
-                       float(cy) + float(std::sin(a) * radius));
-        }
-        glEnd();
-
-        glBegin(GL_LINE_LOOP);
-        SetColor(aero::Mix(aero::kHighlight, tint, 80), 0.85f);
-        for (int i = 0; i < segments; ++i) {
-            const double a = (2.0 * 3.14159265358979323846 * i) / segments;
-            glVertex2f(float(cx) + float(std::cos(a) * radius),
-                       float(cy) + float(std::sin(a) * radius));
-        }
-        glEnd();
-    }
-
-    void PaintAeroBackdrop(const aero::Layout& layout) {
-        const int w = m_clientW;
-        const int h = m_clientH;
-        const int mid = h * 55 / 100;
-
-        glDisable(GL_TEXTURE_2D);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glBegin(GL_QUADS);
-        SetColor(aero::kSkyTop);
-        glVertex2f(0.0f, 0.0f);
-        glVertex2f(float(w), 0.0f);
-        SetColor(aero::kSkyMid);
-        glVertex2f(float(w), float(mid));
-        glVertex2f(0.0f, float(mid));
-        SetColor(aero::kSkyMid);
-        glVertex2f(0.0f, float(mid));
-        glVertex2f(float(w), float(mid));
-        SetColor(aero::kWater);
-        glVertex2f(float(w), float(h));
-        glVertex2f(0.0f, float(h));
-        glEnd();
-
-        const int unit = std::max(8, std::min(w, h) / 22);
-        const int sx = std::max(1, w / 100);
-        const int sy = std::max(1, h / 100);
-        struct Bubble { int x; int y; int r; COLORREF tint; };
-        const Bubble bubbles[] = {
-            {6, 8, 3, aero::kLeaf}, {16, 3, 1, aero::kGlass}, {27, 14, 2, aero::kWater},
-            {82, 3, 2, aero::kLeaf}, {72, 19, 4, aero::kGlass}, {93, 10, 1, aero::kWater},
-            {4, 77, 4, aero::kWater}, {19, 89, 2, aero::kLeaf}, {8, 105, 1, aero::kGlass},
-            {88, 72, 3, aero::kGlass}, {75, 92, 1, aero::kLeaf}, {96, 96, 2, aero::kWater},
-            {39, 94, 1, aero::kGlass}, {58, 6, 1, aero::kLeaf}, {47, 103, 2, aero::kGlass},
-        };
-        for (const Bubble& bubble : bubbles) {
-            const int x = bubble.x * sx;
-            const int y = bubble.y * sy;
-            if (x >= w || y >= h) continue;
-            DrawBubbleGL(x, y, std::max(2, bubble.r * unit / 8), bubble.tint);
-        }
-
-        // Glossy card and the dark well behind the framebuffer.
-        glDisable(GL_BLEND);
-        glBegin(GL_QUADS);
-        SetColor(RGB(18, 75, 99));
-        glVertex2f(float(layout.card.left + 3), float(layout.card.top + 4));
-        glVertex2f(float(layout.card.right + 3), float(layout.card.top + 4));
-        glVertex2f(float(layout.card.right + 3), float(layout.card.bottom + 4));
-        glVertex2f(float(layout.card.left + 3), float(layout.card.bottom + 4));
-
-        SetColor(aero::Mix(aero::kGlass, aero::kLeaf, 34));
-        glVertex2f(float(layout.card.left), float(layout.card.top));
-        glVertex2f(float(layout.card.right), float(layout.card.top));
-        glVertex2f(float(layout.card.right), float(layout.card.bottom));
-        glVertex2f(float(layout.card.left), float(layout.card.bottom));
-
-        SetColor(RGB(4, 18, 25));
-        glVertex2f(float(layout.screen.left), float(layout.screen.top));
-        glVertex2f(float(layout.screen.right), float(layout.screen.top));
-        glVertex2f(float(layout.screen.right), float(layout.screen.bottom));
-        glVertex2f(float(layout.screen.left), float(layout.screen.bottom));
-
-        SetColor(aero::kHighlight);
-        glVertex2f(float(layout.card.left + 4), float(layout.card.top + 3));
-        glVertex2f(float(layout.card.right - 4), float(layout.card.top + 3));
-        glVertex2f(float(layout.card.right - 4), float(layout.card.top + 6));
-        glVertex2f(float(layout.card.left + 4), float(layout.card.top + 6));
-
-        SetColor(aero::Mix(aero::kLeaf, aero::kGlass, 80));
-        glVertex2f(float(layout.card.left + 5), float(layout.card.bottom - 5));
-        glVertex2f(float(layout.card.right - 5), float(layout.card.bottom - 5));
-        glVertex2f(float(layout.card.right - 5), float(layout.card.bottom - 2));
-        glVertex2f(float(layout.card.left + 5), float(layout.card.bottom - 2));
-        glEnd();
-    }
 
 public:
     bool Init(HWND hwnd, int texWidth, int texHeight) override {
@@ -214,33 +107,20 @@ public:
         glMatrixMode(GL_MODELVIEW);
         glLoadIdentity();
         glDisable(GL_DEPTH_TEST);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
-        const aero::Layout layout = aero::ComputeLayout(m_clientW, m_clientH);
-        PaintAeroBackdrop(layout);
-
+        const RECT target = aero::ComputeVideoRect(m_clientW, m_clientH);
         glEnable(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, m_texId);
         glColor3f(1.0f, 1.0f, 1.0f);
         glBegin(GL_QUADS);
-        glTexCoord2f(0.0f, 0.0f); glVertex2f(float(layout.screen.left), float(layout.screen.top));
-        glTexCoord2f(1.0f, 0.0f); glVertex2f(float(layout.screen.right), float(layout.screen.top));
-        glTexCoord2f(1.0f, 1.0f); glVertex2f(float(layout.screen.right), float(layout.screen.bottom));
-        glTexCoord2f(0.0f, 1.0f); glVertex2f(float(layout.screen.left), float(layout.screen.bottom));
+        glTexCoord2f(0.0f, 0.0f); glVertex2f(float(target.left), float(target.top));
+        glTexCoord2f(1.0f, 0.0f); glVertex2f(float(target.right), float(target.top));
+        glTexCoord2f(1.0f, 1.0f); glVertex2f(float(target.right), float(target.bottom));
+        glTexCoord2f(0.0f, 1.0f); glVertex2f(float(target.left), float(target.bottom));
         glEnd();
         glDisable(GL_TEXTURE_2D);
-
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glBegin(GL_LINE_LOOP);
-        glLineWidth(2.0f);
-        SetColor(aero::kBezel);
-        glVertex2f(float(layout.card.left), float(layout.card.top));
-        glVertex2f(float(layout.card.right), float(layout.card.top));
-        glVertex2f(float(layout.card.right), float(layout.card.bottom));
-        glVertex2f(float(layout.card.left), float(layout.card.bottom));
-        glEnd();
-        glDisable(GL_BLEND);
 
         SwapBuffers(m_hdc);
     }

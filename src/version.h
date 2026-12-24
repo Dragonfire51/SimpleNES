@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.5"
+#define EMU_VERSION "0.6.6"
 #define EMU_CODENAME "Scanline"
 
 namespace version {
@@ -15,6 +15,10 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.6", "Aero now lives in the menus, title bar and buttons: owner-drawn glass menu entries, a Vista-style caption with glossy minimise/maximise/close buttons, and re-skinned dialog buttons. The emulator image fills the client at its aspect ratio again, including when maximised."},
+    {"0.6.6", "The GDI backend renders through an off-screen bitmap and repaints on WM_PAINT, removing the black flicker; OpenGL clears to black and uses the same full-window scaling."},
+    {"0.6.6", "Normal-speed pacing runs at most one frame per pass and drops missed time instead of catching up in bursts, so a scheduling hiccup no longer makes the game run fast. Fast forward still batches frames."},
+    {"0.6.6", "DMA transfer modes 2/5/6/7 now follow the hardware B-address pattern, with a regression test covering all modes."},
     {"0.6.5", "Frutiger Aero interface: the GDI and OpenGL clients draw a sky-to-water backdrop with glass, bubbles and a glossy screen bezel; About and Input are re-skinned and the menu bar uses the same cool palette."},
     {"0.6.5", "DMA channels that target $2180-$2183 now write through the WRAM data port instead of the PPU, so games can upload code and tables to WRAM without corrupting VRAM."},
     {"0.6.4", "NMITIMEN's H and V IRQ enables use bits 6 and 5 again, and the H counter advances through each scanline so an H target in HBlank fires; games that wait for a mid-line IRQ, including Final Fantasy Mystic Quest, no longer hang."},

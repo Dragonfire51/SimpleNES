@@ -461,11 +461,10 @@ public:
             for (uint32_t i = 0; i < size; ++i) {
                 int offset = 0;
                 switch (mode) {
-                    case 0: offset = 0; break;                 // one register
-                    case 1: case 2: offset = int(i & 1); break;  // pairs
-                    case 3: offset = int((i >> 1) & 1); break;   // $n, $n, $n+1, $n+1
-                    case 4: offset = int(i & 3); break;          // four registers
-                    default: offset = 0; break;                  // 5-7: fixed address
+                    case 0: case 2: case 6: offset = 0; break;
+                    case 1: case 5: offset = int(i & 1); break;
+                    case 3: case 7: offset = int((i >> 1) & 1); break;
+                    case 4: offset = int(i & 3); break;
                 }
                 const uint8_t byte = m_bus.Peek(source);
                 if (byte) ++nonZero;

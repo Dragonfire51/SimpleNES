@@ -7,8 +7,10 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "about.h"
+#include "aero_theme.h"
 #include "audio_out.h"
 #include "cartridge.h"
 #include "config.h"
@@ -57,6 +59,8 @@ bool g_paused = false;
 bool g_frameStep = false;
 bool g_fastForward = false;
 int g_fastForwardSpeed = 2;
+UINT g_ncHotButton = 0;
+bool g_ncTracking = false;
 
 constexpr int kFastForwardSpeeds[] = {2, 4, 8};
 
@@ -274,77 +278,160 @@ bool SwitchBackend(std::unique_ptr<IVideoBackend> nextBackend) {
     return true;
 }
 
+int CaptionFrameX() {
+    int x = GetSystemMetrics(SM_CXSIZEFRAME);
+#ifdef SM_CXPADDEDBORDER
+    x += GetSystemMetrics(SM_CXPADDEDBORDER);
+#endif
+    return x;
+}
+
+int CaptionFrameY() {
+    int y = GetSystemMetrics(SM_CYSIZEFRAME);
+#ifdef SM_CXPADDEDBORDER
+    y += GetSystemMetrics(SM_CXPADDEDBORDER);
+#endif
+    return y;
+}
+
+void PaintTitleBar(HWND hwnd) {
+    RECT window{};
+    GetWindowRect(hwnd, &window);
+    MENUBARINFO menuInfo{};
+    menuInfo.cbSize = sizeof(menuInfo);
+    int menuTop = 0;
+    const bool hasMenu = GetMenuBarInfo(hwnd, OBJID_MENU, 0, &menuInfo) != FALSE;
+    if (hasMenu) {
+        menuTop = menuInfo.rcBar.top - window.top;
+    } else {
+        menuTop = CaptionFrameY() * 2 + GetSystemMetrics(SM_CYCAPTION);
+    }
+    const int frameX = CaptionFrameX();
+    RECT title{frameX, CaptionFrameY(), (window.right - window.left) - frameX, menuTop};
+    if (title.bottom <= title.top + 4) return;
+
+    HDC dc = GetWindowDC(hwnd);
+    if (!dc) return;
+    const bool active = GetActiveWindow() == hwnd;
+    aero::FillGradient(dc, title, active ? RGB(105, 181, 216) : RGB(168, 194, 205),
+                       active ? RGB(23, 71, 113) : RGB(91, 119, 132), 22);
+
+    RECT gloss{title.left + 1, title.top + 1, title.right - 1,
+               title.top + (title.bottom - title.top) / 2};
+    aero::FillGradient(dc, gloss, RGB(220, 248, 255), RGB(73, 151, 190), 16);
+    HBRUSH topLine = CreateSolidBrush(RGB(245, 255, 255));
+    RECT line{title.left + 1, title.top, title.right - 1, title.top + 2};
+    FillRect(dc, &line, topLine);
+    DeleteObject(topLine);
+
+    HICON icon = reinterpret_cast<HICON>(reinterpret_cast<LONG_PTR>(SendMessageA(hwnd, WM_GETICON, ICON_SMALL, 0)));
+    if (!icon) icon = LoadIconA(GetModuleHandleA(nullptr), MAKEINTRESOURCEA(IDI_APPICON));
+    if (icon) {
+        const int iconSize = GetSystemMetrics(SM_CXSMICON);
+        DrawIconEx(dc, title.left + 6, title.top + (title.bottom - title.top - iconSize) / 2,
+                   icon, iconSize, iconSize, 0, nullptr, DI_NORMAL);
+    }
+
+    char caption[256] = {};
+    GetWindowTextA(hwnd, caption, static_cast<int>(sizeof(caption)));
+    RECT textRect{title.left + 30, title.top, title.right - 130, title.bottom};
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    HFONT oldFont = static_cast<HFONT>(SelectObject(dc, aero::CaptionFont()));
+    DrawTextA(dc, caption, -1, &textRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, oldFont);
+
+    const int buttonW = GetSystemMetrics(SM_CXSIZE);
+    const int buttonH = GetSystemMetrics(SM_CYSIZE);
+    const int buttonY = title.top + (title.bottom - title.top - buttonH) / 2;
+    int buttonX = title.right - buttonW;
+    const struct { int kind; UINT hit; } buttons[] = {{2, HTCLOSE}, {1, HTMAXBUTTON}, {0, HTMINBUTTON}};
+    for (const auto& button : buttons) {
+        RECT buttonRect{buttonX, buttonY, buttonX + buttonW, buttonY + buttonH};
+        aero::PaintCaptionButton(dc, buttonRect, button.kind, g_ncHotButton == button.hit, active);
+        buttonX -= buttonW;
+    }
+    ReleaseDC(hwnd, dc);
+}
+
+void RedrawTitleBar(HWND hwnd) {
+    RedrawWindow(hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
+}
+
+void AddAeroItem(HMENU menu, UINT_PTR id, const char* text, UINT flags = 0);
+void AddAeroSeparator(HMENU menu);
+void AddAeroPopup(HMENU parent, HMENU submenu, const char* text);
+
 HMENU CreateMainMenu() {
     HMENU menubar = CreateMenu();
 
     HMENU fileMenu = CreatePopupMenu();
-    AppendMenuA(fileMenu, MF_STRING, ID_FILE_OPEN, "&Open ROM...\tCtrl+O");
-    AppendMenuA(fileMenu, MF_SEPARATOR, 0, nullptr);
+    AddAeroItem(fileMenu, ID_FILE_OPEN, "&Open ROM...\tCtrl+O");
+    AddAeroSeparator(fileMenu);
 
     HMENU loadMenu = CreatePopupMenu();
     HMENU saveMenu = CreatePopupMenu();
     for (int slot = 0; slot < SaveState::kSlotCount; ++slot) {
         char label[64];
         std::snprintf(label, sizeof(label), "Slot %d\tShift+F%d", slot + 1, slot + 1);
-        AppendMenuA(loadMenu, MF_STRING, ID_STATE_LOAD_FIRST + static_cast<UINT_PTR>(slot), label);
+        AddAeroItem(loadMenu, ID_STATE_LOAD_FIRST + static_cast<UINT_PTR>(slot), label);
         std::snprintf(label, sizeof(label), "Slot %d\tCtrl+F%d", slot + 1, slot + 1);
-        AppendMenuA(saveMenu, MF_STRING, ID_STATE_SAVE_FIRST + static_cast<UINT_PTR>(slot), label);
+        AddAeroItem(saveMenu, ID_STATE_SAVE_FIRST + static_cast<UINT_PTR>(slot), label);
     }
-    AppendMenuA(fileMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(loadMenu), "&Load State");
-    AppendMenuA(fileMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(saveMenu), "&Save State");
-    AppendMenuA(fileMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(fileMenu, MF_STRING, ID_FILE_EXIT, "E&xit");
+    AddAeroPopup(fileMenu, loadMenu, "&Load State");
+    AddAeroPopup(fileMenu, saveMenu, "&Save State");
+    AddAeroSeparator(fileMenu);
+    AddAeroItem(fileMenu, ID_FILE_EXIT, "E&xit");
 
     HMENU emulationMenu = CreatePopupMenu();
-    AppendMenuA(emulationMenu, MF_STRING, ID_EMU_PAUSE, "&Pause\tP");
-    AppendMenuA(emulationMenu, MF_STRING, ID_EMU_FRAME_ADVANCE, "Frame &Advance\tF10");
-    AppendMenuA(emulationMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuA(emulationMenu, MF_STRING, ID_EMU_RESET, "&Reset\tCtrl+R");
+    AddAeroItem(emulationMenu, ID_EMU_PAUSE, "&Pause\tP");
+    AddAeroItem(emulationMenu, ID_EMU_FRAME_ADVANCE, "Frame &Advance\tF10");
+    AddAeroSeparator(emulationMenu);
+    AddAeroItem(emulationMenu, ID_EMU_RESET, "&Reset\tCtrl+R");
     HMENU speedMenu = CreatePopupMenu();
     for (int i = 0; i < 3; ++i) {
         char label[32];
         std::snprintf(label, sizeof(label), "%dx", kFastForwardSpeeds[i]);
-        AppendMenuA(speedMenu, MF_STRING, ID_EMU_FF_FIRST + static_cast<UINT_PTR>(i), label);
+        AddAeroItem(speedMenu, ID_EMU_FF_FIRST + static_cast<UINT_PTR>(i), label);
     }
-    AppendMenuA(emulationMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(speedMenu),
-                "Fast Forward (hold Tab)");
+    AddAeroPopup(emulationMenu, speedMenu, "Fast Forward (hold Tab)");
 
     HMENU videoMenu = CreatePopupMenu();
-    AppendMenuA(videoMenu, MF_STRING | MF_CHECKED, ID_VIDEO_OGL, "&OpenGL");
-    AppendMenuA(videoMenu, MF_STRING, ID_VIDEO_GDI, "&GDI (Software)");
-    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_DDRAW, "&DirectDraw (Pending)");
-    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_D3D, "Direct3D 11 (Pending)");
-    AppendMenuA(videoMenu, MF_STRING | MF_GRAYED, ID_VIDEO_VK, "&Vulkan (Pending)");
+    AddAeroItem(videoMenu, ID_VIDEO_OGL, "&OpenGL", MF_CHECKED);
+    AddAeroItem(videoMenu, ID_VIDEO_GDI, "&GDI (Software)");
+    AddAeroItem(videoMenu, ID_VIDEO_DDRAW, "&DirectDraw (Pending)", MF_GRAYED);
+    AddAeroItem(videoMenu, ID_VIDEO_D3D, "Direct3D 11 (Pending)", MF_GRAYED);
+    AddAeroItem(videoMenu, ID_VIDEO_VK, "&Vulkan (Pending)", MF_GRAYED);
 
     HMENU rateMenu = CreatePopupMenu();
     for (int i = 0; i < Config::kSampleRateCount; ++i) {
         char label[32];
         std::snprintf(label, sizeof(label), "%d Hz", Config::kSampleRates[i]);
-        AppendMenuA(rateMenu, MF_STRING, ID_AUDIO_RATE_FIRST + static_cast<UINT_PTR>(i), label);
+        AddAeroItem(rateMenu, ID_AUDIO_RATE_FIRST + static_cast<UINT_PTR>(i), label);
     }
     HMENU volumeMenu = CreatePopupMenu();
     for (int i = 0; i < Config::kVolumeCount; ++i) {
         char label[16];
         std::snprintf(label, sizeof(label), "%d%%", Config::kVolumes[i]);
-        AppendMenuA(volumeMenu, MF_STRING, ID_AUDIO_VOL_FIRST + static_cast<UINT_PTR>(i), label);
+        AddAeroItem(volumeMenu, ID_AUDIO_VOL_FIRST + static_cast<UINT_PTR>(i), label);
     }
     HMENU audioMenu = CreatePopupMenu();
-    AppendMenuA(audioMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(rateMenu), "&Sample Rate");
-    AppendMenuA(audioMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(volumeMenu), "&Volume");
+    AddAeroPopup(audioMenu, rateMenu, "&Sample Rate");
+    AddAeroPopup(audioMenu, volumeMenu, "&Volume");
 
     HMENU inputMenu = CreatePopupMenu();
-    AppendMenuA(inputMenu, MF_STRING, ID_INPUT_JOY1, "&Joy 1...");
-    AppendMenuA(inputMenu, MF_STRING, ID_INPUT_JOY2, "Joy &2...");
+    AddAeroItem(inputMenu, ID_INPUT_JOY1, "&Joy 1...");
+    AddAeroItem(inputMenu, ID_INPUT_JOY2, "Joy &2...");
 
     HMENU helpMenu = CreatePopupMenu();
-    AppendMenuA(helpMenu, MF_STRING, ID_HELP_ABOUT, "&About SNES Emu...");
+    AddAeroItem(helpMenu, ID_HELP_ABOUT, "&About SNES Emu...");
 
-    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(fileMenu), "&File");
-    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(emulationMenu), "&Emulation");
-    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(videoMenu), "&Video");
-    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(audioMenu), "&Audio");
-    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(inputMenu), "&Input");
-    AppendMenuA(menubar, MF_POPUP, reinterpret_cast<UINT_PTR>(helpMenu), "&Help");
+    AddAeroPopup(menubar, fileMenu, "&File");
+    AddAeroPopup(menubar, emulationMenu, "&Emulation");
+    AddAeroPopup(menubar, videoMenu, "&Video");
+    AddAeroPopup(menubar, audioMenu, "&Audio");
+    AddAeroPopup(menubar, inputMenu, "&Input");
+    AddAeroPopup(menubar, helpMenu, "&Help");
     return menubar;
 }
 
@@ -356,6 +443,161 @@ void ApplyMenuTheme(HMENU menu) {
     info.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
     info.hbrBack = background;
     SetMenuInfo(menu, &info);
+}
+
+struct MenuEntry {
+    std::string text;
+    UINT_PTR id = 0;
+    bool separator = false;
+    bool submenu = false;
+    bool topLevel = false;
+};
+
+std::vector<std::unique_ptr<MenuEntry>> g_menuEntries;
+
+MenuEntry* NewMenuEntry(const std::string& text, bool separator, bool submenu, bool topLevel) {
+    auto entry = std::make_unique<MenuEntry>();
+    entry->text = text;
+    entry->separator = separator;
+    entry->submenu = submenu;
+    entry->topLevel = topLevel;
+    MenuEntry* raw = entry.get();
+    g_menuEntries.push_back(std::move(entry));
+    return raw;
+}
+
+void AddAeroItem(HMENU menu, UINT_PTR id, const char* text, UINT flags) {
+    MenuEntry* entry = NewMenuEntry(text, false, false, false);
+    entry->id = id;
+    AppendMenuA(menu, MF_OWNERDRAW | flags, id, reinterpret_cast<LPCSTR>(entry));
+}
+
+void AddAeroSeparator(HMENU menu) {
+    MenuEntry* entry = NewMenuEntry("", true, false, false);
+    AppendMenuA(menu, MF_OWNERDRAW, 0, reinterpret_cast<LPCSTR>(entry));
+}
+
+void AddAeroPopup(HMENU parent, HMENU submenu, const char* text) {
+    // Keep the top-level bar and submenu parents native: Windows owns their
+    // hit testing and arrow drawing. Their leaf items are owner-drawn, which is
+    // where the Aero gradient and glossy selection are most visible.
+    AppendMenuA(parent, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), text);
+}
+
+void SplitMenuText(const std::string& source, std::string* label, std::string* shortcut) {
+    const std::size_t tab = source.find('	');
+    *shortcut = tab == std::string::npos ? std::string() : source.substr(tab + 1);
+    std::string visible = tab == std::string::npos ? source : source.substr(0, tab);
+    label->clear();
+    for (std::size_t i = 0; i < visible.size(); ++i) {
+        if (visible[i] == '&' && i + 1 < visible.size() && visible[i + 1] == '&') {
+            label->push_back('&');
+            ++i;
+        } else if (visible[i] != '&') {
+            label->push_back(visible[i]);
+        }
+    }
+}
+
+void MeasureAeroMenu(MEASUREITEMSTRUCT* measure) {
+    if (!measure || measure->CtlType != ODT_MENU) return;
+    auto* entry = reinterpret_cast<MenuEntry*>(measure->itemData);
+    if (!entry) return;
+    if (entry->separator) {
+        measure->itemHeight = 8;
+        measure->itemWidth = 120;
+        return;
+    }
+    std::string label;
+    std::string shortcut;
+    SplitMenuText(entry->text, &label, &shortcut);
+    HDC dc = GetDC(g_hwnd);
+    HFONT old = static_cast<HFONT>(SelectObject(dc, aero::BodyFont()));
+    SIZE labelSize{};
+    SIZE shortcutSize{};
+    GetTextExtentPoint32A(dc, label.c_str(), static_cast<int>(label.size()), &labelSize);
+    GetTextExtentPoint32A(dc, shortcut.c_str(), static_cast<int>(shortcut.size()), &shortcutSize);
+    SelectObject(dc, old);
+    ReleaseDC(g_hwnd, dc);
+    const int left = entry->topLevel ? 10 : 26;
+    const int right = entry->submenu ? 26 : 18;
+    measure->itemWidth = static_cast<UINT>(left + labelSize.cx + shortcutSize.cx + right +
+                                           (shortcut.empty() ? 0 : 24));
+    measure->itemHeight = entry->topLevel ? 24 : 26;
+}
+
+void DrawAeroMenu(const DRAWITEMSTRUCT* item) {
+    if (!item || item->CtlType != ODT_MENU) return;
+    auto* entry = reinterpret_cast<MenuEntry*>(item->itemData);
+    if (!entry) return;
+    HDC dc = item->hDC;
+    const RECT rect = item->rcItem;
+    if (entry->separator) {
+        const int y = rect.top + (rect.bottom - rect.top) / 2;
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(111, 173, 196));
+        HGDIOBJ old = SelectObject(dc, pen);
+        MoveToEx(dc, rect.left + 10, y, nullptr);
+        LineTo(dc, rect.right - 10, y);
+        SelectObject(dc, old);
+        DeleteObject(pen);
+        return;
+    }
+
+    const bool selected = (item->itemState & (ODS_SELECTED | ODS_HOTLIGHT)) != 0;
+    const bool disabled = (item->itemState & ODS_GRAYED) != 0;
+    aero::FillGradient(dc, rect,
+                       selected ? RGB(218, 249, 255) : RGB(241, 252, 255),
+                       selected ? RGB(101, 196, 222) : RGB(191, 231, 245), 12);
+    HBRUSH gloss = CreateSolidBrush(RGB(255, 255, 255));
+    RECT shine{rect.left + 2, rect.top + 1, rect.right - 2, rect.top + 3};
+    FillRect(dc, &shine, gloss);
+    DeleteObject(gloss);
+
+    std::string label;
+    std::string shortcut;
+    SplitMenuText(entry->text, &label, &shortcut);
+
+    const int checkLeft = rect.left + 8;
+    if (item->itemState & ODS_CHECKED) {
+        RECT check{checkLeft, rect.top + (rect.bottom - rect.top - 14) / 2,
+                   checkLeft + 14, rect.top + (rect.bottom - rect.top + 14) / 2};
+        DrawFrameControl(dc, &check, DFC_MENU, DFCS_MENUCHECK | (disabled ? DFCS_INACTIVE : 0));
+    }
+
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, disabled ? RGB(125, 144, 152) : aero::kInk);
+    HFONT old = static_cast<HFONT>(SelectObject(dc, aero::BodyFont()));
+    RECT textRect = rect;
+    textRect.left += entry->topLevel ? 10 : 26;
+    textRect.right -= entry->submenu ? 24 : 8;
+    DrawTextA(dc, label.c_str(), -1, &textRect,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+    if (!shortcut.empty()) {
+        SetTextColor(dc, disabled ? RGB(135, 153, 160) : aero::kInkSoft);
+        RECT shortcutRect = rect;
+        shortcutRect.left = rect.right - 118;
+        shortcutRect.right -= entry->submenu ? 22 : 10;
+        DrawTextA(dc, shortcut.c_str(), -1, &shortcutRect,
+                  DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+
+    if (entry->submenu) {
+        POINT arrow[3] = {{rect.right - 15, rect.top + (rect.bottom - rect.top) / 2 - 3},
+                          {rect.right - 9, rect.top + (rect.bottom - rect.top) / 2},
+                          {rect.right - 15, rect.top + (rect.bottom - rect.top) / 2 + 3}};
+        HBRUSH brush = CreateSolidBrush(disabled ? RGB(150, 164, 170) : aero::kInk);
+        HPEN pen = CreatePen(PS_SOLID, 1, disabled ? RGB(150, 164, 170) : aero::kInk);
+        HGDIOBJ oldBrush = SelectObject(dc, brush);
+        HGDIOBJ oldPen = SelectObject(dc, pen);
+        Polygon(dc, arrow, 3);
+        SelectObject(dc, oldPen);
+        SelectObject(dc, oldBrush);
+        DeleteObject(pen);
+        DeleteObject(brush);
+    }
+
+    SelectObject(dc, old);
 }
 
 HACCEL CreateAccelerators() {
@@ -388,13 +630,28 @@ void CheckMenuRadio(UINT_PTR id) {
     CheckMenuRadioItem(videoMenu, ID_VIDEO_GDI, ID_VIDEO_VK, static_cast<UINT>(id), MF_BYCOMMAND);
 }
 
+MenuEntry* FindMenuEntry(UINT_PTR id) {
+    for (const auto& entry : g_menuEntries) {
+        if (entry->id == id) return entry.get();
+    }
+    return nullptr;
+}
+
+void SetAeroMenuText(HMENU menu, UINT_PTR id, const std::string& text) {
+    MenuEntry* entry = FindMenuEntry(id);
+    if (!entry) return;
+    entry->text = text;
+    ModifyMenuA(menu, id, MF_BYCOMMAND | MF_OWNERDRAW, id,
+                reinterpret_cast<LPCSTR>(entry));
+    if (g_hwnd) DrawMenuBar(g_hwnd);
+}
+
 void RefreshEmulationMenu() {
     HMENU menubar = GetMenu(g_hwnd);
     if (!menubar) return;
     HMENU emulationMenu = GetSubMenu(menubar, 1);
     if (!emulationMenu) return;
-    ModifyMenuA(emulationMenu, ID_EMU_PAUSE, MF_BYCOMMAND | MF_STRING, ID_EMU_PAUSE,
-                g_paused ? "&Resume\tP" : "&Pause\tP");
+    SetAeroMenuText(emulationMenu, ID_EMU_PAUSE, g_paused ? "&Resume\tP" : "&Pause\tP");
     HMENU speedMenu = GetSubMenu(emulationMenu, 4);
     if (!speedMenu) return;
     for (int i = 0; i < 3; ++i) {
@@ -453,16 +710,65 @@ uint16_t ButtonForVk(WPARAM vk, LPARAM lParam) {
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_NCPAINT:
+            DefWindowProcA(hwnd, msg, wParam, lParam);
+            PaintTitleBar(hwnd);
+            return 0;
+
+        case WM_NCACTIVATE:
+            DefWindowProcA(hwnd, msg, wParam, lParam);
+            PaintTitleBar(hwnd);
+            return TRUE;
+
+        case WM_NCMOUSEMOVE: {
+            if (!g_ncTracking) {
+                TRACKMOUSEEVENT track{};
+                track.cbSize = sizeof(track);
+                track.dwFlags = TME_LEAVE | TME_NONCLIENT;
+                track.hwndTrack = hwnd;
+                TrackMouseEvent(&track);
+                g_ncTracking = true;
+            }
+            const UINT hot = static_cast<UINT>(wParam);
+            if (hot != g_ncHotButton) {
+                g_ncHotButton = hot;
+                RedrawTitleBar(hwnd);
+            }
+            return 0;
+        }
+
+        case WM_NCMOUSELEAVE:
+            g_ncTracking = false;
+            g_ncHotButton = 0;
+            RedrawTitleBar(hwnd);
+            return 0;
+
+        case WM_SETTEXT:
+            DefWindowProcA(hwnd, msg, wParam, lParam);
+            RedrawTitleBar(hwnd);
+            return TRUE;
+
         case WM_SIZE:
             if (g_video) {
                 g_video->Resize(LOWORD(lParam), HIWORD(lParam));
             }
+            RedrawTitleBar(hwnd);
             return 0;
 
         // Both backends repaint every frame, so the background never needs
         // erasing and skipping it removes the grey flash on resize.
         case WM_ERASEBKGND:
             return 1;
+
+        case WM_PAINT: {
+            PAINTSTRUCT paint{};
+            BeginPaint(hwnd, &paint);
+            if (g_video) {
+                g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, SnesCore::HEIGHT);
+            }
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
 
         case WM_KILLFOCUS:
             g_buttons = 0;
@@ -510,6 +816,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             DragFinish(drop);
             return 0;
         }
+
+        case WM_MEASUREITEM:
+            MeasureAeroMenu(reinterpret_cast<MEASUREITEMSTRUCT*>(lParam));
+            return TRUE;
+
+        case WM_DRAWITEM:
+            DrawAeroMenu(reinterpret_cast<DRAWITEMSTRUCT*>(lParam));
+            return TRUE;
 
         case WM_COMMAND: {
             const UINT_PTR id = LOWORD(wParam);
@@ -730,12 +1044,24 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             accumulator += elapsed;
 
             int ran = 0;
-            while (accumulator >= frameSec && ran < 4 * speed) {
+            if (speed > 1) {
+                // Fast forward may consume several ticks, but still bounded.
+                while (accumulator >= frameSec && ran < 4 * speed) {
+                    g_snes.RunFrame();
+                    accumulator -= frameSec;
+                    ++ran;
+                    ++framesSinceFps;
+                }
+            } else if (accumulator >= frameSec) {
+                // At real speed run at most one frame per pass. If Windows
+                // delayed us, drop the missed time instead of running two or
+                // three frames back-to-back, which looks like a speed burst.
                 g_snes.RunFrame();
-                accumulator -= frameSec;
-                ++ran;
+                accumulator = 0.0;
+                ran = 1;
                 ++framesSinceFps;
             }
+
             if (ran) {
                 drew = true;
             } else {

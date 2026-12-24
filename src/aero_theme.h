@@ -19,12 +19,6 @@ constexpr COLORREF kInkSoft = RGB(54, 105, 127);
 constexpr COLORREF kBezel = RGB(23, 91, 118);
 constexpr COLORREF kHighlight = RGB(255, 255, 255);
 
-struct Layout {
-    RECT client{};
-    RECT card{};
-    RECT screen{};
-};
-
 inline int ClampInt(int value, int low, int high) {
     return value < low ? low : (value > high ? high : value);
 }
@@ -121,26 +115,17 @@ inline void PaintBackdrop(HDC dc, const RECT& client) {
     PaintBubbles(dc, client);
 }
 
-inline Layout ComputeLayout(int width, int height) {
-    Layout layout{};
-    layout.client = RECT{0, 0, width, height};
-    if (width <= 0 || height <= 0) return layout;
-
-    const int inset = ClampInt(std::min(width, height) / 24, 8, 22);
-    const int cardW = std::max(1, width - inset * 2);
-    const int cardH = std::max(1, height - inset * 2);
-    layout.card = RECT{inset, inset, inset + cardW, inset + cardH};
-
-    const int innerPad = std::max(4, inset / 2);
-    const int availW = std::max(1, cardW - innerPad * 2);
-    const int availH = std::max(1, cardH - innerPad * 2);
-    const double scale = std::min(double(availW) / 256.0, double(availH) / 224.0);
-    const int screenW = ClampInt(int(256.0 * scale), 1, availW);
-    const int screenH = ClampInt(int(224.0 * scale), 1, availH);
-    const int x = (width - screenW) / 2;
-    const int y = (height - screenH) / 2;
-    layout.screen = RECT{x, y, x + screenW, y + screenH};
-    return layout;
+inline RECT ComputeVideoRect(int width, int height) {
+    RECT target{0, 0, width > 0 ? width : 1, height > 0 ? height : 1};
+    if (width <= 0 || height <= 0) return target;
+    const double scale = std::min(double(width) / 256.0, double(height) / 224.0);
+    const int w = std::max(1, int(256.0 * scale));
+    const int h = std::max(1, int(224.0 * scale));
+    target.left = (width - w) / 2;
+    target.top = (height - h) / 2;
+    target.right = target.left + w;
+    target.bottom = target.top + h;
+    return target;
 }
 
 inline void PaintGlassPanel(HDC dc, const RECT& rect, COLORREF fill, int radius = 16) {
@@ -209,57 +194,44 @@ inline void PaintButton(HDC dc, const RECT& rect, const char* text, bool hot, bo
     SelectObject(dc, oldFont);
 }
 
-inline void PaintCard(HDC dc, const Layout& layout) {
-    // Drop shadow, glass edge, then the dark well that the framebuffer fills.
-    RECT shadow = layout.card;
-    OffsetRect(&shadow, 3, 4);
-    HBRUSH shadowBrush = CreateSolidBrush(RGB(18, 75, 99));
-    FillRect(dc, &shadow, shadowBrush);
-    DeleteObject(shadowBrush);
-
-    HBRUSH glass = CreateSolidBrush(Mix(kGlass, kLeaf, 34));
-    HPEN edge = CreatePen(PS_SOLID, 2, kHighlight);
-    HGDIOBJ oldBrush = SelectObject(dc, glass);
-    HGDIOBJ oldPen = SelectObject(dc, edge);
-    RoundRect(dc, layout.card.left, layout.card.top, layout.card.right, layout.card.bottom, 16, 16);
-    SelectObject(dc, oldPen);
-    SelectObject(dc, oldBrush);
-    DeleteObject(edge);
-    DeleteObject(glass);
-
-    HBRUSH well = CreateSolidBrush(RGB(4, 18, 25));
-    FillRect(dc, &layout.screen, well);
-    DeleteObject(well);
-}
-
-inline void PaintBezel(HDC dc, const Layout& layout) {
-    HPEN dark = CreatePen(PS_SOLID, 2, kBezel);
-    HGDIOBJ oldPen = SelectObject(dc, dark);
-    HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    Rectangle(dc, layout.card.left, layout.card.top, layout.card.right, layout.card.bottom);
-    SelectObject(dc, oldBrush);
-    SelectObject(dc, oldPen);
-    DeleteObject(dark);
-
-    // Glossy top-left reflection and a cool rim along the bottom.
-    HBRUSH shine = CreateSolidBrush(kHighlight);
-    RECT top{layout.card.left + 4, layout.card.top + 3, layout.card.right - 4,
-             layout.card.top + 6};
-    FillRect(dc, &top, shine);
-    DeleteObject(shine);
-
-    HBRUSH rim = CreateSolidBrush(Mix(kLeaf, kGlass, 80));
-    RECT bottom{layout.card.left + 5, layout.card.bottom - 5, layout.card.right - 5,
-                layout.card.bottom - 2};
-    FillRect(dc, &bottom, rim);
-    DeleteObject(rim);
-}
-
-inline HFONT TitleFont() {
-    static HFONT font = CreateFontA(-16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+inline HFONT CaptionFont() {
+    static HFONT font = CreateFontA(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
                                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                     CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
     return font;
+}
+
+inline void PaintCaptionButton(HDC dc, const RECT& rect, int kind, bool hot, bool active) {
+    (void)active;
+    if (kind == 2) {
+        FillGradient(dc, rect, hot ? RGB(245, 143, 132) : RGB(212, 105, 103),
+                     hot ? RGB(190, 45, 56) : RGB(139, 42, 54), 12);
+    } else {
+        FillGradient(dc, rect, hot ? RGB(157, 226, 247) : RGB(102, 180, 214),
+                     hot ? RGB(62, 156, 194) : RGB(34, 105, 149), 12);
+    }
+    HBRUSH gloss = CreateSolidBrush(RGB(255, 255, 255));
+    RECT shine{rect.left + 2, rect.top + 2, rect.right - 2, rect.top + 4};
+    FillRect(dc, &shine, gloss);
+    DeleteObject(gloss);
+
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
+    HGDIOBJ old = SelectObject(dc, pen);
+    const int cx = (rect.left + rect.right) / 2;
+    const int cy = (rect.top + rect.bottom) / 2;
+    if (kind == 0) {
+        MoveToEx(dc, cx - 5, cy + 4, nullptr);
+        LineTo(dc, cx + 5, cy + 4);
+    } else if (kind == 1) {
+        Rectangle(dc, cx - 5, cy - 5, cx + 5, cy + 4);
+    } else {
+        MoveToEx(dc, cx - 4, cy - 4, nullptr);
+        LineTo(dc, cx + 4, cy + 4);
+        MoveToEx(dc, cx + 4, cy - 4, nullptr);
+        LineTo(dc, cx - 4, cy + 4);
+    }
+    SelectObject(dc, old);
+    DeleteObject(pen);
 }
 
 inline HFONT BodyFont() {
@@ -269,14 +241,5 @@ inline HFONT BodyFont() {
     return font;
 }
 
-inline void PaintBrand(HDC dc, const RECT& client) {
-    RECT text{12, 5, client.right - 12, 22};
-    if (text.bottom >= client.bottom) return;
-    SetBkMode(dc, TRANSPARENT);
-    HFONT old = static_cast<HFONT>(SelectObject(dc, TitleFont()));
-    SetTextColor(dc, RGB(255, 255, 255));
-    DrawTextA(dc, "SimpleNES  \xB7  Aero", -1, &text, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
-    SelectObject(dc, old);
-}
 
 }  // namespace aero
