@@ -198,6 +198,11 @@ secuenciales en el layout 32x32/64x32/32x64 del PPU; sin ella, juegos como
 Super Famista 5 dejaban el BG apuntando a datos de tiles y la pantalla se
 llenaba de rayas.
 
+**0.6.13** baja la latencia de audio a unos 25 ms (cuatro buffers de 6 ms) y
+hace que el resampler siga la cola de forma continua con hasta un 5% de
+corrección. A 59 fps el audio ya no se queda atrás respecto al vídeo, que era
+el desfase de Mega Man X.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
