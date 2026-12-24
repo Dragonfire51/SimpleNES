@@ -295,6 +295,25 @@ void TestColorMathHalving() {
     CHECK_EQ(pixels[0], 0x7F7F7Fu);
 }
 
+void TestFixedColorHalveAddsBeforeHalving() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 1, 0x001F);
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x01);
+    ppu.Write(0x2100, 0x0F);
+    for (int row = 0; row < 8; ++row) ppu.vram[row * 2] = 0x00FF;
+    ppu.Write(0x2130, 0x00);            // fixed-colour math, no subscreen
+    ppu.Write(0x2131, 0x40 | 0x01);     // halve, BG1
+    ppu.Write(0x2132, 0x3F);            // fixed colour red 31
+    ppu.Write(0x2107, 0x04);
+    ppu.vram[0x0400] = 0x00;
+    ppu.vram[0x0401] = 0x00;
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0xFF0000u);
+}
+
 void TestWindowLayer2UsesWindow1() {
     Ppu ppu;
     ppu.Reset();
@@ -367,6 +386,7 @@ int main() {
     TestSpriteViaPorts();
     Test64x64Tilemap();
     TestColorMathHalving();
+    TestFixedColorHalveAddsBeforeHalving();
     TestFixedColorAccumulates();
     TestWindowMask();
     TestWindowLayer2UsesWindow1();

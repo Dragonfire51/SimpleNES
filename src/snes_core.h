@@ -74,6 +74,8 @@ private:
     std::string m_bannerLine2;
     std::string m_message;
     int m_messageFrames = 0;
+    int m_bannerFrames = 0;
+    bool m_debugStrip = false;
 
     uint32_t SamplePattern(int x, int y) const {
         if (y >= HEIGHT - RAMP_ROWS) {
@@ -275,7 +277,7 @@ private:
     }
 
     void DrawBanner() {
-        if (m_bannerLine1.empty()) return;
+        if (m_bannerLine1.empty() || m_bannerFrames <= 0) return;
         FillRect(0, 0, WIDTH, 20, 0x101010);
         DrawText(3, 2, m_bannerLine1, 0xFFFFFF);
         if (!m_bannerLine2.empty()) DrawText(3, 11, m_bannerLine2, 0xFFD060);
@@ -321,7 +323,7 @@ public:
         if (m_cartridgeAttached) {
             RunCpuFrame();
             if (m_ppu.ForcedBlank()) DrawBlankHint();
-            DrawDebugStrip();
+            if (m_debugStrip) DrawDebugStrip();
         } else {
             for (int y = 0; y < HEIGHT; ++y) {
                 for (int x = 0; x < WIDTH; ++x) {
@@ -333,6 +335,7 @@ public:
         DrawMessage();
         ++m_frameCounter;
         if (m_messageFrames > 0) --m_messageFrames;
+        if (m_bannerFrames > 0) --m_bannerFrames;
     }
 
     void AttachCartridge(const uint8_t* rom, size_t bytes, const std::string& mapping,
@@ -573,7 +576,12 @@ public:
     void SetBanner(const std::string& line1, const std::string& line2) {
         m_bannerLine1 = ToDisplayText(line1);
         m_bannerLine2 = ToDisplayText(line2);
+        m_bannerFrames = MESSAGE_FRAMES;
     }
+
+    void SetDebugStrip(bool on) { m_debugStrip = on; }
+    void ToggleDebugStrip() { m_debugStrip = !m_debugStrip; }
+    bool DebugStrip() const { return m_debugStrip; }
 
     void ShowMessage(const std::string& text) {
         m_message = ToDisplayText(text);

@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.7"
-#define EMU_CODENAME "Pace"
+#define EMU_VERSION "0.6.8"
+#define EMU_CODENAME "Clean"
 
 namespace version {
 
@@ -15,6 +15,9 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.8", "The cartridge banner hides after 2.5 seconds instead of covering the top of the game for the whole session."},
+    {"0.6.8", "The CPU/PPU diagnostic strip is hidden by default; F12 toggles it from the Emulation menu."},
+    {"0.6.8", "Fixed-colour halving now averages the main and fixed colours, matching the PPU, instead of halving only the main colour."},
     {"0.6.7", "Frame pacing keeps the elapsed-time remainder between passes instead of resetting it every frame, so normal speed holds the 60.1 Hz SNES rate rather than drifting down when frame work and Sleep take slightly longer than one frame."},
     {"0.6.7", "The IRQ line follows $4200's H and V enable bits and drops as soon as a handler disables or acknowledges it, and $213C/$213D latch the real beam position instead of fixed values. Native-mode BRK vectors through $FFE6."},
     {"0.6.7", "CPU I/O reads are selected by the full address, so $2137 no longer aliases the $4016 joypad case and the PPU H/V latch is reachable. WAI resumes on an asserted IRQ even when I is set, matching the hardware wake-up rule."},

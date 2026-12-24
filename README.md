@@ -1,6 +1,6 @@
 # SimpleNES
 
-**Version 0.6.7 "Pace"**
+**Version 0.6.8 "Clean"**
 
 A SNES emulator for Win32 in C++17 with no external dependencies: only the
 Windows API and OpenGL 1.1. The 65816, PPU, SPC700 and DSP run real cartridges;
@@ -100,6 +100,9 @@ entries for the released version in `src/version.h`.
   saves and closes, `Cancel` discards.
 - `Video` (`Alt+V`) hot-swaps between **OpenGL** and **GDI (Software)**.
   DirectDraw, Direct3D 11 and Vulkan are listed, disabled, as placeholders.
+- The cartridge banner disappears after 2.5 seconds. `F12` or
+  `Emulation > Debug Overlay` toggles the CPU/PPU status strip for screenshots
+  and normal play.
 - `Help > About SNES Emu...` (`Alt+H`) shows version, active backend, cartridge
   and the changelog. Close it with `Esc` or the X.
 - `File > Exit` closes the application and flushes the battery save.

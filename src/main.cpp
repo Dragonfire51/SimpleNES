@@ -33,6 +33,7 @@ enum MenuID : UINT_PTR {
     ID_EMU_PAUSE = 1301,
     ID_EMU_FRAME_ADVANCE = 1302,
     ID_EMU_RESET = 1303,
+    ID_EMU_DEBUG = 1304,
     ID_EMU_FF_FIRST = 1310,      // + index into kFastForwardSpeeds
     ID_VIDEO_GDI = 2001,
     ID_VIDEO_OGL = 2002,
@@ -418,6 +419,7 @@ HMENU CreateMainMenu() {
     AddAeroItem(emulationMenu, ID_EMU_FRAME_ADVANCE, "Frame &Advance\tF10");
     AddAeroSeparator(emulationMenu);
     AddAeroItem(emulationMenu, ID_EMU_RESET, "&Reset\tCtrl+R");
+    AddAeroItem(emulationMenu, ID_EMU_DEBUG, "&Debug Overlay\tF12");
     HMENU speedMenu = CreatePopupMenu();
     for (int i = 0; i < 3; ++i) {
         char label[32];
@@ -689,6 +691,8 @@ void RefreshEmulationMenu() {
         const bool current = kFastForwardSpeeds[i] == g_fastForwardSpeed;
         CheckMenuItem(speedMenu, id, MF_BYCOMMAND | (current ? MF_CHECKED : MF_UNCHECKED));
     }
+    CheckMenuItem(emulationMenu, ID_EMU_DEBUG, MF_BYCOMMAND |
+                  (g_snes.DebugStrip() ? MF_CHECKED : MF_UNCHECKED));
 }
 
 void TogglePause() {
@@ -807,6 +811,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_KEYDOWN: {
+            if (wParam == VK_F12) {
+                g_snes.ToggleDebugStrip();
+                RefreshEmulationMenu();
+                return 0;
+            }
             if (wParam == VK_TAB) {
                 g_fastForward = true;
                 return 0;
@@ -895,6 +904,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     break;
                 case ID_EMU_RESET:
                     ResetMachine();
+                    break;
+                case ID_EMU_DEBUG:
+                    g_snes.ToggleDebugStrip();
+                    RefreshEmulationMenu();
                     break;
                 case ID_VIDEO_GDI:
                     if (SwitchBackend(std::make_unique<VideoGDI>())) {

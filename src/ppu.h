@@ -411,15 +411,14 @@ private:
         int r = int((color >> 16) & 0xFF);
         int g = int((color >> 8) & 0xFF);
         int b = int(color & 0xFF);
+        const int sr = (fixedColor[0] << 3) | (fixedColor[0] >> 2);
+        const int sg = (fixedColor[1] << 3) | (fixedColor[1] >> 2);
+        const int sb = (fixedColor[2] << 3) | (fixedColor[2] >> 2);
+        r = subtract ? r - sr : r + sr;
+        g = subtract ? g - sg : g + sg;
+        b = subtract ? b - sb : b + sb;
         if (halve) {
             r >>= 1; g >>= 1; b >>= 1;
-        } else {
-            const int sr = (fixedColor[0] << 3) | (fixedColor[0] >> 2);
-            const int sg = (fixedColor[1] << 3) | (fixedColor[1] >> 2);
-            const int sb = (fixedColor[2] << 3) | (fixedColor[2] >> 2);
-            r = subtract ? r - sr : r + sr;
-            g = subtract ? g - sg : g + sg;
-            b = subtract ? b - sb : b + sb;
         }
         r = std::clamp(r, 0, 255);
         g = std::clamp(g, 0, 255);
