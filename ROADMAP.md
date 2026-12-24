@@ -167,6 +167,11 @@ de cristal a DWM y dibuja el borde, así que el título no se queda con el marco
 nativo. FFMQ ya pasa de su rutina de sincronización, pero sigue en pantalla
 forzada en blanco: queda la ruta de tilemaps.
 
+**0.6.8** limpia la imagen: el cartucho se presenta en un banner que desaparece
+a los 2,5 s y la tira de diagnóstico queda oculta salvo que se pulse F12. El
+halving de color fijo promedia principal + fijo, como el PPU, en vez de dividir
+sólo el principal.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
