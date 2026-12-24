@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.8"
-#define EMU_CODENAME "Clean"
+#define EMU_VERSION "0.6.9"
+#define EMU_CODENAME "Layers"
 
 namespace version {
 
@@ -15,6 +15,11 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.9", "Backgrounds and sprites now composite in the PPU's real priority order, including BG3's mode-1 high-priority bit, so low-priority objects stop drawing over higher-priority planes."},
+    {"0.6.9", "BG scroll registers share the two hardware byte latches, so per-line HDMA writes keep their 16-bit value instead of alternating low and high bytes."},
+    {"0.6.9", "BG scroll is reduced to its 10-bit range and 64x64 maps wrap before choosing a screen, so Super Mario World's world map keeps its terrain instead of showing stars and torn tiles."},
+    {"0.6.9", "A zero DMA length transfers 64 KiB, as on hardware, so level loads that clear VRAM by writing $00 reach every word."},
+    {"0.6.9", "Audio output watches the queued waveOut frames and nudges the resampler by one percent to keep latency bounded and avoid dropouts as the sound-card clock drifts."},
     {"0.6.8", "The cartridge banner hides after 2.5 seconds instead of covering the top of the game for the whole session."},
     {"0.6.8", "The CPU/PPU diagnostic strip is hidden by default; F12 toggles it from the Emulation menu."},
     {"0.6.8", "Fixed-colour halving now averages the main and fixed colours, matching the PPU, instead of halving only the main colour."},

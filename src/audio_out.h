@@ -18,11 +18,20 @@ public:
     void Reset(int outputRate) {
         m_outputRate = outputRate > 0 ? outputRate : 32000;
         m_step = 32000.0 / double(m_outputRate);
+        m_correction = 1.0;
         m_pos = 0.0;
         m_pending.clear();
     }
 
     void SetVolume(int percent) { m_volume = std::clamp(percent, 0, 200); }
+
+    // Small feedback from the output queue: consume the 32 kHz source slightly
+    // faster when the card is behind, slower when it is starving. Keeps latency
+    // bounded without an audio thread or a pitch jump.
+    void SetCorrection(double factor) {
+        m_correction = std::clamp(factor, 0.97, 1.03);
+        m_step = (32000.0 / double(m_outputRate)) * m_correction;
+    }
 
     int OutputRate() const { return m_outputRate; }
 
@@ -59,6 +68,7 @@ private:
     int m_outputRate = 32000;
     int m_volume = 100;
     double m_step = 1.0;
+    double m_correction = 1.0;
     double m_pos = 0.0;
     std::vector<int16_t> m_pending;
 };
@@ -136,12 +146,26 @@ public:
     // Interleaved stereo frames at the DSP's 32 kHz.
     void Push(const int16_t* frames, int count) {
         if (!m_active) return;
+        const int queued = QueuedFrames();
+        const int target = m_bufferFrames * 2;
+        double correction = 1.0;
+        if (queued > target + m_bufferFrames) correction = 1.01;
+        else if (queued < target - m_bufferFrames) correction = 0.99;
+        m_resampler.SetCorrection(correction);
         m_scratch.clear();
         m_resampler.Push(frames, count, m_scratch);
         for (size_t i = 0; i + 1 < m_scratch.size(); i += 2) {
             RingPush(m_scratch[i], m_scratch[i + 1]);
         }
         Pump();
+    }
+
+    int QueuedFrames() const {
+        int queued = m_ringCount;
+        for (int i = 0; i < kBuffers; ++i) {
+            if (!(m_headers[i].dwFlags & WHDR_DONE)) queued += m_bufferFrames;
+        }
+        return queued;
     }
 
     void Pump() {

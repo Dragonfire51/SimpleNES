@@ -43,7 +43,10 @@ public:
     int32_t multiplyResult = 0;
     uint16_t bgH[4] = {};
     uint16_t bgV[4] = {};
-    uint8_t scrollLatch[8] = {};
+    // Hardware shares two latches across every BG scroll register: each write
+    // completes the previous byte, and games (and HDMA) rely on that.
+    uint8_t bgofsPPU1 = 0;
+    uint8_t bgofsPPU2 = 0;
     uint8_t m7byte = 0;  // shared latch: each M7 write takes the previous byte as low
     uint64_t frames = 0;
 
@@ -68,7 +71,7 @@ public:
         multiplyResult = 0;
         std::memset(bgH, 0, sizeof(bgH));
         std::memset(bgV, 0, sizeof(bgV));
-        std::memset(scrollLatch, 0, sizeof(scrollLatch));
+        bgofsPPU1 = bgofsPPU2 = 0;
         latchedH = latchedV = 0;
         frames = 0;
     }
@@ -171,22 +174,14 @@ public:
                 break;
             case 0x0D: case 0x0F: case 0x11: case 0x13: {  // BG1-4 HOFS
                 const int layer = (offset - 0x0D) / 2;
-                if (!scrollLatch[layer]) {
-                    bgH[layer] = uint16_t((bgH[layer] & 0x300) | value);
-                } else {
-                    bgH[layer] = uint16_t((bgH[layer] & 0xFF) | ((value & 0x03) << 8));
-                }
-                scrollLatch[layer] ^= 1;
+                bgH[layer] = uint16_t((value << 8) | (bgofsPPU1 & ~7) | (bgofsPPU2 & 7));
+                bgofsPPU1 = bgofsPPU2 = value;
                 break;
             }
             case 0x0E: case 0x10: case 0x12: case 0x14: {  // BG1-4 VOFS
                 const int layer = (offset - 0x0E) / 2;
-                if (!scrollLatch[4 + layer]) {
-                    bgV[layer] = uint16_t((bgV[layer] & 0x300) | value);
-                } else {
-                    bgV[layer] = uint16_t((bgV[layer] & 0xFF) | ((value & 0x03) << 8));
-                }
-                scrollLatch[4 + layer] ^= 1;
+                bgV[layer] = uint16_t((value << 8) | bgofsPPU1);
+                bgofsPPU1 = value;
                 break;
             }
             case 0x1B: WriteM7(m7a, value); needMultiply = true; break;
@@ -251,30 +246,40 @@ public:
         if (ForcedBlank()) return;
         bool opaque[kWidth] = {};
         const int mode = BgMode();
+        // The PPU composites in a fixed order, not by drawing BG planes in
+        // numeric order. Draw back-to-front with each plane's tile-priority
+        // bit so a low-priority sprite can sit behind a high-priority BG tile.
+        auto bg = [&](int layer, int bpp, int prio) {
+            RenderBg(out, layer, bpp, y, opaque, prio);
+        };
+        auto spr = [&](int prio) { RenderSprites(out, y, opaque, prio); };
         if (mode == 0) {
-            for (int layer = 0; layer < 4; ++layer) RenderBg(out, layer, 2, y, opaque);
+            bg(3, 2, 0); bg(2, 2, 0); spr(0); bg(3, 2, 1); bg(2, 2, 1); spr(1);
+            bg(1, 2, 0); bg(0, 2, 0); spr(2); bg(1, 2, 1); bg(0, 2, 1); spr(3);
+        } else if (mode == 1) {
+            bg(2, 2, 0); spr(0);
+            if ((regs[0x05] & 0x08) == 0) bg(2, 2, 1);
+            spr(1); bg(1, 4, 0); bg(0, 4, 0); spr(2);
+            bg(1, 4, 1); bg(0, 4, 1); spr(3);
+            if (regs[0x05] & 0x08) bg(2, 2, 1);
         } else if (mode == 2) {
-            RenderBg(out, 0, 4, y, opaque);
-            RenderBg(out, 1, 4, y, opaque);
+            bg(1, 4, 0); spr(0); bg(0, 4, 0); spr(1);
+            bg(1, 4, 1); spr(2); bg(0, 4, 1); spr(3);
         } else if (mode == 3) {
-            RenderBg(out, 0, 8, y, opaque);
-            RenderBg(out, 1, 4, y, opaque);
+            bg(1, 4, 0); spr(0); bg(0, 8, 0); spr(1);
+            bg(1, 4, 1); spr(2); bg(0, 8, 1); spr(3);
         } else if (mode == 4) {
-            RenderBg(out, 0, 8, y, opaque);
-            RenderBg(out, 1, 2, y, opaque);
+            bg(1, 2, 0); spr(0); bg(0, 8, 0); spr(1);
+            bg(1, 2, 1); spr(2); bg(0, 8, 1); spr(3);
         } else if (mode == 5) {
-            RenderBg(out, 0, 4, y, opaque);
-            RenderBg(out, 1, 2, y, opaque);
+            bg(1, 2, 0); spr(0); bg(0, 4, 0); spr(1);
+            bg(1, 2, 1); spr(2); bg(0, 4, 1); spr(3);
         } else if (mode == 6) {
-            RenderBg(out, 0, 4, y, opaque);
+            spr(0); bg(0, 4, 0); spr(1); spr(2); bg(0, 4, 1); spr(3);
         } else if (mode == 7) {
             RenderMode7(out, y, opaque);
-        } else if (mode == 1) {
-            RenderBg(out, 0, 4, y, opaque);
-            RenderBg(out, 1, 4, y, opaque);
-            RenderBg(out, 2, 2, y, opaque);
+            RenderSprites(out, y, opaque);
         }
-        RenderSprites(out, y, opaque);
         RenderSubscreen(out, opaque, y, backdrop, mode);
     }
 
@@ -288,10 +293,14 @@ public:
         const int height = (sizeBits & 2) ? 64 : 32;
         int tileX = px / tileSize;
         int tileY = py / tileSize;
-        const int screenX = (width == 64 && tileX >= 32) ? 1 : 0;
-        const int screenY = (height == 64 && tileY >= 32) ? 1 : 0;
-        tileX &= 31;
-        tileY &= 31;
+        // Scroll counters can be 16-bit after shared-latch writes; reduce them
+        // to the tilemap before deciding which of the four screens is used.
+        const int mapX = width == 64 ? (tileX & 63) : (tileX & 31);
+        const int mapY = height == 64 ? (tileY & 63) : (tileY & 31);
+        const int screenX = mapX >= 32 ? 1 : 0;
+        const int screenY = mapY >= 32 ? 1 : 0;
+        tileX = mapX & 31;
+        tileY = mapY & 31;
         uint32_t address = mapBase + uint32_t(screenX) * 0x400;
         if (screenY) address += uint32_t(width == 64 ? 0x800 : 0x400);
         address += uint32_t(tileY) * 32 + uint32_t(tileX);
@@ -304,7 +313,8 @@ private:
         {16, 16, 64, 64}, {32, 32, 64, 64}, {16, 32, 32, 64}, {16, 32, 32, 64},
     };
 
-    void RenderSprites(uint32_t* out, int onlyY = -1, bool* opaque = nullptr) {
+    void RenderSprites(uint32_t* out, int onlyY = -1, bool* opaque = nullptr,
+                       int onlyPriority = -1) {
         if (!(regs[0x2C] & 0x10)) return;  // $212C bit 4: OBJ enabled
         const uint8_t objsel = regs[0x01];
         const int sizeCode = (objsel >> 5) & 0x07;
@@ -315,6 +325,8 @@ private:
         for (int i = 127; i >= 0; --i) {
             const uint8_t base = uint8_t(i * 4);
             const uint8_t attr = oam[base + 3];
+            const int priority = (attr >> 4) & 0x03;
+            if (onlyPriority >= 0 && priority != onlyPriority) continue;
             const uint8_t high = oam[0x200 + (i >> 2)];
             const int shift = (i & 3) * 2;
             const int xHigh = ((high >> shift) & 1) << 8;
@@ -542,32 +554,37 @@ private:
         }
     }
 
-    void RenderBg(uint32_t* out, int layer, int bpp, int onlyY = -1, bool* opaque = nullptr) {
+    void RenderBg(uint32_t* out, int layer, int bpp, int onlyY = -1, bool* opaque = nullptr,
+                  int onlyPriority = -1) {
         if (!BgEnabled(layer)) return;
         const int firstY = onlyY >= 0 ? onlyY : 0;
         const int lastY = onlyY >= 0 ? onlyY : kHeight - 1;
         for (int y = firstY; y <= lastY; ++y) {
-            RenderBgLine(out + y * kWidth, layer, bpp, y, opaque, false);
+            RenderBgLine(out + y * kWidth, layer, bpp, y, opaque, false, onlyPriority);
         }
     }
 
-    void RenderBgLine(uint32_t* row, int layer, int bpp, int y, bool* opaque, bool sub) {
+    void RenderBgLine(uint32_t* row, int layer, int bpp, int y, bool* opaque, bool sub,
+                      int onlyPriority = -1) {
         const bool charLow = layer < 2;
         const uint8_t charReg = charLow ? 0x0B : 0x0C;
         const int nibble = (layer & 1) ? 4 : 0;
         const uint32_t charBase = uint32_t((regs[charReg] >> nibble) & 0x0F) << 12;
         const int mosaic = ((regs[0x06] >> (layer + 4)) & 1) ? ((regs[0x06] & 0x0F) + 1) : 1;
+        const int tileSize = ((regs[0x05] >> (4 + layer)) & 1) ? 16 : 8;
+        const int scrollH = bgH[layer] & 0x3FF;
+        const int syBase = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) +
+                           (bgV[layer] & 0x3FF);
         for (int x = 0; x < kWidth; ++x) {
-            const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + bgH[layer];
-            const int sy = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) + bgV[layer];
             if (!WindowAllows(layer, x, sub)) continue;
-            const int tileSize = ((regs[0x05] >> (4 + layer)) & 1) ? 16 : 8;
-            const uint16_t entry = TilemapEntry(layer, sx, sy, tileSize);
+            const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + scrollH;
+            const uint16_t entry = TilemapEntry(layer, sx, syBase, tileSize);
+            if (onlyPriority >= 0 && ((entry >> 13) & 1) != onlyPriority) continue;
             const int palette = (entry >> 10) & 0x07;
             const bool flipX = (entry & 0x4000) != 0;
             const bool flipY = (entry & 0x8000) != 0;
             int fineX = sx % tileSize;
-            int fineY = sy % tileSize;
+            int fineY = syBase % tileSize;
             if (flipX) fineX = tileSize - 1 - fineX;
             if (flipY) fineY = tileSize - 1 - fineY;
             int tile = entry & 0x03FF;
