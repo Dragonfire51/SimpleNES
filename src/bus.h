@@ -67,14 +67,12 @@ public:
             m_openBus = value;
             return;
         }
-        {
+        if (IsApuAddress(address)) {
             const uint16_t f = static_cast<uint16_t>(address);
-            if (f >= 0x2140 && f <= 0x217F) {
-                ++m_apuWriteCount[f & 3];
-                if (m_apu) m_apu->WritePort(int(f & 3), value);
-                if (m_onApuWrite) m_onApuWrite(int(f & 3), value);
-                return;
-            }
+            ++m_apuWriteCount[f & 3];
+            if (m_apu) m_apu->WritePort(int(f & 3), value);
+            if (m_onApuWrite) m_onApuWrite(int(f & 3), value);
+            return;
         }
         m_openBus = value;
         address &= 0xFFFFFF;
@@ -233,6 +231,13 @@ private:
     // high byte ($4219) and A,X,L,R in the low byte ($4218).
     uint16_t m_buttons = 0;
     mutable int m_padIndex = 0;
+
+    static bool IsApuAddress(uint32_t address) {
+        const uint8_t bank = static_cast<uint8_t>(address >> 16);
+        const uint16_t offset = static_cast<uint16_t>(address);
+        const bool ioBank = bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF);
+        return ioBank && offset >= 0x2140 && offset <= 0x217F;
+    }
 
     bool IsSa1CpuAddress(uint32_t address) const {
         const uint8_t bank = static_cast<uint8_t>(address >> 16);

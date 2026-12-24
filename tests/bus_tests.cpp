@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "apu.h"
 #include "bus.h"
 #include "ppu.h"
 
@@ -32,6 +33,20 @@ void TestAutoJoypadRegisters() {
     bus.SetButtons(0x0080 | 0x0010 | 0x0800 | 0x0100);  // A, R, Up, Right
     CHECK_EQ(bus.Peek(0x4218), 0x90);
     CHECK_EQ(bus.Peek(0x4219), 0x09);
+}
+
+void TestApuOnlyInIoBanks() {
+    Bus bus;
+    Apu apu;
+    bus.SetApu(&apu);
+    bus.Write(0x7E2140, 0x42);  // WRAM, not the APU port
+    CHECK_EQ(apu.spc.cpuToApu[0], 0x00);
+    CHECK_EQ(bus.Peek(0x7E2140), 0x42);
+    bus.Write(0x002140, 0x55);
+    CHECK_EQ(apu.spc.cpuToApu[0], 0x55);
+    CHECK_EQ(bus.Peek(0x7E2140), 0x42);
+    bus.Write(0x802140, 0x66);
+    CHECK_EQ(apu.spc.cpuToApu[0], 0x66);
 }
 
 void TestPpuCounterRead() {
@@ -81,6 +96,7 @@ void TestSerialJoypad() {
 
 int main() {
     TestAutoJoypadRegisters();
+    TestApuOnlyInIoBanks();
     TestPpuCounterRead();
     TestLoRomBanksAbove2Mb();
     TestIrqFlagLatchesAfterDisable();

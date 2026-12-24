@@ -231,6 +231,13 @@ arranca, muestra su logo y ejecuta el código de arranque del SA-1; el
 intercambio de comandos con el S-CPU queda pendiente. También corrige `JMP` y
 `JSR` absolutos para que usen el banco de programa y no el de datos.
 
+**0.6.18** corrige el acceso a los puertos del APU: la comprobación miraba sólo
+los 16 bits bajos, así que escribir en `$7E:2140-$7E:217F` (WRAM) se confundía
+con los puertos `$2140-$217F`. La subida del driver de sonido de Super Mario RPG
+usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
+esperando para siempre en su handshake de NMI. Ahora la espera termina y el
+juego sigue su secuencia de arranque.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
