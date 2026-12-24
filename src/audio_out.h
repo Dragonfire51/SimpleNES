@@ -31,7 +31,7 @@ public:
     // faster when the card is behind, slower when it is starving. Keeps latency
     // bounded without an audio thread or a pitch jump.
     void SetCorrection(double factor) {
-        m_correction = std::clamp(factor, 0.97, 1.03);
+        m_correction = std::clamp(factor, 0.95, 1.05);
         m_step = (32000.0 / double(m_outputRate)) * m_correction;
     }
 
@@ -100,7 +100,9 @@ public:
             return false;
         }
         m_rate = sampleRate;
-        m_bufferFrames = std::clamp(sampleRate / 100, 256, kMaxBufferFrames);
+        // Six milliseconds per buffer is enough for the pump thread to refill
+        // without adding the 60 ms of delay the old 10 ms buffers caused.
+        m_bufferFrames = std::clamp(sampleRate / 160, 128, kMaxBufferFrames);
         m_resampler.Reset(sampleRate);
         m_resampler.SetVolume(m_volume);
         m_ringRead = m_ringWrite = m_ringCount = 0;
@@ -159,11 +161,12 @@ public:
     void Push(const int16_t* frames, int count) {
         if (!m_active) return;
         const int queued = QueuedFrames();
-        const int target = m_bufferFrames * 3;
-        double correction = 1.0;
-        if (queued > target + m_bufferFrames) correction = 1.01;
-        else if (queued < target - m_bufferFrames) correction = 0.99;
-        m_resampler.SetCorrection(correction);
+        // Follow the queue continuously instead of flipping between two
+        // one-percent steps. A game running at 59 fps needs about 1.8 % of
+        // correction; the old limit left the audio drifting against the video.
+        const double target = double(m_bufferFrames) * 2.0;
+        const double error = (double(queued) - target) / double(m_bufferFrames);
+        m_resampler.SetCorrection(1.0 + std::clamp(error * 0.02, -0.05, 0.05));
         m_scratch.clear();
         m_resampler.Push(frames, count, m_scratch);
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -258,6 +261,7 @@ public:
 
 private:
     static DWORD WINAPI ThreadProc(LPVOID param) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         AudioOut* self = static_cast<AudioOut*>(param);
         while (self->m_threadRun) {
             self->Pump();
@@ -278,7 +282,7 @@ private:
         }
     }
 
-    static constexpr int kBuffers = 6;
+    static constexpr int kBuffers = 4;
     static constexpr int kMaxBufferFrames = 2048;
     mutable std::mutex m_mutex;
     std::atomic<bool> m_active{false};

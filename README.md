@@ -1,6 +1,6 @@
 # SimpleNES
 
-**Version 0.6.12 "Translate"**
+**Version 0.6.13 "Latency"**
 
 A SNES emulator for Win32 in C++17 with no external dependencies: only the
 Windows API and OpenGL 1.1. The 65816, PPU, SPC700 and DSP run real cartridges;
