@@ -53,6 +53,21 @@ void TestLoRomBanksAbove2Mb() {
     CHECK_EQ(bus.Peek(0xCFFFFF), 0xA5);
 }
 
+void TestIrqFlagLatchesAfterDisable() {
+    Bus bus;
+    bus.Write(0x4200, 0x20);
+    bus.Write(0x4209, 0xD8);
+    bus.Write(0x420A, 0x00);
+    bus.SetHvCounters(0, 0xD8);
+    bus.CheckIrq();
+    CHECK_EQ(bus.IrqAsserted(), 1);
+    bus.Write(0x4200, 0x11);
+    CHECK_EQ(bus.IrqAsserted(), 1);
+    const unsigned timeup = bus.Peek(0x4211);
+    CHECK_EQ(timeup & 0x80, 0x80);
+    CHECK_EQ(bus.IrqAsserted(), 0);
+}
+
 void TestSerialJoypad() {
     Bus bus;
     bus.SetButtons(0x0080 | 0x0010 | 0x0800 | 0x0100);  // A, R, Up, Right
@@ -68,6 +83,7 @@ int main() {
     TestAutoJoypadRegisters();
     TestPpuCounterRead();
     TestLoRomBanksAbove2Mb();
+    TestIrqFlagLatchesAfterDisable();
     TestSerialJoypad();
     if (g_failures) {
         std::printf("%d checks, %d failures\n", g_checks, g_failures);

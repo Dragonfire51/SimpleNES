@@ -192,7 +192,8 @@ public:
             }
             case Mode::Ind: {
                 const uint16_t pointer = Fetch16(bus);
-                ea = Read16(bus, pointer);
+                // JMP (abs) reads its pointer from the program bank, not DB.
+                ea = Read16(bus, (uint32_t(PB) << 16) | pointer);
                 break;
             }
             case Mode::IndX: {

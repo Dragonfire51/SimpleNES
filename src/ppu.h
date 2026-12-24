@@ -366,7 +366,7 @@ private:
             const int spriteH = kSpriteSizes[sizeCode][big ? 3 : 1];
             const int x0 = int(oam[base]) + xHigh;
             const int y0 = oam[base + 1] + 1;
-            if (x0 >= 256 && x0 < 512 - 256) continue;
+            if (x0 >= 256) continue;
             const int tile = oam[base + 2] | ((attr & 1) << 8);
             const int palette = 128 + ((attr & 0x0E) << 3);
             const bool flipX = (attr & 0x40) != 0;
@@ -378,7 +378,7 @@ private:
                     const int sequence = ty * 16 + tx;
                     const int tileNumber = (tile + sequence) & 0x1FF;
                     const uint32_t address = charBase +
-                        (tileNumber >= 0x100 ? 0x1000u + nameGap : 0u) +
+                        (tileNumber >= 0x100 ? nameGap : 0u) +
                         uint32_t(tileNumber & 0xFF) * 16u;
                     for (int py = 0; py < 8; ++py) {
                         for (int px = 0; px < 8; ++px) {

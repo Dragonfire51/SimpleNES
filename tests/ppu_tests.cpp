@@ -145,6 +145,24 @@ void TestSpriteSizeBit() {
     CHECK_EQ(pixels[15 * 256 + 15], 0x000000u);
 }
 
+void TestSpriteHighTilePage() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 128 + 1, 0x001F);
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x2101, 0x08);  // OBSEL name select 1: tiles $100-$1FF at +$1000
+    ppu.Write(0x212C, 0x10);
+    ppu.Write(0x2100, 0x0F);
+    ppu.oam[0] = 0;
+    ppu.oam[1] = 0;
+    ppu.oam[2] = 0x00;        // tile low byte
+    ppu.oam[3] = 0x01;        // tile bit 8, palette 0
+    ppu.vram[0x1000] = 0x0080;  // tile $100, pixel 0, colour 1
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
+}
+
 void TestMode0Render() {
     Ppu ppu;
     ppu.Reset();
@@ -159,7 +177,7 @@ void TestMode0Render() {
     for (int row = 0; row < 8; ++row) ppu.vram[row] = 0x00FF;  // tile 0: plane 0 all set
     ppu.vram[0x0400] = 0x0000;
     const auto pixels = Frame(ppu);
-    CHECK_EQ(pixels[0], 0xFF0000u);
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
 
     // Palette 1, colour 3 -> CGRAM index 7.
     ppu.vram[8] = 0xC0C0;      // tile 1, planes 0 and 1: leftmost two pixels
@@ -363,7 +381,7 @@ void TestMode1BgPriority() {
 
     ppu.Write(0x2105, 0x01);    // mode 1, BG3 priority bit clear
     auto pixels = Frame(ppu);
-    CHECK_EQ(pixels[0], 0xFF0000u);  // BG1 low is in front of BG3 high
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);  // BG1 low is in front of BG3 high
 
     ppu.Write(0x2105, 0x09);    // mode 1, BG3 priority bit set
     pixels = Frame(ppu);
@@ -386,7 +404,7 @@ void TestWindowLayer2UsesWindow1() {
     ppu.Write(0x2123, 0x30);  // W12SEL: BG2 window 1 enabled, inverted
     ppu.Write(0x212E, 0x02);  // TMW: BG2 masked
     const auto pixels = Frame(ppu);
-    CHECK_EQ(pixels[0], 0xFF0000u);
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
     CHECK_EQ(pixels[10], 0x00FF00u);
 }
 
@@ -420,7 +438,7 @@ void TestWindowMask() {
     ppu.Write(0x2123, 0x03); // W12SEL: BG1 window 1 enabled, inverted
     ppu.Write(0x212E, 0x01); // TMW: BG1 masked
     const auto pixels = Frame(ppu);
-    CHECK_EQ(pixels[0], 0xFF0000u);   // outside the window: backdrop (red)
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);   // outside the window: backdrop (red)
     CHECK_EQ(pixels[10], 0x00FF00u);  // inside: green
 }
 }  // namespace
@@ -434,6 +452,7 @@ int main() {
     TestBgScrollLatchIsShared();
     TestTilemapEntry();
     TestSpriteSizeBit();
+    TestSpriteHighTilePage();
     TestMode0Render();
     TestTransparencyAndBlank();
     TestFlipX();
