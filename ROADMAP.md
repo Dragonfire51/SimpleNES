@@ -209,6 +209,13 @@ basura en VRAM. También arrastra el exceso de ciclos de cada instrucción a la
 siguiente línea de CPU, así que el APU deja de generar un 0.6% de muestras de
 más y la música no se desfasa del vídeo.
 
+**0.6.15** corrige `JMP (abs)` para que lea el puntero del banco de programa
+y no del banco de datos, y mantiene latido el flag TIMEUP de IRQ aunque se
+desactiven las interrupciones en `$4200` (sólo `$4211` lo limpia). Final Fantasy
+Mystic Quest pasa del cuelgue en `$B866` a su parada conocida en `$8254`. Las
+baldosas de sprite `$100-$1FF` usan la página de OBSEL en vez de un `$1000`
+extra, que partía los sprites grandes.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

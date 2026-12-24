@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.14"
-#define EMU_CODENAME "Banks"
+#define EMU_VERSION "0.6.15"
+#define EMU_CODENAME "Indirect"
 
 namespace version {
 
@@ -15,6 +15,9 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.15", "JMP (abs) reads its pointer from the program bank instead of the data bank, matching the 65816."},
+    {"0.6.15", "Sprite tiles $100-$1FF now use OBSEL's name-select page; the old extra $1000 offset pulled the wrong tiles and split large sprites."},
+    {"0.6.15", "The TIMEUP IRQ flag stays latched after $4200 disables interrupts and is cleared only by reading $4211. Final Fantasy Mystic Quest gets past its $B866 WAI to its $8254 stall instead of hanging."},
     {"0.6.14", "LoROM now uses all seven bank bits. 2.5 MB carts such as Super Famista 5 had every bank above $BF mirrored into the first 2 MB, which loaded garbage into VRAM and covered the screen with stripes."},
     {"0.6.14", "CPU scanline slices carry instruction overshoot into the next slice, so each frame runs its nominal 59,561 cycles. The APU no longer makes about 0.6% extra samples and the music stops drifting against the video."},
     {"0.6.13", "Audio buffers are six milliseconds each with four slots, cutting output latency from about 60 ms to about 25 ms so effects stay closer to the action."},

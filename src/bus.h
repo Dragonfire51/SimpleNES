@@ -177,8 +177,10 @@ public:
         }
     }
     bool IrqAsserted() const {
-        const uint8_t enable = IoByte(0x4200);
-        return m_irqFlag && (enable & 0x60) != 0;
+        // The TIMEUP flag latches until $4211 is read. Clearing the enable
+        // bits in $4200 must not drop the line: Final Fantasy Mystic Quest
+        // clears them and then executes WAI while the old IRQ is pending.
+        return m_irqFlag;
     }
     bool IrqFlag() const { return m_irqFlag; }
     void ClearIrq() { m_irqFlag = false; }
@@ -361,7 +363,6 @@ private:
             m_mulDivResult = value ? uint16_t(m_divDividend % value) : m_divDividend;
         }
         m_io[address & (kIoWindow - 1)] = value;
-        if (io == 0x4200 && (value & 0x60) == 0) m_irqFlag = false;
         ++m_ioWrites;
         if (m_onIoWrite) m_onIoWrite(address, value);
     }
