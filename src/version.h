@@ -20,6 +20,7 @@ inline constexpr ChangelogEntry kChangelog[] = {
     {"0.6.9", "BG scroll is reduced to its 10-bit range and 64x64 maps wrap before choosing a screen, so Super Mario World's world map keeps its terrain instead of showing stars and torn tiles."},
     {"0.6.9", "A zero DMA length transfers 64 KiB, as on hardware, so level loads that clear VRAM by writing $00 reach every word."},
     {"0.6.9", "Audio output watches the queued waveOut frames and nudges the resampler by one percent to keep latency bounded and avoid dropouts as the sound-card clock drifts."},
+    {"0.6.9", "The BG renderer caches each tilemap entry for its eight-pixel run and hoists the per-line invariants, reducing per-frame renderer work without changing the image."},
     {"0.6.8", "The cartridge banner hides after 2.5 seconds instead of covering the top of the game for the whole session."},
     {"0.6.8", "The CPU/PPU diagnostic strip is hidden by default; F12 toggles it from the Emulation menu."},
     {"0.6.8", "Fixed-colour halving now averages the main and fixed colours, matching the PPU, instead of halving only the main colour."},

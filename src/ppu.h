@@ -575,22 +575,29 @@ private:
         const int scrollH = bgH[layer] & 0x3FF;
         const int syBase = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) +
                            (bgV[layer] & 0x3FF);
+        const int tileY = syBase / tileSize;
+        int fineY = syBase - tileY * tileSize;
+        int cachedTileX = -1;
+        uint16_t entry = 0;
         for (int x = 0; x < kWidth; ++x) {
             if (!WindowAllows(layer, x, sub)) continue;
             const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + scrollH;
-            const uint16_t entry = TilemapEntry(layer, sx, syBase, tileSize);
+            const int tileX = sx / tileSize;
+            if (tileX != cachedTileX) {
+                entry = TilemapEntry(layer, sx, syBase, tileSize);
+                cachedTileX = tileX;
+            }
             if (onlyPriority >= 0 && ((entry >> 13) & 1) != onlyPriority) continue;
             const int palette = (entry >> 10) & 0x07;
             const bool flipX = (entry & 0x4000) != 0;
             const bool flipY = (entry & 0x8000) != 0;
-            int fineX = sx % tileSize;
-            int fineY = syBase % tileSize;
+            int fineX = sx - tileX * tileSize;
+            int fineYFlip = flipY ? tileSize - 1 - fineY : fineY;
             if (flipX) fineX = tileSize - 1 - fineX;
-            if (flipY) fineY = tileSize - 1 - fineY;
             int tile = entry & 0x03FF;
-            if (tileSize == 16) tile = (tile + (fineY >> 3) * 16 + (fineX >> 3)) & 0x03FF;
+            if (tileSize == 16) tile = (tile + (fineYFlip >> 3) * 16 + (fineX >> 3)) & 0x03FF;
             const int px = fineX & 7;
-            const int py = fineY & 7;
+            const int py = fineYFlip & 7;
             const uint32_t tileAddress = charBase + uint32_t(tile) * uint32_t(bpp * 4);
             int color = 0;
             if (bpp == 2) {
