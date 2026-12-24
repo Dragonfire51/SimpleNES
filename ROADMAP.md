@@ -186,6 +186,11 @@ bytes en el mismo registro B, y los modos 3, 5 y 7 usan su secuencia real. Las
 tablas de scroll y color por línea dejan de derramarse al registro vecino, que
 rompía el fondo de E.V.O. y los efectos raster de otros juegos.
 
+**0.6.11** estabiliza el audio y el ritmo: seis buffers de waveOut con cebado
+inicial, relleno de silencio sólo si la tarjeta se queda sin nada, y un lazo que
+recupera como mucho dos frames en vez de tirar todo el atraso. Tab se consulta
+con `GetAsyncKeyState` para que un key-up perdido no deje el avance rápido fijo.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

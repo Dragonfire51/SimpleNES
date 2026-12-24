@@ -113,6 +113,7 @@ public:
             header.dwFlags |= WHDR_DONE;  // Pump fills every buffer before its first write.
         }
         m_active = true;
+        Prime(2);
         Pump();
         return true;
     }
@@ -147,7 +148,7 @@ public:
     void Push(const int16_t* frames, int count) {
         if (!m_active) return;
         const int queued = QueuedFrames();
-        const int target = m_bufferFrames * 2;
+        const int target = m_bufferFrames * 3;
         double correction = 1.0;
         if (queued > target + m_bufferFrames) correction = 1.01;
         else if (queued < target - m_bufferFrames) correction = 0.99;
@@ -170,8 +171,43 @@ public:
 
     void Pump() {
         if (!m_active || !m_handle) return;
-        // Queue only full buffers. Padding a short ring with zeroes every frame
-        // inserts a gap into every buffer, which is heard as a periodic buzz.
+        bool queued = false;
+        for (int i = 0; i < kBuffers; ++i) {
+            if (!(m_headers[i].dwFlags & WHDR_DONE)) {
+                queued = true;
+                break;
+            }
+        }
+        // If the card has nothing left, send the partial ring padded with
+        // silence. Waiting for a full buffer would leave a hole until the next
+        // emulated frame, which is the audible stutter.
+        if (!queued && m_ringCount > 0) {
+            int slot = -1;
+            for (int i = 0; i < kBuffers; ++i) {
+                if (m_headers[i].dwFlags & WHDR_DONE) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot < 0) return;
+            WAVEHDR& header = m_headers[slot];
+            int16_t* dst = m_data[slot];
+            int filled = 0;
+            while (filled < m_bufferFrames && m_ringCount > 0) {
+                int16_t left = 0, right = 0;
+                RingPop(left, right);
+                dst[filled * 2] = left;
+                dst[filled * 2 + 1] = right;
+                ++filled;
+            }
+            std::memset(dst + filled * 2, 0, size_t(m_bufferFrames - filled) * 4);
+            header.dwBufferLength = DWORD(m_bufferFrames * 4);
+            header.dwFlags &= ~DWORD(WHDR_DONE);
+            if (waveOutWrite(m_handle, &header, sizeof header) != MMSYSERR_NOERROR) {
+                header.dwFlags |= WHDR_DONE;
+            }
+            return;
+        }
         while (m_ringCount >= m_bufferFrames) {
             int slot = -1;
             for (int i = 0; i < kBuffers; ++i) {
@@ -199,7 +235,19 @@ public:
     }
 
 private:
-    static constexpr int kBuffers = 3;
+    void Prime(int count) {
+        for (int i = 0; i < count && i < kBuffers; ++i) {
+            WAVEHDR& header = m_headers[i];
+            std::memset(m_data[i], 0, size_t(m_bufferFrames) * 4);
+            header.dwBufferLength = DWORD(m_bufferFrames * 4);
+            header.dwFlags &= ~DWORD(WHDR_DONE);
+            if (waveOutWrite(m_handle, &header, sizeof header) != MMSYSERR_NOERROR) {
+                header.dwFlags |= WHDR_DONE;
+            }
+        }
+    }
+
+    static constexpr int kBuffers = 6;
     static constexpr int kMaxBufferFrames = 2048;
     static constexpr int kRingFrames = 32768;
 
