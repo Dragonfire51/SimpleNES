@@ -67,6 +67,23 @@ void TestWordIncrement() {
     CHECK_EQ(ppu.vramAddress, 0x1202);
 }
 
+void TestVmainTilemapTranslation() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2115, 0x84);  // word access + 32x32 tilemap translation
+    ppu.Write(0x2116, 0x00);
+    ppu.Write(0x2117, 0x00);
+    for (int i = 0; i < 3; ++i) {
+        ppu.Write(0x2118, uint8_t(0x10 + i));
+        ppu.Write(0x2119, 0x00);
+    }
+    CHECK_EQ(ppu.vram[0], 0x0010);
+    CHECK_EQ(ppu.vram[8], 0x0011);
+    CHECK_EQ(ppu.vram[16], 0x0012);
+    CHECK_EQ(ppu.vram[1], 0x0000);
+    CHECK_EQ(ppu.vramAddress, 3);
+}
+
 void TestBgScrollLatches() {
     Ppu ppu;
     ppu.Reset();
@@ -412,6 +429,7 @@ int main() {
     TestCgramColor();
     TestVramAddressing();
     TestWordIncrement();
+    TestVmainTilemapTranslation();
     TestBgScrollLatches();
     TestBgScrollLatchIsShared();
     TestTilemapEntry();

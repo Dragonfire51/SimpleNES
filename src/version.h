@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.11"
-#define EMU_CODENAME "Sync"
+#define EMU_VERSION "0.6.12"
+#define EMU_CODENAME "Translate"
 
 namespace version {
 
@@ -15,6 +15,8 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.12", "A dedicated audio thread keeps the waveOut queue filled, so painting the window or a slow emulated frame no longer drains the buffers and cuts the music."},
+    {"0.6.12", "VMAIN's 32x32, 64x32 and 32x64 tilemap translation is applied to VRAM writes, so games that upload name tables through $2115 (including Super Famista 5) no longer point the BG at tile data."},
     {"0.6.11", "Audio keeps six waveOut buffers, primes two with silence at start and only pads a partial buffer when the card is idle, so scheduler jitter no longer leaves audible gaps."},
     {"0.6.11", "Frame pacing catches up at most two frames and keeps one frame of backlog instead of dropping the whole remainder; Tab is polled so a lost key-up cannot leave fast-forward stuck."},
     {"0.6.10", "HDMA transfer modes 2 and 6 send both bytes to the same B-bus register, and modes 3, 5 and 7 use their real byte patterns, so per-line scroll and colour tables no longer spill into the neighbouring register."},
