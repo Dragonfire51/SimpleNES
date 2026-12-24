@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.13"
-#define EMU_CODENAME "Latency"
+#define EMU_VERSION "0.6.14"
+#define EMU_CODENAME "Banks"
 
 namespace version {
 
@@ -15,6 +15,8 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.14", "LoROM now uses all seven bank bits. 2.5 MB carts such as Super Famista 5 had every bank above $BF mirrored into the first 2 MB, which loaded garbage into VRAM and covered the screen with stripes."},
+    {"0.6.14", "CPU scanline slices carry instruction overshoot into the next slice, so each frame runs its nominal 59,561 cycles. The APU no longer makes about 0.6% extra samples and the music stops drifting against the video."},
     {"0.6.13", "Audio buffers are six milliseconds each with four slots, cutting output latency from about 60 ms to about 25 ms so effects stay closer to the action."},
     {"0.6.13", "The resampler follows the queue continuously and can correct up to five percent, so a game running at 59 fps no longer drifts against the music; the old two-step one-percent correction could not follow it."},
     {"0.6.12", "A dedicated audio thread keeps the waveOut queue filled, so painting the window or a slow emulated frame no longer drains the buffers and cuts the music."},
