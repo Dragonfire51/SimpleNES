@@ -119,12 +119,13 @@ public:
             }
             case Mode::Idp: {
                 const uint8_t offset = Fetch8(bus);
-                ea = ReadDp16At(bus, uint16_t(D + offset));
+                ea = (uint32_t(DB) << 16) | ReadDp16At(bus, uint16_t(D + offset));
                 if (D & 0xFF) ++cycles;
                 break;
             }
             case Mode::IdpX: {
-                ea = ReadDp16At(bus, DpIndexedAddress(Fetch8(bus), X));
+                ea = (uint32_t(DB) << 16) |
+                     ReadDp16At(bus, DpIndexedAddress(Fetch8(bus), X));
                 if (D & 0xFF) ++cycles;
                 break;
             }
