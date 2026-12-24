@@ -167,7 +167,7 @@ public:
             if (offset >= 0x2200 && offset <= 0x23FF) { WriteIoCpu(address, value); return; }
             if (offset >= 0x3000 && offset <= 0x37FF) {
                 const uint32_t i = (offset - 0x3000) & 0x7FF;
-                if (m_ciwp & (1u << ((i >> 8) & 7))) m_iram[i] = value;
+                if (m_siwp & (1u << ((i >> 8) & 7))) m_iram[i] = value;
                 return;
             }
             if (offset >= 0x6000 && offset <= 0x7FFF) {
@@ -197,13 +197,11 @@ public:
         if (bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF)) {
             if (offset <= 0x07FF) return m_iram[offset];
             if (offset >= 0x2200 && offset <= 0x23FF) return ReadIoSa1(address);
-            if (offset >= 0x4200 && offset <= 0x43FF) return m_bus.IoRead(address);
             if (offset >= 0x3000 && offset <= 0x37FF) return m_iram[(offset - 0x3000) & 0x7FF];
             if (offset >= 0x6000 && offset <= 0x7FFF) return ReadBwramSa1(offset);
             if (offset >= 0x8000) return RomReadSa1(address);
             return 0xFF;
         }
-        if (bank == 0x7E || bank == 0x7F) return m_bus.WramRead(address);
         if (bank >= 0x40 && bank <= 0x5F) return ReadBwramSa1(address);
         if (bank >= 0x60 && bank <= 0x6F) return ReadBwramSa1(address);
         if (bank >= 0xC0) return RomReadSa1(address);
@@ -215,20 +213,18 @@ public:
         const uint16_t offset = uint16_t(address);
         if (bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF)) {
             if (offset <= 0x07FF) {
-                if (m_siwp & (1u << ((offset >> 8) & 7))) m_iram[offset] = value;
+                if (m_ciwp & (1u << ((offset >> 8) & 7))) m_iram[offset] = value;
                 return;
             }
             if (offset >= 0x2200 && offset <= 0x23FF) { WriteIoSa1(address, value); return; }
-            if (offset >= 0x4200 && offset <= 0x43FF) { m_bus.IoWrite(address, value); return; }
             if (offset >= 0x3000 && offset <= 0x37FF) {
                 const uint32_t i = (offset - 0x3000) & 0x7FF;
-                if (m_siwp & (1u << ((i >> 8) & 7))) m_iram[i] = value;
+                if (m_ciwp & (1u << ((i >> 8) & 7))) m_iram[i] = value;
                 return;
             }
             if (offset >= 0x6000 && offset <= 0x7FFF) { WriteBwramSa1(offset, value); return; }
             return;
         }
-        if (bank == 0x7E || bank == 0x7F) { m_bus.WramWrite(address, value); return; }
         if (bank >= 0x40 && bank <= 0x5F) { WriteBwramSa1(address, value); return; }
         if (bank >= 0x60 && bank <= 0x6F) { WriteBwramSa1(address, value); return; }
     }
@@ -555,7 +551,6 @@ private:
             case 0x2226: m_swen = (value & 0x80) != 0; return;
             case 0x2228: m_bwp = value & 0x0F; return;
             case 0x2229: m_siwp = value; return;
-            case 0x222A: m_ciwp = value; return;
             case 0x2231: case 0x2232: case 0x2233: case 0x2234:
             case 0x2235: case 0x2236: case 0x2237:
                 WriteIOShared(address, value);
