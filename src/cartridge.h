@@ -13,7 +13,7 @@
 class Cartridge {
 public:
     static constexpr size_t kMaxFileBytes = 32u * 1024u * 1024u;
-    static constexpr size_t kMaxSramBytes = 128u * 1024u;
+    static constexpr size_t kMaxSramBytes = 256u * 1024u;
 
     bool Load(const std::string& path, std::string* error) {
         Reset();
@@ -68,6 +68,7 @@ public:
         m_romSizeKb = 0;
         m_crc32 = 0;
         m_sramBytes = 0;
+        m_hasSa1 = false;
     }
 
     bool IsLoaded() const { return !m_rom.empty(); }
@@ -83,6 +84,7 @@ public:
     std::vector<uint8_t>& Sram() { return m_sram; }
     const std::vector<uint8_t>& Sram() const { return m_sram; }
     bool HasSram() const { return m_sramBytes > 0; }
+    bool HasSa1() const { return m_hasSa1; }
 
     std::string Describe() const {
         if (!IsLoaded()) return "NO ROM";
@@ -104,6 +106,7 @@ private:
     int m_romSizeKb = 0;
     uint32_t m_crc32 = 0;
     size_t m_sramBytes = 0;
+    bool m_hasSa1 = false;
 
     static void SetError(std::string* error, const char* text) {
         if (error) *error = text;
@@ -199,7 +202,11 @@ private:
         const size_t base = hiScore > loScore ? hiRom : loRom;
         const bool hi = base == hiRom;
 
+        const uint8_t mapMode = m_rom[base + 0x15];
+        const uint8_t cartridgeType = m_rom[base + 0x16];
+        m_hasSa1 = mapMode == 0x23 || cartridgeType == 0x34 || cartridgeType == 0x35;
         m_mapping = hi ? "HiROM" : "LoROM";
+        if (m_hasSa1) m_mapping += "+SA1";
         m_romSizeKb = static_cast<int>((m_rom.size() + 1023) / 1024);
 
         std::string title;

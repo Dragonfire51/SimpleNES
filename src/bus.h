@@ -51,6 +51,8 @@ public:
         m_prevHCounter = 0;
         m_vCounter = 0;
         m_nmiLatch = false;
+        m_sa1Irq = false;
+        m_sa1Mode = false;
     }
 
     uint8_t Read(uint32_t address) {
@@ -60,6 +62,11 @@ public:
     }
 
     void Write(uint32_t address, uint8_t value) {
+        if (m_sa1Mode) {
+            if (m_sa1Write) m_sa1Write(address, value);
+            m_openBus = value;
+            return;
+        }
         {
             const uint16_t f = static_cast<uint16_t>(address);
             if (f >= 0x2140 && f <= 0x217F) {
@@ -74,6 +81,10 @@ public:
         const uint8_t bank = static_cast<uint8_t>(address >> 16);
         const uint16_t offset = static_cast<uint16_t>(address);
 
+        if (m_sa1CpuWrite && IsSa1CpuAddress(address)) {
+            m_sa1CpuWrite(address, value);
+            return;
+        }
         if (bank == 0x7E || bank == 0x7F) {
             m_wram[((bank & 1) << 16) | offset] = value;
             return;
@@ -93,6 +104,8 @@ public:
 
     uint8_t Peek(uint32_t address) const {
         address &= 0xFFFFFF;
+        if (m_sa1Mode && m_sa1Read) return m_sa1Read(address);
+        if (m_sa1CpuRead && IsSa1CpuAddress(address)) return m_sa1CpuRead(address);
         const uint8_t bank = static_cast<uint8_t>(address >> 16);
         const uint16_t offset = static_cast<uint16_t>(address);
 
@@ -180,10 +193,13 @@ public:
         // The TIMEUP flag latches until $4211 is read. Clearing the enable
         // bits in $4200 must not drop the line: Final Fantasy Mystic Quest
         // clears them and then executes WAI while the old IRQ is pending.
-        return m_irqFlag;
+        return m_irqFlag || m_sa1Irq;
     }
     bool IrqFlag() const { return m_irqFlag; }
     void ClearIrq() { m_irqFlag = false; }
+    void SetSa1Irq(bool on) { m_sa1Irq = on; }
+    void SetSa1Mode(bool on) { m_sa1Mode = on; }
+    bool Sa1Irq() const { return m_sa1Irq; }
 
 private:
     uint8_t m_wram[kWramBytes];
@@ -211,10 +227,24 @@ private:
     int m_prevHCounter = 0;
     int m_vCounter = 0;
     mutable bool m_nmiLatch = false;
+    mutable bool m_sa1Mode = false;
+    bool m_sa1Irq = false;
     // Auto-joypad 16-bit order: B,Y,Select,Start,Up,Down,Left,Right in the
     // high byte ($4219) and A,X,L,R in the low byte ($4218).
     uint16_t m_buttons = 0;
     mutable int m_padIndex = 0;
+
+    bool IsSa1CpuAddress(uint32_t address) const {
+        const uint8_t bank = static_cast<uint8_t>(address >> 16);
+        const uint16_t offset = static_cast<uint16_t>(address);
+        if (bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF)) {
+            return (offset >= 0x2200 && offset <= 0x23FF) ||
+                   (offset >= 0x3000 && offset <= 0x37FF) ||
+                   offset >= 0x6000;
+        }
+        if (bank >= 0x40 && bank <= 0x5F) return true;
+        return bank >= 0xC0;
+    }
 
     size_t LoRomOffset(uint8_t bank, uint16_t offset) const {
         return (static_cast<size_t>(bank & 0x7F) << 15) | (offset & 0x7FFF);
@@ -369,6 +399,10 @@ private:
 
 public:
     std::function<void(uint32_t, uint8_t)> m_onIoWrite;
+    std::function<uint8_t(uint32_t)> m_sa1Read;
+    std::function<void(uint32_t, uint8_t)> m_sa1Write;
+    std::function<uint8_t(uint32_t)> m_sa1CpuRead;
+    std::function<void(uint32_t, uint8_t)> m_sa1CpuWrite;
     std::function<void(int, uint8_t)> m_onApuRead;
     std::function<void(int, uint8_t)> m_onApuWrite;
     std::function<uint8_t(uint32_t)> m_onIoRead;

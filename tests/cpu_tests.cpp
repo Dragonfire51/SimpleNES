@@ -287,6 +287,28 @@ void TestStack() {
     CHECK_EQ(g.bus.Wram()[0x1FF], 0x77);
 }
 
+
+void TestJumpAndCallUseProgramBank() {
+    Fixture f;
+    f.cpu.PB = 0x80;
+    f.cpu.DB = 0x7E;
+    f.Load({0x20, 0x00, 0x90,  // JSR $9000
+            0xEA});             // NOP
+    f.rom[0x1000] = 0x60;       // RTS at $80:9000 (LoROM bank 80 offset 1000)
+    f.Run(2);
+    CHECK_EQ(f.cpu.PB, 0x80);
+    CHECK_EQ(f.cpu.PC, 0x8003);
+
+    Fixture g;
+    g.cpu.PB = 0x80;
+    g.cpu.DB = 0x7E;
+    g.Load({0x4C, 0x00, 0x90});  // JMP $9000
+    g.rom[0x1000] = 0xEA;
+    g.Run(1);
+    CHECK_EQ(g.cpu.PB, 0x80);
+    CHECK_EQ(g.cpu.PC, 0x9000);
+}
+
 void TestIndirect() {
     Fixture f;
     f.Load({0xA9, 0x99,             // LDA #$99
@@ -545,6 +567,7 @@ int main() {
     TestSubroutines();
     TestStack();
     TestIndirect();
+    TestJumpAndCallUseProgramBank();
     TestDirectPageIndirectUsesDataBank();
     TestIncDecShift();
     TestMemoryInc();

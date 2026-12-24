@@ -50,6 +50,21 @@ public:
         PC = Read16(bus, 0xFFFC);
     }
 
+    // SA-1 release-from-reset starts at a vector supplied by its I/O port,
+    // not at the cartridge's $FFFC vector.
+    void ResetAt(uint16_t pc) {
+        A = X = Y = 0;
+        D = 0;
+        S = 0x01FF;
+        PB = DB = 0;
+        P = FlagI | FlagX | FlagM;
+        E = true;
+        m_waiting = m_stopped = false;
+        m_nmiPending = false;
+        m_irqLine = false;
+        PC = pc;
+    }
+
     void TriggerNmi() { m_nmiPending = true; }
     void SetIrqLine(bool level) { m_irqLine = level; }
 
@@ -366,7 +381,11 @@ public:
                 PC = uint16_t(ea);
                 break;
             case Op::JMP:  // JML targets carry their own bank byte
-                if (info.mode == Mode::Abl || info.mode == Mode::IndL) PB = uint8_t(ea >> 16);
+                if (info.mode == Mode::Abl || info.mode == Mode::IndL) {
+                    PB = uint8_t(ea >> 16);
+                } else if (info.mode == Mode::Abs) {
+                    ea = (uint32_t(PB) << 16) | (ea & 0xFFFF);
+                }
                 PC = uint16_t(ea);
                 break;
             case Op::JSR: {
@@ -376,6 +395,9 @@ public:
                     Push16(bus, returnAddress);
                     PB = uint8_t(ea >> 16);
                 } else {
+                    if (info.mode == Mode::Abs) {
+                        ea = (uint32_t(PB) << 16) | (ea & 0xFFFF);
+                    }
                     Push16(bus, returnAddress);
                 }
                 PC = uint16_t(ea);
