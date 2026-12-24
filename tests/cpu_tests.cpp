@@ -307,6 +307,18 @@ void TestIndirect() {
     CHECK_EQ(g.cpu.PC, 0x9000);
 }
 
+void TestDirectPageIndirectUsesDataBank() {
+    Fixture f;
+    f.cpu.DB = 0x7E;
+    f.bus.Wram()[0x20] = 0x00;
+    f.bus.Wram()[0x21] = 0x43;
+    f.Load({0xA9, 0x34,       // LDA #$34
+            0x92, 0x20});     // STA ($20)
+    f.Run(2);
+    CHECK_EQ(f.bus.Wram()[0x4300], 0x34);
+    CHECK_EQ(f.bus.Peek(0x4300), 0x00);
+}
+
 void TestIncDecShift() {
     Fixture f;
     f.Load({0x1A, 0x3A, 0x0A});  // INC A / DEC A / ASL A
@@ -533,6 +545,7 @@ int main() {
     TestSubroutines();
     TestStack();
     TestIndirect();
+    TestDirectPageIndirectUsesDataBank();
     TestIncDecShift();
     TestMemoryInc();
     TestBlockMove();

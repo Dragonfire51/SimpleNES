@@ -216,6 +216,14 @@ Mystic Quest pasa del cuelgue en `$B866` a su parada conocida en `$8254`. Las
 baldosas de sprite `$100-$1FF` usan la página de OBSEL en vez de un `$1000`
 extra, que partía los sprites grandes.
 
+**0.6.16** hace que `($dp)`, `($dp,X)` e `[($dp)]` direccionen a través del
+banco de datos. Acceder al banco cero corrompía la tabla de DMA de sprites de
+Mega Man X: el logo del título y las capas de sprites no aparecían. Con el
+arreglo el título se dibuja correctamente, y el nivel también cuando se fuerza
+el handshake del APU en una prueba aislada. Aerobiz arranca sin basura en los
+registros del PPU. Mega Man X sigue detenido en su handshake del APU, que es el
+siguiente trabajo.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

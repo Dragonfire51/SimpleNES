@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.15"
-#define EMU_CODENAME "Indirect"
+#define EMU_VERSION "0.6.16"
+#define EMU_CODENAME "Data bank"
 
 namespace version {
 
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.16", "Direct-page indirect addresses ($dp), ($dp,X) and [($dp)] now use the data bank. The old zero-bank access corrupted Mega Man X's sprite DMA table, hiding the title logo and sprite layers."},
     {"0.6.15", "JMP (abs) reads its pointer from the program bank instead of the data bank, matching the 65816."},
     {"0.6.15", "Sprite tiles $100-$1FF now use OBSEL's name-select page; the old extra $1000 offset pulled the wrong tiles and split large sprites."},
     {"0.6.15", "The TIMEUP IRQ flag stays latched after $4200 disables interrupts and is cleared only by reading $4211. Final Fantasy Mystic Quest gets past its $B866 WAI to its $8254 stall instead of hanging."},
