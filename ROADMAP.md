@@ -148,6 +148,15 @@ el puerto de WRAM en lugar de enviar los bytes al PPU, así que las subidas de
 código/tablas a WRAM no pierden datos ni corrompen la VRAM. FFMQ sigue
 arrancando pero sus tilemaps aún necesitan una pasada de PPU.
 
+**0.6.6** corrige el alcance del tema: Aero va en la **barra de título**, los
+**menús** y los **botones**, no alrededor de la imagen. La ventana vuelve a
+escalar el framebuffer a todo el cliente con proporción 256:224, también al
+maximizar; GDI usa un bitmap intermedio y repinta en `WM_PAINT`, así que ya no
+parpadea en negro. El bucle normal ejecuta como máximo un frame por pasada y
+descarta el tiempo perdido en vez de recuperarlo de golpe, que era lo que hacía
+que SMW pareciera acelerarse tras un tirón. También se corrigen los modos DMA
+2/5/6/7. FFMQ sigue pendiente de la ruta de tilemaps.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

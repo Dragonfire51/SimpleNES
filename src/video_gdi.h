@@ -8,6 +8,39 @@ class VideoGDI final : public IVideoBackend {
     BITMAPINFO m_bmi{};
     int m_clientW = 1;
     int m_clientH = 1;
+    HDC m_memDc = nullptr;
+    HBITMAP m_memBitmap = nullptr;
+    HGDIOBJ m_oldBitmap = nullptr;
+    int m_memW = 0;
+    int m_memH = 0;
+
+    bool EnsureBuffer(int width, int height) {
+        if (m_memDc && m_memW == width && m_memH == height) return true;
+        if (m_memDc) {
+            if (m_oldBitmap) SelectObject(m_memDc, m_oldBitmap);
+            if (m_memBitmap) DeleteObject(m_memBitmap);
+            DeleteDC(m_memDc);
+            m_memDc = nullptr;
+            m_memBitmap = nullptr;
+            m_oldBitmap = nullptr;
+        }
+        HDC windowDc = GetDC(m_hwnd);
+        if (!windowDc) return false;
+        m_memDc = CreateCompatibleDC(windowDc);
+        m_memBitmap = CreateCompatibleBitmap(windowDc, width, height);
+        ReleaseDC(m_hwnd, windowDc);
+        if (!m_memDc || !m_memBitmap) {
+            if (m_memBitmap) DeleteObject(m_memBitmap);
+            if (m_memDc) DeleteDC(m_memDc);
+            m_memDc = nullptr;
+            m_memBitmap = nullptr;
+            return false;
+        }
+        m_oldBitmap = SelectObject(m_memDc, m_memBitmap);
+        m_memW = width;
+        m_memH = height;
+        return true;
+    }
 
 public:
     bool Init(HWND hwnd, int texWidth, int texHeight) override {
@@ -35,28 +68,31 @@ public:
             m_bmi.bmiHeader.biHeight = -texHeight;
         }
 
-        HDC hdc = GetDC(m_hwnd);
-        RECT client{0, 0, m_clientW, m_clientH};
-        aero::PaintBackdrop(hdc, client);
-        const aero::Layout layout = aero::ComputeLayout(m_clientW, m_clientH);
-        aero::PaintCard(hdc, layout);
-        aero::PaintBrand(hdc, client);
+        const RECT target = aero::ComputeVideoRect(m_clientW, m_clientH);
+        if (!EnsureBuffer(m_clientW, m_clientH)) return;
+
+        HBRUSH black = CreateSolidBrush(RGB(0, 0, 0));
+        RECT full{0, 0, m_clientW, m_clientH};
+        FillRect(m_memDc, &full, black);
+        DeleteObject(black);
 
         // COLORONCOLOR drops pixels instead of averaging them, so the upscale
         // stays as blocky as the GL_NEAREST path in the OpenGL backend.
-        SetStretchBltMode(hdc, COLORONCOLOR);
-        const int screenW = layout.screen.right - layout.screen.left;
-        const int screenH = layout.screen.bottom - layout.screen.top;
+        SetStretchBltMode(m_memDc, COLORONCOLOR);
         StretchDIBits(
-            hdc,
-            layout.screen.left, layout.screen.top, screenW, screenH,
+            m_memDc,
+            target.left, target.top, target.right - target.left, target.bottom - target.top,
             0, 0, texWidth, texHeight,
             framebuffer,
             &m_bmi,
             DIB_RGB_COLORS,
             SRCCOPY);
-        aero::PaintBezel(hdc, layout);
-        ReleaseDC(m_hwnd, hdc);
+
+        HDC hdc = GetDC(m_hwnd);
+        if (hdc) {
+            BitBlt(hdc, 0, 0, m_clientW, m_clientH, m_memDc, 0, 0, SRCCOPY);
+            ReleaseDC(m_hwnd, hdc);
+        }
     }
 
     void Resize(int clientWidth, int clientHeight) override {
@@ -65,6 +101,15 @@ public:
     }
 
     void Shutdown() override {
+        if (m_memDc) {
+            if (m_oldBitmap) SelectObject(m_memDc, m_oldBitmap);
+            if (m_memBitmap) DeleteObject(m_memBitmap);
+            DeleteDC(m_memDc);
+        }
+        m_memDc = nullptr;
+        m_memBitmap = nullptr;
+        m_oldBitmap = nullptr;
+        m_memW = m_memH = 0;
         m_hwnd = nullptr;
     }
 

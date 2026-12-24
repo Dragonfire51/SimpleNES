@@ -1,12 +1,13 @@
 # SimpleNES
 
-**Version 0.6.5 "Scanline"**
+**Version 0.6.6 "Scanline"**
 
 A SNES emulator for Win32 in C++17 with no external dependencies: only the
 Windows API and OpenGL 1.1. The 65816, PPU, SPC700 and DSP run real cartridges;
 the frame is scheduled in scanlines so HDMA, V/H IRQ and status-bar splits land
-on the right lines. The window wears a Frutiger Aero skin: sky-to-water
-gradient, glass screen bezel and glossy About/Input panels.
+on the right lines. The window wears a Vista-style Aero skin on the title bar,
+menu entries and buttons, while the emulator image itself fills the client at
+its aspect ratio.
 
 ## Layout
 

@@ -91,6 +91,34 @@ void TestPairMode() {
     core.RunDma();
     CHECK_EQ(core.GetPpu().vram[0], 0x3412);  // VMDATAL low byte, VMDATAH high byte
 }
+void TestDmaTransferModes() {
+    const uint8_t payload[4] = {0x11, 0x22, 0x33, 0x44};
+    struct Case { uint8_t mode; uint8_t bgmode; uint8_t bgmode2; };
+    const Case cases[] = {
+        {1, 0x33, 0x44}, {2, 0x44, 0x00}, {3, 0x22, 0x44}, {4, 0x11, 0x22},
+        {5, 0x33, 0x44}, {6, 0x44, 0x00}, {7, 0x22, 0x44},
+    };
+    for (const Case& test : cases) {
+        std::vector<uint8_t> rom(0x8000, 0xEA);
+        std::vector<uint8_t> sram(0x2000, 0);
+        std::memcpy(rom.data() + 0x40, payload, sizeof(payload));
+        SnesCore core;
+        core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+        Bus& bus = core.GetBusMutable();
+        bus.Write(0x4300, test.mode);  // mode; A -> B
+        bus.Write(0x4301, 0x05);       // BGMODE
+        bus.Write(0x4302, 0x40);
+        bus.Write(0x4303, 0x80);
+        bus.Write(0x4304, 0x00);
+        bus.Write(0x4305, 0x04);
+        bus.Write(0x4306, 0x00);
+        bus.Write(0x420B, 0x01);
+        core.RunDma();
+        CHECK_EQ(core.GetPpu().regs[0x05], test.bgmode);
+        if (test.bgmode2) CHECK_EQ(core.GetPpu().regs[0x06], test.bgmode2);
+    }
+}
+
 void TestWramDma() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
@@ -311,6 +339,7 @@ void TestMachineReset() {
 }  // namespace
 
 int main() {
+    TestDmaTransferModes();
     TestWramDma();
     TestMachineReset();
     TestHdmaDirect();
