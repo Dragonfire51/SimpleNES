@@ -1,8 +1,10 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include <mutex>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -74,8 +76,9 @@ private:
 };
 
 #ifdef _WIN32
-// waveOut output with three small buffers. The UI thread polls the WHDR_DONE
-// flags (CALLBACK_NULL), so no audio thread shares state with the emulator.
+// waveOut output with six small buffers. A dedicated pump thread polls the
+// WHDR_DONE flags (CALLBACK_NULL), so painting or a slow emulated frame cannot
+// leave the card without a queued buffer.
 class AudioOut {
 public:
     ~AudioOut() { Stop(); }
@@ -115,11 +118,19 @@ public:
         m_active = true;
         Prime(2);
         Pump();
+        m_threadRun = true;
+        m_thread = CreateThread(nullptr, 0, ThreadProc, this, 0, nullptr);
         return true;
     }
 
     void Stop() {
         if (!m_handle) return;
+        m_threadRun = false;
+        if (m_thread) {
+            WaitForSingleObject(m_thread, 1000);
+            CloseHandle(m_thread);
+            m_thread = nullptr;
+        }
         m_active = false;
         waveOutReset(m_handle);
         for (int i = 0; i < kBuffers; ++i) {
@@ -155,13 +166,19 @@ public:
         m_resampler.SetCorrection(correction);
         m_scratch.clear();
         m_resampler.Push(frames, count, m_scratch);
+        std::lock_guard<std::mutex> lock(m_mutex);
         for (size_t i = 0; i + 1 < m_scratch.size(); i += 2) {
             RingPush(m_scratch[i], m_scratch[i + 1]);
         }
-        Pump();
+        PumpLocked();
     }
 
     int QueuedFrames() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return QueuedFramesLocked();
+    }
+
+    int QueuedFramesLocked() const {
         int queued = m_ringCount;
         for (int i = 0; i < kBuffers; ++i) {
             if (!(m_headers[i].dwFlags & WHDR_DONE)) queued += m_bufferFrames;
@@ -170,6 +187,11 @@ public:
     }
 
     void Pump() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        PumpLocked();
+    }
+
+    void PumpLocked() {
         if (!m_active || !m_handle) return;
         bool queued = false;
         for (int i = 0; i < kBuffers; ++i) {
@@ -235,6 +257,15 @@ public:
     }
 
 private:
+    static DWORD WINAPI ThreadProc(LPVOID param) {
+        AudioOut* self = static_cast<AudioOut*>(param);
+        while (self->m_threadRun) {
+            self->Pump();
+            Sleep(1);
+        }
+        return 0;
+    }
+
     void Prime(int count) {
         for (int i = 0; i < count && i < kBuffers; ++i) {
             WAVEHDR& header = m_headers[i];
@@ -249,6 +280,10 @@ private:
 
     static constexpr int kBuffers = 6;
     static constexpr int kMaxBufferFrames = 2048;
+    mutable std::mutex m_mutex;
+    std::atomic<bool> m_active{false};
+    std::atomic<bool> m_threadRun{false};
+    HANDLE m_thread = nullptr;
     static constexpr int kRingFrames = 32768;
 
     void RingPush(int16_t left, int16_t right) {
@@ -276,7 +311,6 @@ private:
     int m_rate = 32000;
     int m_volume = 100;
     int m_bufferFrames = 1024;
-    bool m_active = false;
     AudioResampler m_resampler;
     std::vector<int16_t> m_scratch;
     WAVEHDR m_headers[kBuffers] = {};

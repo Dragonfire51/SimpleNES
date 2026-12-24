@@ -26,6 +26,9 @@ public:
     uint64_t vramBlocks[256] = {};
     uint8_t vramStep = 1;     // 1, 32 or 128 units from VMAIN bits 0-1
     bool vramWord = false;    // VMAIN bit 7: step after $2119 instead of $2118
+    uint16_t vramMask1 = 0;   // VMAIN bits 2-3: tilemap translation window
+    uint16_t vramFullGraphicCount = 0;
+    uint16_t vramShift = 0;
     uint16_t cgramAddress = 0;
     bool cgramLow = true;
     uint16_t oamAddress = 0;  // 9-bit word address; bit 8 selects the high table
@@ -58,6 +61,9 @@ public:
         vramAddress = 0;
         vramStep = 1;
         vramWord = false;
+        vramMask1 = 0;
+        vramFullGraphicCount = 0;
+        vramShift = 0;
         cgramAddress = 0;
         cgramLow = true;
         oamAddress = 0;
@@ -117,6 +123,16 @@ public:
                 const uint8_t steps[4] = {1, 32, 128, 128};
                 vramStep = steps[value & 0x03];
                 vramWord = (value & 0x80) != 0;
+                if (value & 0x0C) {
+                    static const uint16_t shifts[4] = {0, 5, 6, 7};
+                    static const uint16_t counts[4] = {0, 32, 64, 128};
+                    const int index = (value & 0x0C) >> 2;
+                    vramFullGraphicCount = counts[index];
+                    vramMask1 = uint16_t(vramFullGraphicCount * 8 - 1);
+                    vramShift = shifts[index];
+                } else {
+                    vramFullGraphicCount = 0;
+                }
                 break;
             }
             case 0x16:
@@ -125,18 +141,20 @@ public:
             case 0x17:
                 vramAddress = uint16_t((vramAddress & 0x00FF) | (value << 8));
                 break;
-            case 0x18:
+            case 0x18: {
                 NoteVramWrite();
-                vram[vramAddress & 0x7FFF] =
-                    uint16_t((vram[vramAddress & 0x7FFF] & 0xFF00) | value);
+                const uint16_t address = MappedVramAddress();
+                vram[address] = uint16_t((vram[address] & 0xFF00) | value);
                 if (!vramWord) AdvanceVram();
                 break;
-            case 0x19:
+            }
+            case 0x19: {
                 NoteVramWrite();
-                vram[vramAddress & 0x7FFF] =
-                    uint16_t((vram[vramAddress & 0x7FFF] & 0x00FF) | (uint16_t(value) << 8));
+                const uint16_t address = MappedVramAddress();
+                vram[address] = uint16_t((vram[address] & 0x00FF) | (uint16_t(value) << 8));
                 if (vramWord) AdvanceVram();
                 break;
+            }
             case 0x21:
                 cgramAddress = value;
                 cgramLow = true;
@@ -204,6 +222,19 @@ public:
 
     void AdvanceVram() {
         vramAddress = uint16_t((vramAddress + vramStep) & 0x7FFF);
+    }
+
+    // VMAIN bits 2-3 remap a sequential tilemap upload into the PPU's
+    // 32x32/64x32/32x64 VRAM arrangement. Super Famista 5 uploads its
+    // name tables this way, so without the translation the tilemap points at
+    // tile data and the screen fills with stripes.
+    uint16_t MappedVramAddress() const {
+        if (!vramFullGraphicCount) return uint16_t(vramAddress & 0x7FFF);
+        const uint16_t rem = uint16_t(vramAddress & vramMask1);
+        const uint16_t address =
+            uint16_t((vramAddress & ~vramMask1) + (rem >> vramShift) +
+                     ((rem & (vramFullGraphicCount - 1)) << 3));
+        return uint16_t(address & 0x7FFF);
     }
 
     uint32_t Color(int index) const {

@@ -191,6 +191,13 @@ inicial, relleno de silencio sólo si la tarjeta se queda sin nada, y un lazo qu
 recupera como mucho dos frames en vez de tirar todo el atraso. Tab se consulta
 con `GetAsyncKeyState` para que un key-up perdido no deje el avance rápido fijo.
 
+**0.6.12** mueve el bombeo de audio a un hilo propio con el anillo protegido,
+así que pintar la ventana o un frame lento ya no vacía la cola de waveOut. La
+traducción de tilemaps de VMAIN (`$2115` bits 2-3) coloca las subidas
+secuenciales en el layout 32x32/64x32/32x64 del PPU; sin ella, juegos como
+Super Famista 5 dejaban el BG apuntando a datos de tiles y la pantalla se
+llenaba de rayas.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
