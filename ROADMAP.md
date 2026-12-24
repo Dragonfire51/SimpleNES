@@ -238,12 +238,12 @@ usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
 esperando para siempre en su handshake de NMI. Ahora la espera termina y el
 juego sigue su secuencia de arranque.
 
-**0.6.19** corrige varios detalles del SA-1 que dejaban lecturas de bus abierto
-en su ruta de comandos: el S-CPU ya puede escribir CIWP (`$222A`), cada ventana
-de I-RAM usa su propio registro de protección, y el SA-1 accede a la WRAM del
-S-CPU (`$7E/$7F`) y al estado del PPU (`$4212`) en lugar de recibir `$FF`.
-Super Mario RPG sigue detenido en el handshake de `$3002`, que es el siguiente
-bloqueo.
+**0.6.20** revierte el remapeo especulativo de 0.6.19 tras contrastarlo con la
+referencia de hardware: la ventana de I-RAM del S-CPU se protege con SIWP y las
+del SA-1 con CIWP, y un bit puesto permite la escritura. El intercambio de
+registros y los accesos a `$7E/$7F` y `$4212` de 0.6.19 eran incorrectos. Se
+mantiene el registro CIWP (`$222A`) y su prueba de regresión. Super Mario RPG
+sigue detenido en el handshake de `$3002`.
 
 ## 0.7.0 "Input and timing"
 

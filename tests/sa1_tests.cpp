@@ -44,31 +44,20 @@ struct Fixture {
 
 void TestIramVisibilityAndProtection() {
     Fixture f;
-    f.sa1.WriteCpu(0x003000, 0x12);  // CIWP starts clear, so S-CPU writes are masked
-    CHECK_EQ(f.sa1.ReadSa1(0x000000), 0x00);
+    f.sa1.WriteCpu(0x003000, 0x12);
+    CHECK_EQ(f.sa1.ReadSa1(0x000000), 0x00);  // SIWP starts clear
 
-    f.sa1.WriteCpu(0x222A, 0xFF);  // CIWP: allow the S-CPU view
+    f.sa1.WriteCpu(0x2229, 0xFF);
     f.sa1.WriteCpu(0x003000, 0x12);
     CHECK_EQ(f.sa1.ReadCpu(0x003000), 0x12);
     CHECK_EQ(f.sa1.ReadSa1(0x000000), 0x12);
     CHECK_EQ(f.sa1.ReadCpu(0x0037FF), 0x00);
 
-    f.sa1.WriteSa1(0x000001, 0x34);  // SIWP still clear, so the SA-1 write is masked
-    CHECK_EQ(f.sa1.ReadSa1(0x000001), 0x00);
-    f.sa1.WriteCpu(0x2229, 0xFF);  // SIWP: allow the SA-1 view
-    f.sa1.WriteSa1(0x000001, 0x34);
-    CHECK_EQ(f.sa1.ReadSa1(0x000001), 0x34);
-}
-
-void TestSa1WramAndPpuWindows() {
-    Fixture f;
-    f.bus.SetVblankFlag(true);
-    CHECK_EQ(f.sa1.ReadSa1(0x004212), 0x80);
-
-    f.sa1.WriteSa1(0x7E1234, 0x5A);
-    CHECK_EQ(f.bus.WramRead(0x7E1234), 0x5A);
-    f.bus.WramWrite(0x7F1234, 0xA5);
-    CHECK_EQ(f.sa1.ReadSa1(0x7F1234), 0xA5);
+    f.sa1.WriteSa1(0x000000, 0x34);
+    CHECK_EQ(f.sa1.ReadSa1(0x000000), 0x12);  // CIWP still clear
+    f.sa1.WriteSa1(0x00222A, 0xFF);
+    f.sa1.WriteSa1(0x000000, 0x34);
+    CHECK_EQ(f.sa1.ReadSa1(0x000000), 0x34);
 }
 
 void TestRomMapping() {
@@ -117,7 +106,6 @@ void TestSa1ReleaseAndStep() {
 
 int main() {
     TestIramVisibilityAndProtection();
-    TestSa1WramAndPpuWindows();
     TestRomMapping();
     TestBwramBankWindow();
     TestSharedMultiply();
