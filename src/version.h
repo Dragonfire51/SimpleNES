@@ -4,8 +4,8 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.9"
-#define EMU_CODENAME "Layers"
+#define EMU_VERSION "0.6.10"
+#define EMU_CODENAME "Raster"
 
 namespace version {
 
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.10", "HDMA transfer modes 2 and 6 send both bytes to the same B-bus register, and modes 3, 5 and 7 use their real byte patterns, so per-line scroll and colour tables no longer spill into the neighbouring register."},
     {"0.6.9", "Backgrounds and sprites now composite in the PPU's real priority order, including BG3's mode-1 high-priority bit, so low-priority objects stop drawing over higher-priority planes."},
     {"0.6.9", "BG scroll registers share the two hardware byte latches, so per-line HDMA writes keep their 16-bit value instead of alternating low and high bytes."},
     {"0.6.9", "BG scroll is reduced to its 10-bit range and 64x64 maps wrap before choosing a screen, so Super Mario World's world map keeps its terrain instead of showing stars and torn tiles."},

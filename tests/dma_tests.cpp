@@ -185,6 +185,29 @@ void TestHdmaRepeat() {
     CHECK_EQ(core.GetPpu().Inidisp(), 0x0F);
 }
 
+void TestHdmaMode2WritesSameRegister() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    // One line, mode 2: both bytes go to $210E, forming a 16-bit scroll.
+    rom[0x1000] = 0x01;
+    rom[0x1001] = 0x34;
+    rom[0x1002] = 0x01;
+    rom[0x1003] = 0x00;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4300, 0x02);  // mode 2, direct
+    bus.Write(0x4301, 0x0E);  // BG1VOFS
+    bus.Write(0x4302, 0x00);  // table $009000
+    bus.Write(0x4303, 0x90);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x420C, 0x01);
+    core.RunFrame();
+    CHECK_EQ(core.GetPpu().bgV[0], 0x0134);
+    CHECK_EQ(core.GetPpu().bgH[1], 0x0000);
+}
+
 void TestHdmaIndirect() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
@@ -343,6 +366,7 @@ int main() {
     TestWramDma();
     TestMachineReset();
     TestHdmaDirect();
+    TestHdmaMode2WritesSameRegister();
     TestHdmaIndirect();
     TestHdmaIndirectRepeat();
     TestHdmaRepeat();
