@@ -172,6 +172,15 @@ a los 2,5 s y la tira de diagnóstico queda oculta salvo que se pulse F12. El
 halving de color fijo promedia principal + fijo, como el PPU, en vez de dividir
 sólo el principal.
 
+
+**0.6.9** ordena la composición como el PPU: las capas y los sprites se
+dibujan con su prioridad real, el bit de prioridad alta de BG3 en el modo 1
+incluido. Los registros de scroll comparten los dos latch de byte del hardware,
+el scroll se reduce a 10 bits y los mapas 64x64 envuelven antes de elegir
+pantalla, así que el mapa del mundo de Super Mario World deja de llenarse de
+estrellas y baldosas rotas. Un DMA de longitud cero transfiere 64 KiB, y la
+salida de audio corrige el resampler según los frames encolados en waveOut.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

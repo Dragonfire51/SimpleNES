@@ -81,6 +81,17 @@ void TestBgScrollLatches() {
     CHECK_EQ(ppu.bgV[1], 0x0AE);
 }
 
+void TestBgScrollLatchIsShared() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x210D, 0x34);  // BG1HOFS completes with the previous byte
+    ppu.Write(0x210F, 0x01);  // BG2HOFS borrows the same shared latch
+    CHECK_EQ(ppu.bgH[1], 0x134);
+    ppu.Write(0x210E, 0x77);  // BG1VOFS low
+    ppu.Write(0x2110, 0x02);  // BG2VOFS high, completed by the shared latch
+    CHECK_EQ(ppu.bgV[1], 0x277);
+}
+
 void TestTilemapEntry() {
     Ppu ppu;
     ppu.Reset();
@@ -275,6 +286,8 @@ void Test64x64Tilemap() {
     CHECK_EQ(ppu.TilemapEntry(0, 256, 0), 0x2222);
     CHECK_EQ(ppu.TilemapEntry(0, 0, 256), 0x3333);
     CHECK_EQ(ppu.TilemapEntry(0, 256, 256), 0x4444);
+    CHECK_EQ(ppu.TilemapEntry(0, 512, 0), 0x1111);  // 64 tiles wrap to screen 0
+    CHECK_EQ(ppu.TilemapEntry(0, 768, 0), 0x2222);  // 96 tiles wrap to screen 1
 }
 
 void TestColorMathHalving() {
@@ -312,6 +325,32 @@ void TestFixedColorHalveAddsBeforeHalving() {
     ppu.vram[0x0401] = 0x00;
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[0], 0xFF0000u);
+}
+
+void TestMode1BgPriority() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 1, 0x001F);   // BG1 palette 0 colour 1: red
+    SetColor(ppu, 5, 0x03E0);   // BG3 palette 1 colour 1: green
+    ppu.Write(0x212C, 0x05);    // BG1 + BG3
+    ppu.Write(0x2100, 0x0F);
+    ppu.Write(0x2107, 0x04);    // BG1 map $0400
+    ppu.Write(0x2109, 0x10);    // BG3 map $1000
+    ppu.Write(0x210B, 0x00);    // BG1 chars $0000
+    ppu.Write(0x210C, 0x10);    // BG3 chars $1000
+    for (int i = 0; i < 8; ++i) ppu.vram[i] = 0x00FF;          // BG1 colour 1
+    for (int i = 0; i < 8; ++i) ppu.vram[0x1000 + i] = 0x00FF;  // BG3 colour 1
+    ppu.vram[0x0400] = 0x0000;              // BG1: tile 0, priority 0
+    ppu.vram[0x1000] = 0x2400;              // BG3: tile 0, palette 1, priority 1
+
+    ppu.Write(0x2105, 0x01);    // mode 1, BG3 priority bit clear
+    auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0xFF0000u);  // BG1 low is in front of BG3 high
+
+    ppu.Write(0x2105, 0x09);    // mode 1, BG3 priority bit set
+    pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0x00FF00u);  // BG3 high moves to the front
 }
 
 void TestWindowLayer2UsesWindow1() {
@@ -374,6 +413,7 @@ int main() {
     TestVramAddressing();
     TestWordIncrement();
     TestBgScrollLatches();
+    TestBgScrollLatchIsShared();
     TestTilemapEntry();
     TestSpriteSizeBit();
     TestMode0Render();
@@ -389,6 +429,7 @@ int main() {
     TestFixedColorHalveAddsBeforeHalving();
     TestFixedColorAccumulates();
     TestWindowMask();
+    TestMode1BgPriority();
     TestWindowLayer2UsesWindow1();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
