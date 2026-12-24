@@ -203,6 +203,12 @@ hace que el resampler siga la cola de forma continua con hasta un 5% de
 corrección. A 59 fps el audio ya no se queda atrás respecto al vídeo, que era
 el desfase de Mega Man X.
 
+**0.6.14** corrige el mapeo LoROM para bancos por encima de $BF: las ROMs de
+2.5 MB como Super Famista 5 se reflejaban en los primeros 2 MB y cargaban
+basura en VRAM. También arrastra el exceso de ciclos de cada instrucción a la
+siguiente línea de CPU, así que el APU deja de generar un 0.6% de muestras de
+más y la música no se desfasa del vídeo.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

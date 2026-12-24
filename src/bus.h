@@ -220,9 +220,10 @@ private:
 
     size_t UpperOffset(uint8_t bank, uint16_t offset) const {
         if (m_mapping == Mapping::LoRom) {
-            if (bank >= 0xFE) return static_cast<size_t>(0x7E000) | (offset & 0x7FFF);
-            if (bank >= 0x80) return (static_cast<size_t>(bank & 0x3F) << 15) | (offset & 0x7FFF);
-            return (static_cast<size_t>(bank & 0x3F) << 15) | (offset & 0x7FFF);
+            // LoROM uses the full 7-bit bank number: a 2.5 MB cart such as
+            // Super Famista 5 has banks up to $CF, and masking with $3F
+            // mirrored every bank above $BF back into the first 2 MB.
+            return (static_cast<size_t>(bank & 0x7F) << 15) | (offset & 0x7FFF);
         }
         // HiROM and ExHiROM: whole 64 KiB banks.
         return (static_cast<size_t>(bank & 0x3F) << 16) | offset;

@@ -1,6 +1,7 @@
 // Host tests for the joypad registers: $4218 carries A/X/L/R and $4219 the
 // B/Y/Select/Start/d-pad group, while $4016 shifts the twelve buttons.
 #include <cstdio>
+#include <vector>
 
 #include "bus.h"
 #include "ppu.h"
@@ -42,6 +43,16 @@ void TestPpuCounterRead() {
     CHECK_EQ(bus.Peek(0x213D), 216);
 }
 
+void TestLoRomBanksAbove2Mb() {
+    std::vector<uint8_t> rom(0x280000, 0);
+    rom[0x200000] = 0x5A;    // bank $C0:$8000
+    rom[0x27FFFF] = 0xA5;    // bank $CF:$FFFF
+    Bus bus;
+    bus.SetCartridge(rom.data(), rom.size(), "LoROM", nullptr);
+    CHECK_EQ(bus.Peek(0xC08000), 0x5A);
+    CHECK_EQ(bus.Peek(0xCFFFFF), 0xA5);
+}
+
 void TestSerialJoypad() {
     Bus bus;
     bus.SetButtons(0x0080 | 0x0010 | 0x0800 | 0x0100);  // A, R, Up, Right
@@ -56,6 +67,7 @@ void TestSerialJoypad() {
 int main() {
     TestAutoJoypadRegisters();
     TestPpuCounterRead();
+    TestLoRomBanksAbove2Mb();
     TestSerialJoypad();
     if (g_failures) {
         std::printf("%d checks, %d failures\n", g_checks, g_failures);

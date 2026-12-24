@@ -70,6 +70,7 @@ private:
     uint8_t m_last420C = 0;
     bool m_cartridgeAttached = false;
     uint64_t m_apuAcc = 0;
+    int m_cpuSliceDebt = 0;
     std::string m_bannerLine1;
     std::string m_bannerLine2;
     std::string m_message;
@@ -161,6 +162,11 @@ private:
     static constexpr int kHblankStartCycle = 170;
 
     int RunCpuSlice(int cycles, bool hblank) {
+        // Each scanline slice stops after the first instruction that crosses
+        // its boundary. Carry that overshoot into the next slice so a frame
+        // still executes its nominal 59561 CPU cycles; otherwise the APU gets
+        // ~0.6% extra cycles and the music slowly runs ahead of the picture.
+        cycles -= m_cpuSliceDebt;
         int elapsed = 0;
         while (elapsed < cycles) {
             const int used = m_cpu.Step(m_bus);
@@ -184,6 +190,7 @@ private:
                 m_bus.SetHblankFlag(elapsed >= kHblankStartCycle);
             }
         }
+        m_cpuSliceDebt = elapsed - cycles;
         m_bus.SetHblankFlag(false);
         return elapsed;
     }
@@ -346,6 +353,7 @@ public:
         m_apu.Reset();
         m_hdma.Reset();
         m_apuAcc = 0;
+        m_cpuSliceDebt = 0;
         m_bus.m_onApuWrite = [this](int port, uint8_t value) {
             if (m_apuLogCount < 32) {
                 ApuLogEntry& e = m_apuLog[m_apuLogCount++];
@@ -426,6 +434,7 @@ public:
         m_apu.Reset();
         m_hdma.Reset();
         m_apuAcc = 0;
+        m_cpuSliceDebt = 0;
         m_cpu.Reset(m_bus);
         m_frameCounter = 0;
     }
