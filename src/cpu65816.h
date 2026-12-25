@@ -462,7 +462,6 @@ public:
             case Op::PHB: Push8(bus, DB); break;
             case Op::PLB:
                 DB = Pull8(bus);
-                SetNZ(DB, false);
                 break;
             case Op::INX:
                 X = wideXY ? uint16_t(X + 1) : uint16_t(uint8_t(X + 1));

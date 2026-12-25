@@ -285,6 +285,17 @@ void TestStack() {
     g.Run(2);
     CHECK_EQ(g.cpu.S, 0x01FE);
     CHECK_EQ(g.bus.Wram()[0x1FF], 0x77);
+
+    Fixture h;
+    h.Load({0x18, 0xFB,             // CLC / XCE -> native mode
+            0xC2, 0x20,             // REP #$20
+            0xA9, 0x00, 0x80,       // LDA #$8000 -> N set
+            0x8B,                   // PHB
+            0xA9, 0x01, 0x00,       // LDA #$0001 -> N and Z clear
+            0xAB});                 // PLB
+    h.Run(7);
+    CHECK_EQ(h.cpu.P & Cpu65816::FlagN, 0);
+    CHECK_EQ(h.cpu.P & Cpu65816::FlagZ, 0);
 }
 
 
