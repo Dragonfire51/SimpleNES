@@ -18,7 +18,7 @@ void Report(bool ok, const char* what, const char* file, int line, unsigned got,
 #define CHECK_EQ(a, b) Report((a) == (b), #a " == " #b, __FILE__, __LINE__, unsigned(a), unsigned(b))
 
 std::vector<uint32_t> Frame(Ppu& ppu) {
-    std::vector<uint32_t> pixels(256 * 224);
+    std::vector<uint32_t> pixels(256 * Ppu::kHeight);
     ppu.Render(pixels.data());
     return pixels;
 }
@@ -578,6 +578,18 @@ void TestWindowMask() {
     CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);   // outside the window: backdrop (red)
     CHECK_EQ(pixels[10], 0x00FF00u);  // inside: green
 }
+
+void TestFrameHeight() {
+    Ppu ppu;
+    ppu.Reset();
+    CHECK_EQ(ppu.Overscan(), false);
+    CHECK_EQ(ppu.ActiveHeight(), 239);
+    ppu.Write(0x2133, 0x04);
+    CHECK_EQ(ppu.Overscan(), true);
+    CHECK_EQ(ppu.ActiveHeight(), 239);
+    std::vector<uint32_t> pixels(256 * 239);
+    ppu.Render(pixels.data());
+}
 }  // namespace
 
 int main() {
@@ -613,6 +625,7 @@ int main() {
     TestWindowMask();
     TestMode1BgPriority();
     TestWindowLayer2UsesWindow1();
+    TestFrameHeight();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

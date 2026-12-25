@@ -19,7 +19,7 @@
 class SnesCore {
 public:
     static constexpr int WIDTH = 256;
-    static constexpr int HEIGHT = 224;
+    static constexpr int HEIGHT = Ppu::kHeight;
     static constexpr int MESSAGE_FRAMES = 150;  // ~2.5 s at 60 Hz
     // 262 lines * 1364 master cycles / 6 = ~59.5k CPU cycles per 60 Hz frame.
     static constexpr int kCpuCyclesPerFrame = 59561;
@@ -154,8 +154,6 @@ private:
     }
 
     static constexpr int kScanlines = 262;
-    static constexpr int kVisibleLines = 224;
-    static constexpr int kVblankLines = kScanlines - kVisibleLines;
     static constexpr int kCpuCyclesPerLine = kCpuCyclesPerFrame / kScanlines;
     static constexpr int kCpuCycleRemainder = kCpuCyclesPerFrame % kScanlines;
     // APU clock (24,607,104 / 24) against the NTSC S-CPU clock
@@ -204,27 +202,30 @@ private:
     }
 
     // Runs one frame in scanline order: vblank first (the NMI handler uploads
-    // tiles and sets the PPU up), then 224 visible lines. HDMA runs before each
-    // visible line and the line is drawn before that line's CPU slice, so an
-    // IRQ handler that waits for HBlank changes the next line.
+    // tiles and sets the PPU up), then the 239 visible lines.
+    // HDMA runs before each visible line and the line is drawn before that
+    // line's CPU slice, so an IRQ handler that waits for HBlank changes the
+    // next line.
     void RunCpuFrame(bool render = true) {
         if (render) {
             for (uint32_t& pixel : m_framebuffer) pixel = 0;
         }
+        const int visibleLines = m_ppu.ActiveHeight();
+        const int vblankLines = kScanlines - visibleLines;
         m_hdma.StartFrame(m_bus);
         m_bus.SetVblankFlag(true);
-        m_ppu.SetBeamPosition(0, kVisibleLines);
+        m_ppu.SetBeamPosition(0, visibleLines);
         if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
 
-        for (int line = 0; line < kVblankLines; ++line) {
-            m_bus.SetHvCounters(0, kVisibleLines + line);
-            m_ppu.SetBeamPosition(0, kVisibleLines + line);
+        for (int line = 0; line < vblankLines; ++line) {
+            m_bus.SetHvCounters(0, visibleLines + line);
+            m_ppu.SetBeamPosition(0, visibleLines + line);
             RunCpuSlice(kCpuCyclesPerLine + (line < kCpuCycleRemainder ? 1 : 0), false);
         }
         m_bus.SetVblankFlag(false);
 
-        for (int line = 0; line < kVisibleLines; ++line) {
-            const int frameLine = kVblankLines + line;
+        for (int line = 0; line < visibleLines; ++line) {
+            const int frameLine = vblankLines + line;
             m_hdma.RunLine(m_bus);
             m_bus.SetHvCounters(0, line);
             m_ppu.SetBeamPosition(0, line);
@@ -303,7 +304,7 @@ private:
         const int textWidth = static_cast<int>(m_message.size()) * font6x8::kAdvance;
         const int boxWidth = textWidth + 12 > WIDTH ? WIDTH : textWidth + 12;
         const int boxX = (WIDTH - boxWidth) / 2;
-        const int boxY = HEIGHT - 30;
+        const int boxY = VisibleHeight() - 30;
         FillRect(boxX, boxY, boxWidth, 18, 0x000080);
         FillRect(boxX, boxY, boxWidth, 1, 0xFFFFFF);
         FillRect(boxX, boxY + 17, boxWidth, 1, 0xFFFFFF);
@@ -326,8 +327,8 @@ public:
                       m_ppu.BgMode(), m_bus.IoByte(0x212C), m_bus.IoByte(0x212D),
                       m_bus.IoByte(0x2107), m_bus.IoByte(0x210B), used,
                       m_cpu.PB, m_cpu.PC, m_apu.Ready() ? "APU-OK" : "APU-WAIT");
-        DrawFilled(0, HEIGHT - 11, WIDTH, 11, 0x101820);
-        DrawText(2, HEIGHT - 10, line, 0x90E0FF);
+        DrawFilled(0, VisibleHeight() - 11, WIDTH, 11, 0x101820);
+        DrawText(2, VisibleHeight() - 10, line, 0x90E0FF);
     }
 
     // Runs one emulated frame without painting it, for test ROMs that only
@@ -605,6 +606,7 @@ public:
     }
 
     const uint32_t* GetFramebuffer() const { return m_framebuffer.data(); }
+    int VisibleHeight() const { return m_ppu.ActiveHeight(); }
     uint32_t GetFrameCounter() const { return m_frameCounter; }
     void SetFrameCounter(uint32_t value) { m_frameCounter = value; }
 

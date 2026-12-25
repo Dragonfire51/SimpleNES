@@ -798,7 +798,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             PAINTSTRUCT paint{};
             BeginPaint(hwnd, &paint);
             if (g_video) {
-                g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, SnesCore::HEIGHT);
+                g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, g_snes.VisibleHeight());
             }
             EndPaint(hwnd, &paint);
             return 0;
@@ -1134,7 +1134,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         if (drew) {
             PushAudio();
             if (g_video) {
-                g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, SnesCore::HEIGHT);
+                g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, g_snes.VisibleHeight());
             }
         }
 

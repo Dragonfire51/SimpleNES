@@ -68,7 +68,7 @@ public:
             m_bmi.bmiHeader.biHeight = -texHeight;
         }
 
-        const RECT target = aero::ComputeVideoRect(m_clientW, m_clientH);
+        const RECT target = aero::ComputeVideoRect(m_clientW, m_clientH, texWidth, texHeight);
         if (!EnsureBuffer(m_clientW, m_clientH)) return;
 
         HBRUSH black = CreateSolidBrush(RGB(0, 0, 0));

@@ -57,8 +57,8 @@ keeps each step verifiable.
       half, subscreen) including the fixed-colour operand.
 - [x] Interlace and pseudo-hires 512-dot modes; overscan (239-line) output.
 - [x] Latch behaviour: `$213F` field bit, `H/V` counters, NMI at VBlank.
-- [x] Output 256x224 XRGB8888 into `SnesCore::GetFramebuffer()` so the existing
-      backends keep working unchanged.
+- [x] Output 256x224 or 256x239 XRGB8888 into `SnesCore::GetFramebuffer()` so the
+      existing backends keep working unchanged.
 - [x] Savestate: VRAM, CGRAM, OAM and PPU registers.
 
 **Hecho en 0.4.0; cerrado en 0.4.42.** `$2116/$2117` ya son dirección de
@@ -237,6 +237,8 @@ con los puertos `$2140-$217F`. La subida del driver de sonido de Super Mario RPG
 usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
 esperando para siempre en su handshake de NMI. Ahora la espera termina y el
 juego sigue su secuencia de arranque.
+
+**0.6.26** renderiza siempre el frame completo de 239 líneas, como Mednafen: FEDA coloca la narración en las líneas 224-238 sin activar el bit 2 de `SETINI`, así que el límite de 224 líneas cortaba la tercera línea. El núcleo usa el vblank de 23 líneas para mantener los 262 barridos y los backends escalan la altura activa conservando la proporción.
 
 **0.6.25** ajusta el reloj del APU a 1,025296 MHz (24.607.104 / 24) frente al S-CPU NTSC, en vez del 1,024 MHz redondeado, y el resampler toma 32.040 Hz. La música deja de sonar un 0,13% más grave y de desfasarse poco a poco respecto al vídeo.
 
