@@ -1100,17 +1100,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
                     ++framesSinceFps;
                 }
             } else if (accumulator >= frameSec) {
-                // Catch up at most two frames so a short stall does not turn
-                // into permanent slow motion. A larger backlog is capped so a
-                // long freeze cannot produce a burst of emulated frames.
-                const int budget = accumulator >= frameSec * 2.0 ? 2 : 1;
-                while (accumulator >= frameSec && ran < budget) {
-                    g_snes.RunFrame();
-                    accumulator -= frameSec;
-                    ++ran;
-                    ++framesSinceFps;
-                }
-                if (accumulator > frameSec) accumulator = frameSec;
+                // Run one frame per pass. Running a second frame immediately
+                // after a stall presents two frames in a row and then a long
+                // gap, which looks like irregular FPS; drop the excess backlog
+                // instead so the cadence stays even.
+                g_snes.RunFrame();
+                accumulator -= frameSec;
+                ++ran;
+                ++framesSinceFps;
+                if (accumulator > frameSec) accumulator = 0.0;
             }
 
             if (ran) {

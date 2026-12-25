@@ -238,6 +238,18 @@ usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
 esperando para siempre en su handshake de NMI. Ahora la espera termina y el
 juego sigue su secuencia de arranque.
 
+**0.6.24** unifica el compositor del PPU en un único recorrido de prioridad por
+línea, de delante hacia atrás, con la tabla de prioridad de sprites de cada modo
+y el bit de alta prioridad de BG3; las capas de baja prioridad ya no tapan a las
+altas y el modo 7 usa su propio orden de BG y sprites. El modo 7 respeta los bits
+de repetición de `M7SEL` y el color directo de `$2130`: sólo repite la pantalla
+para los valores 0 y 1 y los modos 3/4/7 toman los bits bajos de cada canal del
+tilemap en vez de CGRAM, así que el logo de Aerobiz deja de salir negro. El
+S-DSP aplica `MVOLL`/`MVOLR` a la mezcla y limpia `ENDX` en cualquier escritura,
+y el limitador de frames ejecuta como mucho un frame por pasada y descarta el
+atraso sobrante para que un parón no presente dos frames seguidos y luego un
+hueco largo.
+
 **0.6.23** corrige el renderizado de sprites grandes. La base de tiles OBJ usa
 los 16 KiB de `OBSEL` y respeta el hueco de *name select*, el volteo horizontal
 refleja la rejilla completa y el vertical cada bloque del ancho (con

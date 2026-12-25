@@ -241,15 +241,28 @@ public:
         return uint16_t(address & 0x7FFF);
     }
 
-    uint32_t Color(int index) const {
-        const uint16_t bgr = uint16_t(cgram[(index << 1) & 0x1FF] |
-                                      (uint16_t(cgram[((index << 1) | 1) & 0x1FF]) << 8));
+    uint32_t ColorFromBgr(uint16_t bgr) const {
         // 5 bits per channel expand to 8 with (v << 3) | (v >> 2), like the DAC.
         const uint32_t r5 = bgr & 0x1F, g5 = (bgr >> 5) & 0x1F, b5 = (bgr >> 10) & 0x1F;
         const uint32_t r = (r5 << 3) | (r5 >> 2);
         const uint32_t g = (g5 << 3) | (g5 >> 2);
         const uint32_t b = (b5 << 3) | (b5 >> 2);
         return (r << 16) | (g << 8) | b;
+    }
+
+    uint32_t Color(int index) const {
+        const uint16_t bgr = uint16_t(cgram[(index << 1) & 0x1FF] |
+                                      (uint16_t(cgram[((index << 1) | 1) & 0x1FF]) << 8));
+        return ColorFromBgr(bgr);
+    }
+
+    // $2130 bit 0: modes 3/4/7 take the low bit of each channel from the
+    // tilemap entry and the rest from the palette byte.
+    uint32_t DirectColor(int palette, int tile) const {
+        const int bgr = ((palette << 7) & 0x6000) + (tile & 0x1000) +
+                        ((palette << 4) & 0x0380) + ((tile >> 5) & 0x0040) +
+                        ((palette << 2) & 0x001C) + ((tile >> 9) & 0x0002);
+        return ColorFromBgr(uint16_t(bgr));
     }
 
     void SetBeamPosition(int h, int v) {
@@ -263,10 +276,25 @@ public:
         ++frames;
     }
 
+    // $2100 low nibble dims the final DAC output; bit 7 blanks the screen
+    // entirely (the backdrop is not shown while forced blank is active).
+    uint32_t ApplyBrightness(uint32_t color) const {
+        const int level = Brightness();
+        if (level == 15) return color;
+        const uint32_t r = ((color >> 16) & 0xFF) * level / 15;
+        const uint32_t g = ((color >> 8) & 0xFF) * level / 15;
+        const uint32_t b = (color & 0xFF) * level / 15;
+        return (r << 16) | (g << 8) | b;
+    }
+
     // One scanline with the registers as they stand now. The frame loop calls
     // this after HDMA and after any IRQ handler that changed the PPU registers.
     void RenderLine(uint32_t* out, int y) {
         if (y < 0 || y >= kHeight) return;
+        if (ForcedBlank()) {
+            std::fill(out + y * kWidth, out + (y + 1) * kWidth, 0u);
+            return;
+        }
         const uint32_t backdrop = Color(0);
         const bool backdropMath = (regs[0x31] & 0x20) != 0;
         const bool subscreenMath = (regs[0x30] & 0x02) != 0;
@@ -278,44 +306,66 @@ public:
             }
             out[y * kWidth + x] = color;
         }
-        if (ForcedBlank()) return;
         bool opaque[kWidth] = {};
         const int mode = BgMode();
-        // The PPU composites in a fixed order, not by drawing BG planes in
-        // numeric order. Draw back-to-front with each plane's tile-priority
-        // bit so a low-priority sprite can sit behind a high-priority BG tile.
-        auto bg = [&](int layer, int bpp, int prio) {
-            RenderBg(out, layer, bpp, y, opaque, prio);
-        };
-        auto spr = [&](int prio) { RenderSprites(out, y, opaque, prio); };
+        int bpp[4] = {2, 2, 2, 2};
+        int low[4] = {0, 0, 0, 0};
+        int high[4] = {0, 0, 0, 0};
+        int spr[4] = {3, 6, 9, 12};
+        int maxPriority = 12;
         if (mode == 0) {
-            bg(3, 2, 0); bg(2, 2, 0); spr(0); bg(3, 2, 1); bg(2, 2, 1); spr(1);
-            bg(1, 2, 0); bg(0, 2, 0); spr(2); bg(1, 2, 1); bg(0, 2, 1); spr(3);
+            low[0] = 8; high[0] = 11;
+            low[1] = 7; high[1] = 10;
+            low[2] = 2; high[2] = 5;
+            low[3] = 1; high[3] = 4;
         } else if (mode == 1) {
-            bg(2, 2, 0); spr(0);
-            if ((regs[0x05] & 0x08) == 0) bg(2, 2, 1);
-            spr(1); bg(1, 4, 0); bg(0, 4, 0); spr(2);
-            bg(1, 4, 1); bg(0, 4, 1); spr(3);
-            if (regs[0x05] & 0x08) bg(2, 2, 1);
-        } else if (mode == 2) {
-            bg(1, 4, 0); spr(0); bg(0, 4, 0); spr(1);
-            bg(1, 4, 1); spr(2); bg(0, 4, 1); spr(3);
-        } else if (mode == 3) {
-            bg(1, 4, 0); spr(0); bg(0, 8, 0); spr(1);
-            bg(1, 4, 1); spr(2); bg(0, 8, 1); spr(3);
-        } else if (mode == 4) {
-            bg(1, 2, 0); spr(0); bg(0, 8, 0); spr(1);
-            bg(1, 2, 1); spr(2); bg(0, 8, 1); spr(3);
-        } else if (mode == 5) {
-            bg(1, 2, 0); spr(0); bg(0, 4, 0); spr(1);
-            bg(1, 2, 1); spr(2); bg(0, 4, 1); spr(3);
+            bpp[0] = bpp[1] = 4;
+            if (regs[0x05] & 0x08) {
+                low[0] = 5; high[0] = 8;
+                low[1] = 4; high[1] = 7;
+                low[2] = 1; high[2] = 10;
+                spr[0] = 2; spr[1] = 3; spr[2] = 6; spr[3] = 9;
+            } else {
+                low[0] = 6; high[0] = 9;
+                low[1] = 5; high[1] = 8;
+                low[2] = 1; high[2] = 3;
+                spr[0] = 2; spr[1] = 4; spr[2] = 7; spr[3] = 10;
+            }
+            maxPriority = 10;
+        } else if (mode == 2 || mode == 3 || mode == 4 || mode == 5) {
+            bpp[0] = (mode == 2) ? 4 : (mode == 3) ? 8 : (mode == 4) ? 8 : 4;
+            bpp[1] = (mode == 2) ? 4 : (mode == 3) ? 4 : (mode == 4) ? 2 : 2;
+            low[0] = 3; high[0] = 7;
+            low[1] = 1; high[1] = 5;
+            spr[0] = 2; spr[1] = 4; spr[2] = 6; spr[3] = 8;
+            maxPriority = 8;
         } else if (mode == 6) {
-            spr(0); bg(0, 4, 0); spr(1); spr(2); bg(0, 4, 1); spr(3);
-        } else if (mode == 7) {
+            bpp[0] = 4;
+            low[0] = 2; high[0] = 5;
+            spr[0] = 1; spr[1] = 3; spr[2] = 4; spr[3] = 6;
+            maxPriority = 6;
+        }
+        // Draw from the front-most priority down so the first opaque pixel
+        // wins, matching the PPU's fixed priority chain.
+        if (mode == 7) {
+            const int sprMode7[4] = {1, 3, 4, 5};
+            for (int p = 5; p >= 3; --p) RenderSprites(out, y, opaque, p, sprMode7);
             RenderMode7(out, y, opaque);
-            RenderSprites(out, y, opaque);
+            RenderSprites(out, y, opaque, 1, sprMode7);
+        } else {
+            for (int p = maxPriority; p >= 1; --p) {
+                for (int layer = 0; layer < 4; ++layer) {
+                    if (low[layer] == 0 && high[layer] == 0) continue;
+                    if (low[layer] != p && high[layer] != p) continue;
+                    RenderBg(out, layer, bpp[layer], y, opaque, p, low[layer], high[layer]);
+                }
+                bool spriteAtPriority = false;
+                for (int q = 0; q < 4; ++q) spriteAtPriority |= (spr[q] == p);
+                if (spriteAtPriority) RenderSprites(out, y, opaque, p, spr);
+            }
         }
         RenderSubscreen(out, opaque, y, backdrop, mode);
+        for (int x = 0; x < kWidth; ++x) out[y * kWidth + x] = ApplyBrightness(out[y * kWidth + x]);
     }
 
     // Tilemap entry for a screen position, honouring the 32x32/64x32 layout bits.
@@ -349,7 +399,7 @@ private:
     };
 
     void RenderSprites(uint32_t* out, int onlyY = -1, bool* opaque = nullptr,
-                       int onlyPriority = -1) {
+                       int onlyPriority = -1, const int* priorityTable = nullptr) {
         if (!(regs[0x2C] & 0x10)) return;  // $212C bit 4: OBJ enabled
         const uint8_t objsel = regs[0x01];
         const int sizeCode = (objsel >> 5) & 0x07;
@@ -358,16 +408,17 @@ private:
         // name-select gap from bits 3-4.
         const uint32_t charBase = uint32_t(objsel & 0x03) << 13;
         const uint32_t nameGap = 0x1000u + (uint32_t((objsel >> 3) & 0x03) << 12);
-        // Higher OAM entries have lower priority, so draw back-to-front and
-        // let the earlier (lower-numbered) sprites overwrite the later ones.
+        // Higher OAM entries have lower priority, so walk forward and let the
+        // first sprite that reaches a pixel keep it.
         // $2103 bit 7 rotates the starting point for priority purposes.
         const int first = (regs[0x03] & 0x80) ? ((oamAddress >> 2) & 127) : 0;
-        for (int i = 127; i >= 0; --i) {
+        for (int i = 0; i < 128; ++i) {
             const int sprite = (first + i) & 127;
             const uint8_t base = uint8_t(sprite * 4);
             const uint8_t attr = oam[base + 3];
             const int priority = (attr >> 4) & 0x03;
-            if (onlyPriority >= 0 && priority != onlyPriority) continue;
+            const int globalPriority = priorityTable ? priorityTable[priority] : priority;
+            if (onlyPriority >= 0 && globalPriority != onlyPriority) continue;
             const uint8_t high = oam[0x200 + (sprite >> 2)];
             const int shift = (sprite & 3) * 2;
             const int xHigh = ((high >> shift) & 1) << 8;
@@ -408,6 +459,7 @@ private:
                             const int sy = y0 + ty * 8 + (flipY ? 7 - py : py);
                             if (onlyY >= 0 && sy != onlyY) continue;
                             if (sx < 0 || sx >= kWidth || sy < 0 || sy >= kHeight) continue;
+                            if (opaque && opaque[sx]) continue;
                             int color = 0;
                             for (int bit = 0; bit < 4; bit += 2) {
                                 const uint32_t plane = address + uint32_t(srcPy) + (bit ? 8u : 0u);
@@ -574,7 +626,8 @@ private:
 
     void RenderMode7(uint32_t* out, int onlyY = -1, bool* opaque = nullptr) {
         if (!BgEnabled(0)) return;
-        const bool wrap = (regs[0x1A] & 0x80) != 0;
+        const int repeat = (regs[0x1A] >> 6) & 0x03;
+        const bool wrap = repeat < 2;
         const bool flipX = (regs[0x1A] & 0x01) != 0;
         const bool flipY = (regs[0x1A] & 0x02) != 0;
         // M7X/M7Y and the BG1 scroll registers (M7HOFS/M7VOFS) are 13-bit signed.
@@ -588,6 +641,7 @@ private:
             const int sy = flipY ? (kHeight - 1 - y) : y;
             for (int x = 0; x < kWidth; ++x) {
                 const int sx = flipX ? (kWidth - 1 - x) : x;
+                if (opaque && opaque[x]) continue;
                 const int64_t dx = sx + hofs - cx;
                 const int64_t dy = sy + vofs - cy;
                 int64_t tx = (int64_t(m7a) * dx + int64_t(m7b) * dy + (int64_t(cx) << 8)) >> 8;
@@ -601,24 +655,26 @@ private:
                 const int color = vram[(tile * 64 + (py & 7) * 8 + (px & 7)) & 0x7FFF] >> 8;
                 if (color == 0) continue;
                 if (!WindowAllows(0, x)) continue;
-                out[y * kWidth + x] = ApplyMath(0, Color(color));
+                const uint32_t pixel = (regs[0x30] & 0x01) ? DirectColor(color, 0) : Color(color);
+                out[y * kWidth + x] = ApplyMath(0, pixel);
                 if (opaque) opaque[x] = true;
             }
         }
     }
 
     void RenderBg(uint32_t* out, int layer, int bpp, int onlyY = -1, bool* opaque = nullptr,
-                  int onlyPriority = -1) {
+                  int onlyPriority = -1, int prioLow = 0, int prioHigh = 0) {
         if (!BgEnabled(layer)) return;
         const int firstY = onlyY >= 0 ? onlyY : 0;
         const int lastY = onlyY >= 0 ? onlyY : kHeight - 1;
         for (int y = firstY; y <= lastY; ++y) {
-            RenderBgLine(out + y * kWidth, layer, bpp, y, opaque, false, onlyPriority);
+            RenderBgLine(out + y * kWidth, layer, bpp, y, opaque, false, onlyPriority,
+                         prioLow, prioHigh);
         }
     }
 
     void RenderBgLine(uint32_t* row, int layer, int bpp, int y, bool* opaque, bool sub,
-                      int onlyPriority = -1) {
+                      int onlyPriority = -1, int prioLow = 0, int prioHigh = 0) {
         const bool charLow = layer < 2;
         const uint8_t charReg = charLow ? 0x0B : 0x0C;
         const int nibble = (layer & 1) ? 4 : 0;
@@ -634,13 +690,17 @@ private:
         uint16_t entry = 0;
         for (int x = 0; x < kWidth; ++x) {
             if (!WindowAllows(layer, x, sub)) continue;
+            if (opaque && opaque[x]) continue;
             const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + scrollH;
             const int tileX = sx / tileSize;
             if (tileX != cachedTileX) {
                 entry = TilemapEntry(layer, sx, syBase, tileSize);
                 cachedTileX = tileX;
             }
-            if (onlyPriority >= 0 && ((entry >> 13) & 1) != onlyPriority) continue;
+            if (onlyPriority >= 0) {
+                const int tilePriority = (entry & 0x2000) ? prioHigh : prioLow;
+                if (tilePriority != onlyPriority) continue;
+            }
             const int palette = (entry >> 10) & 0x07;
             const bool flipX = (entry & 0x4000) != 0;
             const bool flipY = (entry & 0x8000) != 0;
@@ -668,8 +728,11 @@ private:
                 }
             }
             if (color == 0) continue;  // transparent: lower layers show through
-            row[x] = sub ? Color(palette * (1 << bpp) + color)
-                         : ApplyMath(layer, Color(palette * (1 << bpp) + color));
+            uint32_t pixel = Color(palette * (1 << bpp) + color);
+            const int bgMode = BgMode();
+            if ((regs[0x30] & 0x01) && (bgMode == 3 || bgMode == 4 || bgMode == 7))
+                pixel = DirectColor(palette * (1 << bpp) + color, entry);
+            row[x] = sub ? pixel : ApplyMath(layer, pixel);
             if (opaque) opaque[x] = true;
         }
     }

@@ -193,12 +193,24 @@ void TestTransparencyAndBlank() {
     SetColor(ppu, 0, 0x7FFF);
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x212C, 0x01);
-    ppu.Write(0x2100, 0x80);  // forced blank -> everything is the backdrop
+    ppu.Write(0x2100, 0x80);  // forced blank blanks the DAC output
     const auto blank = Frame(ppu);
-    CHECK_EQ(blank[0], 0xFFFFFFu);
+    CHECK_EQ(blank[0], 0x000000u);
     ppu.Write(0x2100, 0x0F);
     const auto drawn = Frame(ppu);  // tile 0 is all colour 0 (transparent)
     CHECK_EQ(drawn[0], 0xFFFFFFu);
+}
+
+void TestBrightness() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x7FFF);
+    ppu.Write(0x2100, 0x08);  // brightness 8/15
+    const auto half = Frame(ppu);
+    CHECK_EQ(half[0], 0x888888u);
+    ppu.Write(0x2100, 0x00);  // brightness 0 -> black
+    const auto black = Frame(ppu);
+    CHECK_EQ(black[0], 0x000000u);
 }
 
 void TestFlipX() {
@@ -229,6 +241,21 @@ void TestMode7() {
     const auto pixels = Frame(ppu);
     CHECK_EQ(ppu.m7a, 0x0100);
     CHECK_EQ(pixels[0], 0x00FF00u);
+}
+
+void TestMode7DirectColor() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0x38, 0x001F);  // CGRAM red; direct colour must ignore it
+    ppu.Write(0x2105, 0x07);
+    ppu.Write(0x212C, 0x01);
+    ppu.Write(0x2100, 0x0F);
+    ppu.Write(0x2130, 0x01);      // direct colour
+    ppu.Write(0x211B, 0x00); ppu.Write(0x211B, 0x01);
+    ppu.Write(0x211E, 0x00); ppu.Write(0x211E, 0x01);
+    ppu.vram[0] = 0x3800;         // tile 0, palette byte $38 (green)
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0x00E700u);
 }
 
 void Test4bppPlaneRows() {
@@ -565,8 +592,10 @@ int main() {
     TestSpriteHighTilePage();
     TestMode0Render();
     TestTransparencyAndBlank();
+    TestBrightness();
     TestFlipX();
     TestMode7();
+    TestMode7DirectColor();
     Test4bppPlaneRows();
     Test16x16BgTiles();
     TestOamPorts();
