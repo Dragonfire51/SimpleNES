@@ -391,7 +391,7 @@ void RedrawTitleBar(HWND hwnd) {
 
 void AddAeroItem(HMENU menu, UINT_PTR id, const char* text, UINT flags = 0);
 void AddAeroSeparator(HMENU menu);
-void AddAeroPopup(HMENU parent, HMENU submenu, const char* text);
+void AddAeroPopup(HMENU parent, HMENU submenu, const char* text, bool ownerDraw = true);
 
 HMENU CreateMainMenu() {
     HMENU menubar = CreateMenu();
@@ -458,12 +458,12 @@ HMENU CreateMainMenu() {
     HMENU helpMenu = CreatePopupMenu();
     AddAeroItem(helpMenu, ID_HELP_ABOUT, "&About SNES Emu...");
 
-    AddAeroPopup(menubar, fileMenu, "&File");
-    AddAeroPopup(menubar, emulationMenu, "&Emulation");
-    AddAeroPopup(menubar, videoMenu, "&Video");
-    AddAeroPopup(menubar, audioMenu, "&Audio");
-    AddAeroPopup(menubar, inputMenu, "&Input");
-    AddAeroPopup(menubar, helpMenu, "&Help");
+    AddAeroPopup(menubar, fileMenu, "&File", false);
+    AddAeroPopup(menubar, emulationMenu, "&Emulation", false);
+    AddAeroPopup(menubar, videoMenu, "&Video", false);
+    AddAeroPopup(menubar, audioMenu, "&Audio", false);
+    AddAeroPopup(menubar, inputMenu, "&Input", false);
+    AddAeroPopup(menubar, helpMenu, "&Help", false);
     return menubar;
 }
 
@@ -509,11 +509,24 @@ void AddAeroSeparator(HMENU menu) {
     AppendMenuA(menu, MF_OWNERDRAW, 0, reinterpret_cast<LPCSTR>(entry));
 }
 
-void AddAeroPopup(HMENU parent, HMENU submenu, const char* text) {
-    // Keep the top-level bar and submenu parents native: Windows owns their
-    // hit testing and arrow drawing. Their leaf items are owner-drawn, which is
-    // where the Aero gradient and glossy selection are most visible.
-    AppendMenuA(parent, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), text);
+void AddAeroPopup(HMENU parent, HMENU submenu, const char* text, bool ownerDraw) {
+    // The top-level bar stays native so Windows keeps its hit testing and
+    // height. Submenu parents must be owner-drawn too: a native MF_POPUP row
+    // keeps the short system height inside a menu whose leaves measure 26 px,
+    // so "Load State" and "Save State" overlapped each other.
+    if (!ownerDraw) {
+        AppendMenuA(parent, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), text);
+        return;
+    }
+    MenuEntry* entry = NewMenuEntry(text, false, true, false);
+    MENUITEMINFOA info{};
+    info.cbSize = sizeof(info);
+    info.fMask = MIIM_FTYPE | MIIM_SUBMENU | MIIM_DATA | MIIM_STRING;
+    info.fType = MFT_OWNERDRAW;
+    info.hSubMenu = submenu;
+    info.dwItemData = reinterpret_cast<ULONG_PTR>(entry);
+    info.dwTypeData = const_cast<char*>(text);
+    InsertMenuItemA(parent, GetMenuItemCount(parent), TRUE, &info);
 }
 
 void SplitMenuText(const std::string& source, std::string* label, std::string* shortcut) {
@@ -612,21 +625,6 @@ void DrawAeroMenu(const DRAWITEMSTRUCT* item) {
         shortcutRect.right -= entry->submenu ? 22 : 10;
         DrawTextA(dc, shortcut.c_str(), -1, &shortcutRect,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    }
-
-    if (entry->submenu) {
-        POINT arrow[3] = {{rect.right - 15, rect.top + (rect.bottom - rect.top) / 2 - 3},
-                          {rect.right - 9, rect.top + (rect.bottom - rect.top) / 2},
-                          {rect.right - 15, rect.top + (rect.bottom - rect.top) / 2 + 3}};
-        HBRUSH brush = CreateSolidBrush(disabled ? RGB(150, 164, 170) : aero::kInk);
-        HPEN pen = CreatePen(PS_SOLID, 1, disabled ? RGB(150, 164, 170) : aero::kInk);
-        HGDIOBJ oldBrush = SelectObject(dc, brush);
-        HGDIOBJ oldPen = SelectObject(dc, pen);
-        Polygon(dc, arrow, 3);
-        SelectObject(dc, oldPen);
-        SelectObject(dc, oldBrush);
-        DeleteObject(pen);
-        DeleteObject(brush);
     }
 
     SelectObject(dc, old);

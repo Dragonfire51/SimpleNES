@@ -202,10 +202,12 @@ private:
     }
 
     // Runs one frame in scanline order: vblank first (the NMI handler uploads
-    // tiles and sets the PPU up), then the 239 visible lines.
+    // tiles and sets the PPU up), then the visible lines for the current mode.
     // HDMA runs before each visible line and the line is drawn before that
     // line's CPU slice, so an IRQ handler that waits for HBlank changes the
-    // next line.
+    // next line. In 224-line mode the extra 15 lines are still rendered after
+    // the visible period for games such as FEDA that draw into that area
+    // without setting SETINI.
     void RunCpuFrame(bool render = true) {
         if (render) {
             for (uint32_t& pixel : m_framebuffer) pixel = 0;
@@ -238,8 +240,14 @@ private:
                         (frameLine < kCpuCycleRemainder ? 1 : 0), true);
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
         }
+        if (render) {
+            for (int line = visibleLines; line < m_ppu.RenderHeight(); ++line) {
+                m_ppu.SetBeamPosition(0, line);
+                m_ppu.RenderLine(m_framebuffer.data(), line);
+            }
+            ++m_ppu.frames;
+        }
         m_bus.SetHblankFlag(false);
-        if (render) ++m_ppu.frames;
     }
 
     void DrawCpuMonitor() {
@@ -415,11 +423,10 @@ public:
             }
             if (offset == 0x4200) {
                 if (value & 0x80) ++m_nmiEnables;
-                if (m_reg4200Count < 16) {
-                    m_reg4200[m_reg4200Count].value = value;
-                    m_reg4200[m_reg4200Count].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
-                    ++m_reg4200Count;
-                }
+                const int slot = m_reg4200Count % 16;
+                m_reg4200[slot].value = value;
+                m_reg4200[slot].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
+                ++m_reg4200Count;
             }
             if (offset >= 0x4302 && offset <= 0x4304 && m_a1LogCount < 24) {
                 m_a1Log[m_a1LogCount].offset = uint8_t(offset - 0x4300);
@@ -574,8 +581,8 @@ public:
     uint8_t A1LogOffset(int i) const { return m_a1Log[i].offset; }
     uint8_t A1LogValue(int i) const { return m_a1Log[i].value; }
     uint32_t A1LogPc(int i) const { return m_a1Log[i].pc; }
-    uint8_t Reg4200Value(int i) const { return m_reg4200[i].value; }
-    uint32_t Reg4200Pc(int i) const { return m_reg4200[i].pc; }
+    uint8_t Reg4200Value(int i) const { return m_reg4200[i % 16].value; }
+    uint32_t Reg4200Pc(int i) const { return m_reg4200[i % 16].pc; }
     uint8_t Last420B() const { return m_last420B; }
     uint8_t Last420C() const { return m_last420C; }
     const uint64_t* PcHistogram() const { return m_pcHist; }
@@ -606,7 +613,7 @@ public:
     }
 
     const uint32_t* GetFramebuffer() const { return m_framebuffer.data(); }
-    int VisibleHeight() const { return m_ppu.ActiveHeight(); }
+    int VisibleHeight() const { return m_ppu.RenderHeight(); }
     uint32_t GetFrameCounter() const { return m_frameCounter; }
     void SetFrameCounter(uint32_t value) { m_frameCounter = value; }
 

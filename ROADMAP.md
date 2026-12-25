@@ -238,6 +238,8 @@ usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
 esperando para siempre en su handshake de NMI. Ahora la espera termina y el
 juego sigue su secuencia de arranque.
 
+**0.6.27** restaura los créditos iniciales de FEDA: el nibble de base de caracteres de BG selecciona bloques de 0x1000 palabras de VRAM, así que la base a media escala que se probó durante el trabajo de las 239 líneas desplazaba cada glifo al vecino y los créditos parecían dos imágenes superpuestas. Una prueba del PPU fija ahora esa base. Las filas padre de los submenús se dibujan owner-draw para que Load State y Save State no se solapen, y los sprites se leen por línea con el modo 7 enmascarando cada producto, lo que mantiene rápida la intro sin cambiar la imagen.
+
 **0.6.26** renderiza siempre el frame completo de 239 líneas, como Mednafen: FEDA coloca la narración en las líneas 224-238 sin activar el bit 2 de `SETINI`, así que el límite de 224 líneas cortaba la tercera línea. El núcleo usa el vblank de 23 líneas para mantener los 262 barridos y los backends escalan la altura activa conservando la proporción.
 
 **0.6.25** ajusta el reloj del APU a 1,025296 MHz (24.607.104 / 24) frente al S-CPU NTSC, en vez del 1,024 MHz redondeado, y el resampler toma 32.040 Hz. La música deja de sonar un 0,13% más grave y de desfasarse poco a poco respecto al vídeo.

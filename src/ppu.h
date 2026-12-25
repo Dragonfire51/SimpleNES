@@ -11,6 +11,7 @@ class Ppu {
 public:
     static constexpr int kWidth = 256;
     static constexpr int kHeight = 239;  // full NTSC frame, including overscan
+    static constexpr int kVisibleHeight = 224;
     static constexpr uint32_t kVramWords = 0x8000;
     static constexpr uint32_t kCgramBytes = 0x200;
     static constexpr uint32_t kOamBytes = 0x220;
@@ -88,10 +89,12 @@ public:
     int BgMode() const { return regs[0x05] & 0x07; }
     bool BgEnabled(int layer) const { return (regs[0x2C] & (1u << layer)) != 0; }
     bool Overscan() const { return (regs[0x33] & 0x04) != 0; }
-    // Always render the full 239-line frame. FEDA keeps narration in lines
-    // 224-238 without setting SETINI, and Mednafen shows it, so stopping at 224
-    // clips the last line.
-    int ActiveHeight() const { return kHeight; }
+    // Timing height: 224 lines normally, 239 when SETINI bit 2 is set. FEDA
+    // leaves SETINI clear but still draws narration in lines 224-238, so the
+    // frame buffer always renders the full 239 lines; only the vblank length
+    // follows the real mode.
+    int ActiveHeight() const { return Overscan() ? kHeight : kVisibleHeight; }
+    int RenderHeight() const { return kHeight; }
 
     // Only the H/V counters answer: everything else reads as open bus for now.
     uint8_t Read(uint32_t address) {
@@ -277,7 +280,7 @@ public:
 
     // Renders one 256x239 frame as 0x00RRGGBB.
     void Render(uint32_t* out) {
-        for (int y = 0; y < ActiveHeight(); ++y) RenderLine(out, y);
+        for (int y = 0; y < RenderHeight(); ++y) RenderLine(out, y);
         ++frames;
     }
 
@@ -295,7 +298,7 @@ public:
     // One scanline with the registers as they stand now. The frame loop calls
     // this after HDMA and after any IRQ handler that changed the PPU registers.
     void RenderLine(uint32_t* out, int y) {
-        if (y < 0 || y >= ActiveHeight()) return;
+        if (y < 0 || y >= RenderHeight()) return;
         if (ForcedBlank()) {
             std::fill(out + y * kWidth, out + (y + 1) * kWidth, 0u);
             return;
@@ -439,13 +442,51 @@ private:
             const bool flipY = (attr & 0x80) != 0;
             const int tilesX = (spriteW + 7) / 8;
             const int tilesY = (spriteH + 7) / 8;
+            const int blockRows = spriteW / 8;
+            // RenderLine only ever asks for one scanline. The old code walked
+            // every tile and every pixel of every sprite and discarded the
+            // other rows, which made large sprites and Mode 7 intros crawl.
+            if (onlyY >= 0) {
+                if (onlyY < y0 || onlyY >= y0 + spriteH) continue;
+                const int ty = (onlyY - y0) / 8;
+                const int srcPy = (onlyY - y0) % 8;
+                const int tileRow = flipY
+                    ? (ty / blockRows) * blockRows + (blockRows - 1 - ty % blockRows)
+                    : ty;
+                for (int tx = 0; tx < tilesX; ++tx) {
+                    const int tileCol = flipX ? tilesX - 1 - tx : tx;
+                    const int chrx = ((tile & 0x0F) + tileCol) & 0x0F;
+                    const int chry = (((tile >> 4) & 0x0F) + tileRow) & 0x0F;
+                    const int nameSelect = (tile >> 8) & 1;
+                    const int tileNumber = (nameSelect << 8) | (chry << 4) | chrx;
+                    const uint32_t address = charBase +
+                        (nameSelect ? nameGap : 0u) +
+                        uint32_t(tileNumber & 0xFF) * 16u;
+                    for (int px = 0; px < 8; ++px) {
+                        const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
+                        if (sx < 0 || sx >= kWidth) continue;
+                        if (opaque && opaque[sx]) continue;
+                        int color = 0;
+                        for (int bit = 0; bit < 4; bit += 2) {
+                            const uint32_t plane = address + uint32_t(srcPy) + (bit ? 8u : 0u);
+                            const uint8_t low = uint8_t(vram[plane & 0x7FFF] & 0xFF);
+                            const uint8_t high = uint8_t(vram[plane & 0x7FFF] >> 8);
+                            color |= ((low >> (7 - px)) & 1) << bit;
+                            color |= ((high >> (7 - px)) & 1) << (bit + 1);
+                        }
+                        if (color == 0) continue;
+                        out[onlyY * kWidth + sx] = ApplyMath(-1, Color(palette + color));
+                        if (opaque) opaque[sx] = true;
+                    }
+                }
+                continue;
+            }
             for (int ty = 0; ty < tilesY; ++ty) {
                 for (int tx = 0; tx < tilesX; ++tx) {
                     // Flips mirror the whole sprite grid. Vertical flip
                     // reverses each width-sized block instead of the full
                     // height, which is how the PPU walks non-square sprites.
                     const int tileCol = flipX ? tilesX - 1 - tx : tx;
-                    const int blockRows = spriteW / 8;
                     const int tileRow = flipY
                         ? (ty / blockRows) * blockRows + (blockRows - 1 - ty % blockRows)
                         : ty;
@@ -462,8 +503,7 @@ private:
                         for (int px = 0; px < 8; ++px) {
                             const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
                             const int sy = y0 + ty * 8 + (flipY ? 7 - py : py);
-                            if (onlyY >= 0 && sy != onlyY) continue;
-                            if (sx < 0 || sx >= kWidth || sy < 0 || sy >= ActiveHeight()) continue;
+                            if (sx < 0 || sx >= kWidth || sy < 0 || sy >= RenderHeight()) continue;
                             if (opaque && opaque[sx]) continue;
                             int color = 0;
                             for (int bit = 0; bit < 4; bit += 2) {
@@ -641,22 +681,46 @@ private:
         const int hofs = SignExtend13(bgH[0]);
         const int vofs = SignExtend13(bgV[0]);
         const int firstY = onlyY >= 0 ? onlyY : 0;
-        const int lastY = onlyY >= 0 ? onlyY : ActiveHeight() - 1;
+        const int lastY = onlyY >= 0 ? onlyY : RenderHeight() - 1;
+        int orgX = (hofs - cx) & ~0x1C00;
+        int orgY = (vofs - cy) & ~0x1C00;
+        if (orgX < 0) orgX |= 0x1C00;
+        if (orgY < 0) orgY |= 0x1C00;
+        const int64_t mask = ~int64_t(0x3F);
         for (int y = firstY; y <= lastY; ++y) {
-            const int sy = flipY ? (ActiveHeight() - 1 - y) : y;
+            const int sy = flipY ? (255 - y) : y;
             for (int x = 0; x < kWidth; ++x) {
-                const int sx = flipX ? (kWidth - 1 - x) : x;
+                const int sx = flipX ? (255 - x) : x;
                 if (opaque && opaque[x]) continue;
-                const int64_t dx = sx + hofs - cx;
-                const int64_t dy = sy + vofs - cy;
-                int64_t tx = (int64_t(m7a) * dx + int64_t(m7b) * dy + (int64_t(cx) << 8)) >> 8;
-                int64_t ty = (int64_t(m7c) * dx + int64_t(m7d) * dy + (int64_t(cy) << 8)) >> 8;
-                if (!wrap && (((tx | ty) & ~int64_t(0x3FF)) != 0)) continue;
-                const int px = int(tx) & 0x3FF;
-                const int py = int(ty) & 0x3FF;
-                // Mode 7: the 128x128 tilemap lives in the low bytes of VRAM and
-                // the 8x8 character data in the high bytes.
-                const int tile = vram[((py >> 3) * 128 + (px >> 3)) & 0x7FFF] & 0xFF;
+                // The PPU masks the origin and each product separately before
+                // adding them. Keeping the full products changes which source
+                // tile a pixel lands on at tile boundaries and leaves 1 px
+                // seams across Mode 7 artwork.
+                int64_t tx = ((int64_t(m7a) * orgX) & mask) +
+                             ((int64_t(m7b) * orgY) & mask) + (int64_t(cx) << 8) +
+                             ((int64_t(m7b) * sy) & mask) + int64_t(m7a) * sx;
+                int64_t ty = ((int64_t(m7c) * orgX) & mask) +
+                             ((int64_t(m7d) * orgY) & mask) + (int64_t(cy) << 8) +
+                             ((int64_t(m7d) * sy) & mask) + int64_t(m7c) * sx;
+                tx >>= 8;
+                ty >>= 8;
+                const bool outside = ((tx | ty) & ~int64_t(0x3FF)) != 0;
+                if (!wrap && outside) {
+                    // Screen over 2 is transparent; 3 fills with tile 00h.
+                    if (repeat == 2) continue;
+                }
+                int px = int(tx) & 0x3FF;
+                int py = int(ty) & 0x3FF;
+                int tile;
+                if (!wrap && outside) {
+                    tile = 0;
+                    px &= 7;
+                    py &= 7;
+                } else {
+                    // Mode 7: the 128x128 tilemap lives in the low bytes of VRAM
+                    // and the 8x8 character data in the high bytes.
+                    tile = vram[((py >> 3) * 128 + (px >> 3)) & 0x7FFF] & 0xFF;
+                }
                 const int color = vram[(tile * 64 + (py & 7) * 8 + (px & 7)) & 0x7FFF] >> 8;
                 if (color == 0) continue;
                 if (!WindowAllows(0, x)) continue;
@@ -671,7 +735,7 @@ private:
                   int onlyPriority = -1, int prioLow = 0, int prioHigh = 0) {
         if (!BgEnabled(layer)) return;
         const int firstY = onlyY >= 0 ? onlyY : 0;
-        const int lastY = onlyY >= 0 ? onlyY : ActiveHeight() - 1;
+        const int lastY = onlyY >= 0 ? onlyY : RenderHeight() - 1;
         for (int y = firstY; y <= lastY; ++y) {
             RenderBgLine(out + y * kWidth, layer, bpp, y, opaque, false, onlyPriority,
                          prioLow, prioHigh);
@@ -683,6 +747,8 @@ private:
         const bool charLow = layer < 2;
         const uint8_t charReg = charLow ? 0x0B : 0x0C;
         const int nibble = (layer & 1) ? 4 : 0;
+        // $210B/$210C give the character base in 4 KiB units, which is also the
+        // VRAM word address here.
         const uint32_t charBase = uint32_t((regs[charReg] >> nibble) & 0x0F) << 12;
         const int mosaic = ((regs[0x06] >> (layer + 4)) & 1) ? ((regs[0x06] & 0x0F) + 1) : 1;
         const int tileSize = ((regs[0x05] >> (4 + layer)) & 1) ? 16 : 8;

@@ -163,6 +163,22 @@ void TestSpriteHighTilePage() {
     CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
 }
 
+void TestBgCharBaseNibble() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 1, 0x001F);   // red
+    ppu.Write(0x2105, 0x00);    // mode 0
+    ppu.Write(0x2107, 0x04);    // map at $0400
+    ppu.Write(0x210B, 0x01);    // BG1 chars at $1000 words, not $0800
+    ppu.Write(0x212C, 0x01);    // BG1 on
+    ppu.Write(0x2100, 0x0F);
+    for (int row = 0; row < 8; ++row) ppu.vram[0x1000 + row] = 0x00FF;
+    ppu.vram[0x0400] = 0x0000;
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0xFF0000u);
+}
+
 void TestMode0Render() {
     Ppu ppu;
     ppu.Reset();
@@ -583,10 +599,12 @@ void TestFrameHeight() {
     Ppu ppu;
     ppu.Reset();
     CHECK_EQ(ppu.Overscan(), false);
-    CHECK_EQ(ppu.ActiveHeight(), 239);
+    CHECK_EQ(ppu.ActiveHeight(), 224);
+    CHECK_EQ(ppu.RenderHeight(), 239);
     ppu.Write(0x2133, 0x04);
     CHECK_EQ(ppu.Overscan(), true);
     CHECK_EQ(ppu.ActiveHeight(), 239);
+    CHECK_EQ(ppu.RenderHeight(), 239);
     std::vector<uint32_t> pixels(256 * 239);
     ppu.Render(pixels.data());
 }
@@ -602,6 +620,7 @@ int main() {
     TestTilemapEntry();
     TestSpriteSizeBit();
     TestSpriteHighTilePage();
+    TestBgCharBaseNibble();
     TestMode0Render();
     TestTransparencyAndBlank();
     TestBrightness();
