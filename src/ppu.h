@@ -31,8 +31,8 @@ public:
     uint16_t vramShift = 0;
     uint16_t cgramAddress = 0;
     bool cgramLow = true;
-    uint16_t oamAddress = 0;  // 9-bit word address; bit 8 selects the high table
-    uint8_t oamFlip = 0;      // 0 = low byte of the pair, 1 = high byte
+    uint16_t oamAddress = 0;  // 10-bit byte address; bit 9 selects the high table
+    uint8_t oamLatch = 0;     // first byte of the low-table pair
     uint8_t fixedColor[3] = {};  // COLDATA red/green/blue, 5 bits each
     uint8_t latch = 0;          // $2139/$213A style low/high latch
     uint8_t m7Latch = 0;
@@ -67,7 +67,7 @@ public:
         cgramAddress = 0;
         cgramLow = true;
         oamAddress = 0;
-        oamFlip = 0;
+        oamLatch = 0;
         m7a = m7d = 0x0100;
         m7b = m7c = 0;
         m7x = m7y = 0;
@@ -174,26 +174,30 @@ public:
                 if (value & 0x80) fixedColor[2] = value & 0x1F;
                 break;
             case 0x02:  // OAMADDL
-                oamAddress = uint16_t(((regs[0x03] & 1) << 8) | value);
-                oamFlip = 0;
+                oamAddress = uint16_t((oamAddress & 0x200) | (value << 1));
                 break;
-            case 0x03:  // OAMADDH: bit 0 is address bit 8, bit 7 enables priority rotation
-                oamAddress = uint16_t(((value & 1) << 8) | regs[0x02]);
-                oamFlip = 0;
+            case 0x03:  // OAMADDH: bit 0 is address bit 9, bit 7 enables priority rotation
+                oamAddress = uint16_t(((value & 1) << 9) | (oamAddress & 0x1FE));
                 break;
-            case 0x04:  // OAMDATA: pairs of bytes; bit 8 addresses the 32-byte high table
-                if (oamAddress & 0x100) {
-                    oam[0x200 + ((oamAddress & 0x0F) << 1) + oamFlip] = value;
+            case 0x04:  // OAMDATA: low table pairs bytes; high table is byte addressed
+                if (oamAddress & 0x200) {
+                    oam[oamAddress & 0x21F] = value;
+                } else if ((oamAddress & 1) == 0) {
+                    oamLatch = value;
                 } else {
-                    oam[((oamAddress & 0xFF) << 1) + oamFlip] = value;
+                    oam[oamAddress & 0x1FE] = oamLatch;
+                    oam[(oamAddress & 0x1FE) + 1] = value;
                 }
-                oamFlip ^= 1;
-                if (!oamFlip) oamAddress = uint16_t((oamAddress + 1) & 0x1FF);
+                oamAddress = uint16_t((oamAddress + 1) & 0x3FF);
+                if (oamAddress >= 0x220) oamAddress = 0x200;
                 break;
             case 0x0D: case 0x0F: case 0x11: case 0x13: {  // BG1-4 HOFS
                 const int layer = (offset - 0x0D) / 2;
-                bgH[layer] = uint16_t((value << 8) | (bgofsPPU1 & ~7) | (bgofsPPU2 & 7));
-                bgofsPPU1 = bgofsPPU2 = value;
+                // Hardware keeps the low 3 bits of the previous BGnHOFS in the
+                // latch and takes the high 3 bits from the register being
+                // written; the latch is shared by all four BG scroll ports.
+                bgH[layer] = uint16_t((value << 8) | (bgofsPPU1 & ~7) | ((bgH[layer] >> 8) & 7));
+                bgofsPPU1 = value;
                 break;
             }
             case 0x0E: case 0x10: case 0x12: case 0x14: {  // BG1-4 VOFS
@@ -349,17 +353,23 @@ private:
         if (!(regs[0x2C] & 0x10)) return;  // $212C bit 4: OBJ enabled
         const uint8_t objsel = regs[0x01];
         const int sizeCode = (objsel >> 5) & 0x07;
-        const uint32_t charBase = uint32_t(objsel & 0x07) << 13;
-        const uint32_t nameGap = uint32_t((objsel >> 3) & 0x03) << 12;
-        // Higher OAM entries have lower priority, so draw 127..0 and let the
-        // earlier (lower-numbered) sprites overwrite the later ones.
+        // OBSEL bits 0-1 give the sprite tile base in 16 KiB steps. Tile
+        // numbers $100-$1FF start 8 KiB after the first 256 tiles, plus the
+        // name-select gap from bits 3-4.
+        const uint32_t charBase = uint32_t(objsel & 0x03) << 13;
+        const uint32_t nameGap = 0x1000u + (uint32_t((objsel >> 3) & 0x03) << 12);
+        // Higher OAM entries have lower priority, so draw back-to-front and
+        // let the earlier (lower-numbered) sprites overwrite the later ones.
+        // $2103 bit 7 rotates the starting point for priority purposes.
+        const int first = (regs[0x03] & 0x80) ? ((oamAddress >> 2) & 127) : 0;
         for (int i = 127; i >= 0; --i) {
-            const uint8_t base = uint8_t(i * 4);
+            const int sprite = (first + i) & 127;
+            const uint8_t base = uint8_t(sprite * 4);
             const uint8_t attr = oam[base + 3];
             const int priority = (attr >> 4) & 0x03;
             if (onlyPriority >= 0 && priority != onlyPriority) continue;
-            const uint8_t high = oam[0x200 + (i >> 2)];
-            const int shift = (i & 3) * 2;
+            const uint8_t high = oam[0x200 + (sprite >> 2)];
+            const int shift = (sprite & 3) * 2;
             const int xHigh = ((high >> shift) & 1) << 8;
             const bool big = ((high >> (shift + 1)) & 1) != 0;
             const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
@@ -375,12 +385,24 @@ private:
             const int tilesY = (spriteH + 7) / 8;
             for (int ty = 0; ty < tilesY; ++ty) {
                 for (int tx = 0; tx < tilesX; ++tx) {
-                    const int sequence = ty * 16 + tx;
-                    const int tileNumber = (tile + sequence) & 0x1FF;
+                    // Flips mirror the whole sprite grid. Vertical flip
+                    // reverses each width-sized block instead of the full
+                    // height, which is how the PPU walks non-square sprites.
+                    const int tileCol = flipX ? tilesX - 1 - tx : tx;
+                    const int blockRows = spriteW / 8;
+                    const int tileRow = flipY
+                        ? (ty / blockRows) * blockRows + (blockRows - 1 - ty % blockRows)
+                        : ty;
+                    // Tile columns and rows wrap within the 16x16 name grid.
+                    const int chrx = ((tile & 0x0F) + tileCol) & 0x0F;
+                    const int chry = (((tile >> 4) & 0x0F) + tileRow) & 0x0F;
+                    const int nameSelect = (tile >> 8) & 1;
+                    const int tileNumber = (nameSelect << 8) | (chry << 4) | chrx;
                     const uint32_t address = charBase +
-                        (tileNumber >= 0x100 ? nameGap : 0u) +
+                        (nameSelect ? nameGap : 0u) +
                         uint32_t(tileNumber & 0xFF) * 16u;
                     for (int py = 0; py < 8; ++py) {
+                        const int srcPy = flipY ? 7 - py : py;
                         for (int px = 0; px < 8; ++px) {
                             const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
                             const int sy = y0 + ty * 8 + (flipY ? 7 - py : py);
@@ -388,7 +410,7 @@ private:
                             if (sx < 0 || sx >= kWidth || sy < 0 || sy >= kHeight) continue;
                             int color = 0;
                             for (int bit = 0; bit < 4; bit += 2) {
-                                const uint32_t plane = address + uint32_t(py) + (bit ? 8u : 0u);
+                                const uint32_t plane = address + uint32_t(srcPy) + (bit ? 8u : 0u);
                                 const uint8_t low = uint8_t(vram[plane & 0x7FFF] & 0xFF);
                                 const uint8_t high = uint8_t(vram[plane & 0x7FFF] >> 8);
                                 color |= ((low >> (7 - px)) & 1) << bit;

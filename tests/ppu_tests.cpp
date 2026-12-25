@@ -103,7 +103,7 @@ void TestBgScrollLatchIsShared() {
     ppu.Reset();
     ppu.Write(0x210D, 0x34);  // BG1HOFS completes with the previous byte
     ppu.Write(0x210F, 0x01);  // BG2HOFS borrows the same shared latch
-    CHECK_EQ(ppu.bgH[1], 0x134);
+    CHECK_EQ(ppu.bgH[1], 0x130);
     ppu.Write(0x210E, 0x77);  // BG1VOFS low
     ppu.Write(0x2110, 0x02);  // BG2VOFS high, completed by the shared latch
     CHECK_EQ(ppu.bgV[1], 0x277);
@@ -151,14 +151,14 @@ void TestSpriteHighTilePage() {
     SetColor(ppu, 0, 0x0000);
     SetColor(ppu, 128 + 1, 0x001F);
     ppu.Write(0x2105, 0x00);
-    ppu.Write(0x2101, 0x08);  // OBSEL name select 1: tiles $100-$1FF at +$1000
+    ppu.Write(0x2101, 0x08);  // OBSEL name select 1: tiles $100-$1FF at +$2000
     ppu.Write(0x212C, 0x10);
     ppu.Write(0x2100, 0x0F);
     ppu.oam[0] = 0;
     ppu.oam[1] = 0;
     ppu.oam[2] = 0x00;        // tile low byte
     ppu.oam[3] = 0x01;        // tile bit 8, palette 0
-    ppu.vram[0x1000] = 0x0080;  // tile $100, pixel 0, colour 1
+    ppu.vram[0x2000] = 0x0080;  // tile $100, pixel 0, colour 1
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
 }
@@ -281,11 +281,32 @@ void TestOamPorts() {
     ppu.Write(0x2104, 0x34);
     CHECK_EQ(ppu.oam[0], 0x12);
     CHECK_EQ(ppu.oam[1], 0x34);
-    ppu.Write(0x2103, 0x01);  // address $100: high table
+    ppu.Write(0x2102, 0x00);  // OAMADDL preserves the high-table bit
+    ppu.Write(0x2103, 0x01);  // address $200: high table
     ppu.Write(0x2104, 0xAA);
     ppu.Write(0x2104, 0xBB);
     CHECK_EQ(ppu.oam[0x200], 0xAA);
     CHECK_EQ(ppu.oam[0x201], 0xBB);
+}
+
+void TestOamHighTableBytes() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2102, 0x00);
+    ppu.Write(0x2103, 0x01);  // high table, byte addressed
+    for (int i = 0; i < 32; ++i) ppu.Write(0x2104, uint8_t(i));
+    for (int i = 0; i < 32; ++i) CHECK_EQ(ppu.oam[0x200 + i], i);
+    CHECK_EQ(ppu.oamAddress, 0x200);
+}
+
+void TestOamDmaLayout() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2102, 0x00);
+    for (int i = 0; i < 544; ++i) ppu.Write(0x2104, uint8_t(i));
+    for (int i = 0; i < 512; ++i) CHECK_EQ(ppu.oam[i], uint8_t(i));
+    for (int i = 0; i < 32; ++i) CHECK_EQ(ppu.oam[0x200 + i], uint8_t(512 + i));
+    CHECK_EQ(ppu.oamAddress, 0x200);
 }
 
 void TestSpriteViaPorts() {
@@ -301,12 +322,101 @@ void TestSpriteViaPorts() {
     ppu.Write(0x2104, 0x00);  // sprite 0 Y
     ppu.Write(0x2104, 0x00);  // tile
     ppu.Write(0x2104, 0x00);  // palette, no flips
+    ppu.Write(0x2102, 0x00);
     ppu.Write(0x2103, 0x01);  // high table
     ppu.Write(0x2104, 0x00);  // size 8x8, X high 0
     ppu.Write(0x2104, 0x00);
     ppu.vram[0x0000] = 0x0080;  // tile 0, pixel 0, colour 1
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
+}
+
+void TestSpriteFlipOrder() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2101, 0x03);    // OBSEL: size 8/16, OBJ tiles at $6000
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x10);
+    ppu.Write(0x2100, 0x0F);
+    SetColor(ppu, 0x80 + 1, 0x001F);  // red
+    SetColor(ppu, 0x80 + 2, 0x03E0);  // green
+    ppu.vram[0x6000] = 0x0080;        // tile 0, leftmost pixel red
+    ppu.vram[0x6010] = 0x0100;        // tile 1, rightmost pixel green
+    ppu.oam[0] = 0;
+    ppu.oam[1] = 0;
+    ppu.oam[2] = 0;
+    ppu.oam[3] = 0x40;                // palette 0, flip X
+    ppu.oam[0x200] = 0x02;            // 16x16
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[256], 0x00FF00u);      // left edge is tile 1, mirrored
+    CHECK_EQ(pixels[256 + 15], 0xFF0000u); // right edge is tile 0
+}
+
+void TestSpriteTileGridWrap() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2101, 0x03);
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x10);
+    ppu.Write(0x2100, 0x0F);
+    SetColor(ppu, 0x80 + 1, 0x001F);
+    SetColor(ppu, 0x80 + 2, 0x03E0);
+    ppu.vram[0x6000] = 0x8000;        // tile 0, left pixel green
+    ppu.vram[0x60F0] = 0x0080;        // tile 15, left pixel red
+    ppu.oam[0] = 0;
+    ppu.oam[1] = 0;
+    ppu.oam[2] = 0x0F;                // 16x16 starting at tile 15
+    ppu.oam[3] = 0;
+    ppu.oam[0x200] = 0x02;
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[256], 0xFF0000u);      // tile 15
+    CHECK_EQ(pixels[256 + 8], 0x00FF00u);  // wraps to tile 0, not tile 16
+}
+
+void TestSpriteVerticalFlipBlocks() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2101, 0xC3);    // OBSEL: size 16x32, OBJ tiles at $6000
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x10);
+    ppu.Write(0x2100, 0x0F);
+    SetColor(ppu, 0x80 + 1, 0x001F);  // red
+    SetColor(ppu, 0x80 + 2, 0x03E0);  // green
+    SetColor(ppu, 0x80 + 3, 0x7C00);  // blue
+    for (int row = 0; row < 8; ++row) {
+        ppu.vram[0x6000 + row] = 0x00FF;  // tile $00, colour 1
+        ppu.vram[0x6100 + row] = 0xFF00;  // tile $10, colour 2
+        ppu.vram[0x6200 + row] = 0xFFFF;  // tile $20, colour 3
+        ppu.vram[0x6300 + row] = 0x00FF;  // tile $30, colour 1
+    }
+    ppu.oam[0] = 0;
+    ppu.oam[1] = 0;
+    ppu.oam[2] = 0;
+    ppu.oam[3] = 0x80;                // vertical flip
+    ppu.oam[0x200] = 0x00;            // 16x32
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[1 * 256], 0x00FF00u);  // tile row 1, not row 3
+    CHECK_EQ(pixels[9 * 256], 0xFF0000u);  // tile row 0
+    CHECK_EQ(pixels[17 * 256], 0xFF0000u); // second block starts at row 3
+    CHECK_EQ(pixels[25 * 256], 0x0000FFu);// and row 2 below it
+}
+
+void TestSpriteNameGap() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2101, 0x0A);    // OBJ tiles at $4000, name select 1
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x10);
+    ppu.Write(0x2100, 0x0F);
+    SetColor(ppu, 0x80 + 1, 0x001F);
+    ppu.vram[0x6000] = 0x0080;        // tile $100 at $4000 + $2000
+    ppu.oam[0] = 0;
+    ppu.oam[1] = 0;
+    ppu.oam[2] = 0x00;                // low byte
+    ppu.oam[3] = 0x01;                // name select 1, tile $100
+    ppu.oam[0x200] = 0;
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[256], 0xFF0000u);
 }
 
 void Test64x64Tilemap() {
@@ -460,7 +570,13 @@ int main() {
     Test4bppPlaneRows();
     Test16x16BgTiles();
     TestOamPorts();
+    TestOamHighTableBytes();
+    TestOamDmaLayout();
     TestSpriteViaPorts();
+    TestSpriteFlipOrder();
+    TestSpriteTileGridWrap();
+    TestSpriteVerticalFlipBlocks();
+    TestSpriteNameGap();
     Test64x64Tilemap();
     TestColorMathHalving();
     TestFixedColorHalveAddsBeforeHalving();

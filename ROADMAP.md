@@ -238,6 +238,15 @@ usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
 esperando para siempre en su handshake de NMI. Ahora la espera termina y el
 juego sigue su secuencia de arranque.
 
+**0.6.23** corrige el renderizado de sprites grandes. La base de tiles OBJ usa
+los 16 KiB de `OBSEL` y respeta el hueco de *name select*, el volteo horizontal
+refleja la rejilla completa y el vertical cada bloque del ancho (con
+envolvimiento dentro de la rejilla de 16x16) y
+`OAMDATA` direcciona bytes: la tabla baja empareja sus 512 bytes y la alta se
+escribe byte a byte, de modo que una DMA de 544 bytes ya no pisa los sprites 0-7
+con la tabla alta. También ajusta el pestillo compartido de `BGnHOFS` al orden
+real de escritura por bytes.
+
 **0.6.22** permite al SA-1 escribir sus propios registros de banco de ROM
 (`$2220-$2229`). Antes sólo los decodificaba la ruta del S-CPU, así que el
 coprocesador no podía elegir el banco desde el que ejecuta. Super Mario RPG

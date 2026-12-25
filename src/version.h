@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.22"
+#define EMU_VERSION "0.6.23"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,10 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.23", "Sprite tiles use OBSEL's 16 KiB base and its name-select gap, so tile $100-$1FF no longer land 4 KiB too low and Feda's battle sprites stop splitting into unrelated tiles."},
+    {"0.6.23", "Horizontal flip mirrors the whole sprite tile grid and vertical flip mirrors each width-sized block, with tile columns and rows wrapping inside the 16x16 name grid; flipping only the pixels inside each 8x8 tile scrambled large sprites."},
+    {"0.6.23", "OAMDATA uses a 10-bit byte address: the low table pairs bytes across all 512 bytes and the high table writes one byte per access. A 544-byte OAM DMA no longer writes the high-table bytes over sprites 0-7."},
+    {"0.6.23", "BGnHOFS keeps the previous high byte's low 3 bits and shares one latch across BG1-BG4, matching the hardware byte-write sequence used by HDMA scroll tables."},
     {"0.6.22", "The SA-1 can now write its own ROM bank registers $2220-$2229. Only the S-CPU path decoded them before, so SA-1 code could not select the bank it executes from. Super Mario RPG still stops at the SA-1 command $11 handshake; the S-CPU waits for I-RAM $4D while the SA-1 sits in its idle loop."},
     {"0.6.21", "PLB loads the data bank without touching the N and Z flags, as the 65816 specifies. The old flag update could make a branch after PLB take the wrong path, which is one way SA-1 code loses track of its stack."},
     {"0.6.20", "Reverts the speculative SA-1 remapping from 0.6.19 after checking the hardware reference: the S-CPU I-RAM window is gated by SIWP, the SA-1 windows by CIWP, and a set bit allows the write. The 0.6.19 swap and the $7E/$7F and $4212 mappings were wrong; removing them restores the documented memory map. The CIWP register at $222A and its regression test stay."},
