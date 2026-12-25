@@ -74,13 +74,13 @@ public:
 
     void Run(int cycles) {
         // Carry the overshoot of the last SPC instruction into the next call, so
-        // averaging over many small calls still clocks the APU at 1.024 MHz.
+        // averaging over many small calls still clocks the APU at 1.025296 MHz.
         m_apuBudget += cycles;
         while (m_apuBudget > 0) {
             const int used = spc.Step();
             m_apuBudget -= used;
             m_dspClock += used;
-            while (m_dspClock >= 32) {  // 1.024 MHz / 32 = 32 kHz
+            while (m_dspClock >= 32) {  // 1.025296 MHz / 32 = 32,040.5 Hz
                 m_dspClock -= 32;
                 int16_t left = 0, right = 0;
                 dsp.Sample(spc.aram, left, right);

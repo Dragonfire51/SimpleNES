@@ -1,5 +1,5 @@
 // S-DSP: eight BRR voices with the hardware envelope, Gaussian interpolation,
-// noise, echo and the output mixer. It is clocked at 32 kHz by the APU and
+// noise, echo and the output mixer. It is clocked at 32,040.5 Hz by the APU and
 // reads/writes ARAM directly, so sample data and the echo buffer live where the
 // driver expects them.
 #pragma once
@@ -9,7 +9,7 @@
 class Dsp {
 public:
     static constexpr int kVoiceCount = 8;
-    static constexpr int kSampleRate = 32000;
+    static constexpr int kSampleRate = 32040;
 
     enum EnvMode { kAttack = 0, kDecay = 1, kSustain = 2, kRelease = 3 };
 
@@ -75,7 +75,7 @@ public:
     // ARAM belongs to the APU; the DSP only reads sample data and writes echo.
     void SetAram(uint8_t* ram) { aramPtr = ram; }
 
-    // Produces one 32 kHz stereo sample; the echo buffer is written into ARAM.
+    // Produces one 32,040.5 Hz stereo sample; the echo buffer is written into ARAM.
     void Sample(uint8_t* aram, int16_t& left, int16_t& right) {
         aramPtr = aram;
         if (--counter < 0) counter = kCounterRange - 1;

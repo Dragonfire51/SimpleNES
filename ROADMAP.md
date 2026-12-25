@@ -238,6 +238,8 @@ usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
 esperando para siempre en su handshake de NMI. Ahora la espera termina y el
 juego sigue su secuencia de arranque.
 
+**0.6.25** ajusta el reloj del APU a 1,025296 MHz (24.607.104 / 24) frente al S-CPU NTSC, en vez del 1,024 MHz redondeado, y el resampler toma 32.040 Hz. La música deja de sonar un 0,13% más grave y de desfasarse poco a poco respecto al vídeo.
+
 **0.6.24** unifica el compositor del PPU en un único recorrido de prioridad por
 línea, de delante hacia atrás, con la tabla de prioridad de sprites de cada modo
 y el bit de alta prioridad de BG3; las capas de baja prioridad ya no tapan a las

@@ -1,4 +1,4 @@
-// Host tests for the 32 kHz -> output-rate resampler. waveOut itself needs
+// Host tests for the 32,040.5 Hz -> output-rate resampler. waveOut itself needs
 // Windows; the resampling and volume maths live here and are tested directly.
 #include <cstdio>
 #include <cstdlib>
@@ -29,9 +29,9 @@ std::vector<int16_t> Ramp(int frames, int phase = 0) {
     return out;
 }
 
-void TestPassThroughAt32k() {
+void TestPassThroughAtSourceRate() {
     AudioResampler r;
-    r.Reset(32000);
+    r.Reset(AudioResampler::kSourceRate);
     const auto input = Ramp(100);
     std::vector<int16_t> out;
     r.Push(input.data(), 100, out);
@@ -41,7 +41,7 @@ void TestPassThroughAt32k() {
 
 void TestChunkBoundaryKeepsPhase() {
     AudioResampler r;
-    r.Reset(32000);
+    r.Reset(AudioResampler::kSourceRate);
     const auto first = Ramp(100, 0);
     const auto second = Ramp(100, 100);
     std::vector<int16_t> out;
@@ -84,14 +84,14 @@ void TestUpsample44100() {
 
 void TestVolume() {
     AudioResampler r;
-    r.Reset(32000);
+    r.Reset(AudioResampler::kSourceRate);
     r.SetVolume(0);
     const auto input = Ramp(100);
     std::vector<int16_t> out;
     r.Push(input.data(), 100, out);
     for (int16_t sample : out) CHECK_EQ(sample, 0);
 
-    r.Reset(32000);
+    r.Reset(AudioResampler::kSourceRate);
     r.SetVolume(200);
     out.clear();
     r.Push(input.data(), 100, out);
@@ -103,7 +103,7 @@ void TestVolume() {
 }  // namespace
 
 int main() {
-    TestPassThroughAt32k();
+    TestPassThroughAtSourceRate();
     TestChunkBoundaryKeepsPhase();
     TestDownsample16k();
     TestUpsample48k();

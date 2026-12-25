@@ -158,6 +158,11 @@ private:
     static constexpr int kVblankLines = kScanlines - kVisibleLines;
     static constexpr int kCpuCyclesPerLine = kCpuCyclesPerFrame / kScanlines;
     static constexpr int kCpuCycleRemainder = kCpuCyclesPerFrame % kScanlines;
+    // APU clock (24,607,104 / 24) against the NTSC S-CPU clock
+    // (21,477,272 / 6). The old 286/1000 ratio ran the SPC700 about 0.15%
+    // slow, which made music drift below the correct 32,040.5 Hz rate.
+    static constexpr uint64_t kApuNumerator = 24607104ull * 6ull;
+    static constexpr uint64_t kApuDenominator = 24ull * 21477272ull;
     // HBlank starts near the end of the ~227 CPU cycles in a scanline. The
     // exact pixel is not modelled, but games that poll HVBJOY ($4212 bit 6)
     // must see the flag change inside one line or they spin forever.
@@ -178,10 +183,10 @@ private:
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
             elapsed += used;
             if ((++m_pcSampleCount & 0x3F) == 0) ++m_pcHist[(m_cpu.PC >> 4) & 0xFFF];
-            // The SPC700 runs at 1.024 MHz against the ~3.58 MHz S-CPU.
-            m_apuAcc += uint64_t(used) * 286u;
-            const int apuCycles = int(m_apuAcc / 1000u);
-            m_apuAcc %= 1000u;
+            // The SPC700 runs at 1.025296 MHz against the ~3.58 MHz S-CPU.
+            m_apuAcc += uint64_t(used) * kApuNumerator;
+            const int apuCycles = int(m_apuAcc / kApuDenominator);
+            m_apuAcc %= kApuDenominator;
             m_apu.Run(apuCycles);
             if (hblank) {
                 // H counts 0-339 over the line while the CPU gets ~227 cycles;
