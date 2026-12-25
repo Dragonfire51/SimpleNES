@@ -115,12 +115,13 @@ inline void PaintBackdrop(HDC dc, const RECT& client) {
     PaintBubbles(dc, client);
 }
 
-inline RECT ComputeVideoRect(int width, int height) {
+inline RECT ComputeVideoRect(int width, int height, int texWidth = 256, int texHeight = 224) {
     RECT target{0, 0, width > 0 ? width : 1, height > 0 ? height : 1};
-    if (width <= 0 || height <= 0) return target;
-    const double scale = std::min(double(width) / 256.0, double(height) / 224.0);
-    const int w = std::max(1, int(256.0 * scale));
-    const int h = std::max(1, int(224.0 * scale));
+    if (width <= 0 || height <= 0 || texWidth <= 0 || texHeight <= 0) return target;
+    const double scale = std::min(double(width) / double(texWidth),
+                                  double(height) / double(texHeight));
+    const int w = std::max(1, int(double(texWidth) * scale));
+    const int h = std::max(1, int(double(texHeight) * scale));
     target.left = (width - w) / 2;
     target.top = (height - h) / 2;
     target.right = target.left + w;

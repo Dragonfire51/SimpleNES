@@ -10,7 +10,7 @@
 class Ppu {
 public:
     static constexpr int kWidth = 256;
-    static constexpr int kHeight = 224;
+    static constexpr int kHeight = 239;  // full NTSC frame, including overscan
     static constexpr uint32_t kVramWords = 0x8000;
     static constexpr uint32_t kCgramBytes = 0x200;
     static constexpr uint32_t kOamBytes = 0x220;
@@ -87,6 +87,11 @@ public:
     int Brightness() const { return regs[0x00] & 0x0F; }
     int BgMode() const { return regs[0x05] & 0x07; }
     bool BgEnabled(int layer) const { return (regs[0x2C] & (1u << layer)) != 0; }
+    bool Overscan() const { return (regs[0x33] & 0x04) != 0; }
+    // Always render the full 239-line frame. FEDA keeps narration in lines
+    // 224-238 without setting SETINI, and Mednafen shows it, so stopping at 224
+    // clips the last line.
+    int ActiveHeight() const { return kHeight; }
 
     // Only the H/V counters answer: everything else reads as open bus for now.
     uint8_t Read(uint32_t address) {
@@ -270,9 +275,9 @@ public:
         beamV = v & 0x1FF;
     }
 
-    // Renders one 256x224 frame as 0x00RRGGBB.
+    // Renders one 256x239 frame as 0x00RRGGBB.
     void Render(uint32_t* out) {
-        for (int y = 0; y < kHeight; ++y) RenderLine(out, y);
+        for (int y = 0; y < ActiveHeight(); ++y) RenderLine(out, y);
         ++frames;
     }
 
@@ -290,7 +295,7 @@ public:
     // One scanline with the registers as they stand now. The frame loop calls
     // this after HDMA and after any IRQ handler that changed the PPU registers.
     void RenderLine(uint32_t* out, int y) {
-        if (y < 0 || y >= kHeight) return;
+        if (y < 0 || y >= ActiveHeight()) return;
         if (ForcedBlank()) {
             std::fill(out + y * kWidth, out + (y + 1) * kWidth, 0u);
             return;
@@ -458,7 +463,7 @@ private:
                             const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
                             const int sy = y0 + ty * 8 + (flipY ? 7 - py : py);
                             if (onlyY >= 0 && sy != onlyY) continue;
-                            if (sx < 0 || sx >= kWidth || sy < 0 || sy >= kHeight) continue;
+                            if (sx < 0 || sx >= kWidth || sy < 0 || sy >= ActiveHeight()) continue;
                             if (opaque && opaque[sx]) continue;
                             int color = 0;
                             for (int bit = 0; bit < 4; bit += 2) {
@@ -636,9 +641,9 @@ private:
         const int hofs = SignExtend13(bgH[0]);
         const int vofs = SignExtend13(bgV[0]);
         const int firstY = onlyY >= 0 ? onlyY : 0;
-        const int lastY = onlyY >= 0 ? onlyY : kHeight - 1;
+        const int lastY = onlyY >= 0 ? onlyY : ActiveHeight() - 1;
         for (int y = firstY; y <= lastY; ++y) {
-            const int sy = flipY ? (kHeight - 1 - y) : y;
+            const int sy = flipY ? (ActiveHeight() - 1 - y) : y;
             for (int x = 0; x < kWidth; ++x) {
                 const int sx = flipX ? (kWidth - 1 - x) : x;
                 if (opaque && opaque[x]) continue;
@@ -666,7 +671,7 @@ private:
                   int onlyPriority = -1, int prioLow = 0, int prioHigh = 0) {
         if (!BgEnabled(layer)) return;
         const int firstY = onlyY >= 0 ? onlyY : 0;
-        const int lastY = onlyY >= 0 ? onlyY : kHeight - 1;
+        const int lastY = onlyY >= 0 ? onlyY : ActiveHeight() - 1;
         for (int y = firstY; y <= lastY; ++y) {
             RenderBgLine(out + y * kWidth, layer, bpp, y, opaque, false, onlyPriority,
                          prioLow, prioHigh);

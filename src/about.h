@@ -36,7 +36,7 @@ inline void BuildBody(const Info& info, char* out, int capacity) {
                 "C++17 with no external libraries: Win32 and OpenGL 1.1 only.\r\n\r\n");
 
     AppendFormat(out, "Active backend : %s\r\n", info.backend ? info.backend : "none");
-    Append(out, "Framebuffer    : 256x224 XRGB8888\r\n");
+    Append(out, "Framebuffer    : 256x224/239 XRGB8888\r\n");
     Append(out, "Refresh rate   : 60.0988 Hz (NTSC)\r\n");
     Append(out, "Built          : " __DATE__ "\r\n");
     AppendFormat(out, "Cartridge      : %s\r\n", info.rom ? info.rom : "none");

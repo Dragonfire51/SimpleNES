@@ -110,7 +110,7 @@ public:
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
-        const RECT target = aero::ComputeVideoRect(m_clientW, m_clientH);
+        const RECT target = aero::ComputeVideoRect(m_clientW, m_clientH, texWidth, texHeight);
         glEnable(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, m_texId);
         glColor3f(1.0f, 1.0f, 1.0f);
