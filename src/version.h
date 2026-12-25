@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.26"
+#define EMU_VERSION "0.6.27"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.27", "FEDA's opening credits render again: a BG character base nibble selects a 0x1000-word block of VRAM, so the half-size base used while chasing the 239-line frame moved every glyph into its neighbour and the credits looked like two pictures stacked. A PPU test now pins the base. Submenu parent rows are owner-drawn so Load State and Save State no longer overlap, and sprites are fetched one scanline at a time with Mode 7 masking each product, which keeps the intro fast without changing the picture."},
     {"0.6.26", "FEDA's opening narration keeps its last line: the PPU now renders the full 239-line frame like Mednafen, the core runs the matching 23-line vblank, and the video backends letterbox the taller frame instead of clipping it. FEDA puts text in lines 224-238 without setting SETINI, so the old 224-line limit cut the third line."},
     {"0.6.25", "The APU now runs at 1.025296 MHz (24,607,104 / 24) against the NTSC S-CPU instead of a rounded 1.024 MHz, and the resampler sources the matching 32,040 Hz. Music no longer plays about 0.13% flat and slowly drifts behind the picture."},
     {"0.6.24", "PPU layers now composite through one front-to-back priority walk per line, using the real mode-specific sprite priority table and BG3's high-priority bit. Low-priority sprites no longer draw over higher planes, and Mode 7 uses its own BG/sprite order."},
