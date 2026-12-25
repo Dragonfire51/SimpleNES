@@ -238,6 +238,12 @@ usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
 esperando para siempre en su handshake de NMI. Ahora la espera termina y el
 juego sigue su secuencia de arranque.
 
+**0.6.22** permite al SA-1 escribir sus propios registros de banco de ROM
+(`$2220-$2229`). Antes sólo los decodificaba la ruta del S-CPU, así que el
+coprocesador no podía elegir el banco desde el que ejecuta. Super Mario RPG
+llega ahora al handshake del comando `$11`: el S-CPU espera `$4D` en I-RAM
+mientras el SA-1 está en su bucle de reposo en `00:82BF`.
+
 **0.6.21** corrige `PLB`: el 65816 sólo carga el banco de datos desde la pila y
 no toca las banderas N y Z. La actualización anterior podía desviar un salto
 posterior y descolocar la pila del SA-1. Super Mario RPG todavía no arranca: tras

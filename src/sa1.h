@@ -618,7 +618,15 @@ private:
             case 0x2213: m_hcnt = uint16_t((value << 8) | (m_hcnt & 0x00FF)); return;
             case 0x2214: m_vcnt = uint16_t((m_vcnt & 0xFF00) | value); return;
             case 0x2215: m_vcnt = uint16_t((value << 8) | (m_vcnt & 0x00FF)); return;
+            case 0x2220: m_cbmode = (value & 0x80) != 0; m_cb = value & 0x07; return;
+            case 0x2221: m_dbmode = (value & 0x80) != 0; m_db = value & 0x07; return;
+            case 0x2222: m_ebmode = (value & 0x80) != 0; m_eb = value & 0x07; return;
+            case 0x2223: m_fbmode = (value & 0x80) != 0; m_fb = value & 0x07; return;
+            case 0x2224: m_sbm = value & 0x1F; return;
             case 0x2225: m_sw46 = (value & 0x80) != 0; m_cbm = value & 0x7F; return;
+            case 0x2226: m_swen = (value & 0x80) != 0; return;
+            case 0x2228: m_bwp = value & 0x0F; return;
+            case 0x2229: m_siwp = value; return;
             case 0x2227: m_cwen = (value & 0x80) != 0; return;
             case 0x222A: m_ciwp = value; return;
             case 0x2230:
