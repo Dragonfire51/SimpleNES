@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.21"
+#define EMU_VERSION "0.6.22"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.22", "The SA-1 can now write its own ROM bank registers $2220-$2229. Only the S-CPU path decoded them before, so SA-1 code could not select the bank it executes from. Super Mario RPG still stops at the SA-1 command $11 handshake; the S-CPU waits for I-RAM $4D while the SA-1 sits in its idle loop."},
     {"0.6.21", "PLB loads the data bank without touching the N and Z flags, as the 65816 specifies. The old flag update could make a branch after PLB take the wrong path, which is one way SA-1 code loses track of its stack."},
     {"0.6.20", "Reverts the speculative SA-1 remapping from 0.6.19 after checking the hardware reference: the S-CPU I-RAM window is gated by SIWP, the SA-1 windows by CIWP, and a set bit allows the write. The 0.6.19 swap and the $7E/$7F and $4212 mappings were wrong; removing them restores the documented memory map. The CIWP register at $222A and its regression test stay."},
     {"0.6.18", "Writes to $7E:2140-$7E:217F reach WRAM instead of the APU ports. The APU check looked only at the low 16 bits, so Super Mario RPG's sound-driver upload at $7E:2140 overwrote the IPL state and left the game waiting forever in its NMI handshake. The game now clears that wait and continues its boot sequence."},

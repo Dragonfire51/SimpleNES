@@ -29,7 +29,7 @@ void Report(bool ok, const char* expression, const char* file, int line) {
     } while (0)
 
 struct Fixture {
-    std::vector<uint8_t> rom = std::vector<uint8_t>(0x100000, 0);
+    std::vector<uint8_t> rom = std::vector<uint8_t>(0x500000, 0);
     std::vector<uint8_t> bwram = std::vector<uint8_t>(0x8000, 0);
     Bus bus;
     Sa1 sa1{bus};
@@ -41,6 +41,15 @@ struct Fixture {
         bus.m_sa1Write = [this](uint32_t address, uint8_t value) { sa1.WriteSa1(address, value); };
     }
 };
+
+void TestSa1CanSelectItsOwnRomBank() {
+    Fixture f;
+    f.rom[0x000000] = 0x11;
+    f.rom[0x400000] = 0x22;
+    CHECK_EQ(f.sa1.ReadSa1(0xC00000), 0x11);
+    f.sa1.WriteSa1(0x002220, 0x04);
+    CHECK_EQ(f.sa1.ReadSa1(0xC00000), 0x22);
+}
 
 void TestIramVisibilityAndProtection() {
     Fixture f;
@@ -105,6 +114,7 @@ void TestSa1ReleaseAndStep() {
 }  // namespace
 
 int main() {
+    TestSa1CanSelectItsOwnRomBank();
     TestIramVisibilityAndProtection();
     TestRomMapping();
     TestBwramBankWindow();
