@@ -238,6 +238,12 @@ usa justo `$7E:2140`, y cada byte reiniciaba el IPL del APU; el juego se quedaba
 esperando para siempre en su handshake de NMI. Ahora la espera termina y el
 juego sigue su secuencia de arranque.
 
+**0.6.21** corrige `PLB`: el 65816 sólo carga el banco de datos desde la pila y
+no toca las banderas N y Z. La actualización anterior podía desviar un salto
+posterior y descolocar la pila del SA-1. Super Mario RPG todavía no arranca: tras
+el comando `$11` el SA-1 acaba ejecutando código del banco `$7F`, fuera de su
+mapa, y hay que localizar qué llamada devuelve ese banco.
+
 **0.6.20** revierte el remapeo especulativo de 0.6.19 tras contrastarlo con la
 referencia de hardware: la ventana de I-RAM del S-CPU se protege con SIWP y las
 del SA-1 con CIWP, y un bit puesto permite la escritura. El intercambio de
