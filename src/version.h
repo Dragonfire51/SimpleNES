@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.24"
+#define EMU_VERSION "0.6.25"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.25", "The APU now runs at 1.025296 MHz (24,607,104 / 24) against the NTSC S-CPU instead of a rounded 1.024 MHz, and the resampler sources the matching 32,040 Hz. Music no longer plays about 0.13% flat and slowly drifts behind the picture."},
     {"0.6.24", "PPU layers now composite through one front-to-back priority walk per line, using the real mode-specific sprite priority table and BG3's high-priority bit. Low-priority sprites no longer draw over higher planes, and Mode 7 uses its own BG/sprite order."},
     {"0.6.24", "Mode 7 honours M7SEL's repeat bits and direct colour: the screen repeats only for repeat values 0 and 1, and modes 3/4/7 take the low channel bits from the tilemap entry instead of CGRAM. Aerobiz's title logo is no longer black."},
     {"0.6.24", "The S-DSP applies MVOLL/MVOLR to the voice mix and clears ENDX on any write. Games that use the master volume no longer play at full scale, and sound drivers that poll ENDX can retrigger voices."},

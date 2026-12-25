@@ -12,14 +12,18 @@
 #include <mmsystem.h>
 #endif
 
-// Linear-interpolation resampler from the DSP's fixed 32 kHz to the rate the
-// sound card was opened with. It keeps one pending frame between calls so
+// Linear-interpolation resampler from the DSP's fixed 32,040.5 Hz to the rate
+// the sound card was opened with. It keeps one pending frame between calls so
 // chunk boundaries do not reset the phase (that would click every 532 frames).
 class AudioResampler {
 public:
+    // 24,607,104 / 768 = 32,040.5 Hz, rounded to an integer so a card
+    // opened at this rate resamples one-to-one.
+    static constexpr int kSourceRate = 32040;
+
     void Reset(int outputRate) {
-        m_outputRate = outputRate > 0 ? outputRate : 32000;
-        m_step = 32000.0 / double(m_outputRate);
+        m_outputRate = outputRate > 0 ? outputRate : kSourceRate;
+        m_step = double(kSourceRate) / double(m_outputRate);
         m_correction = 1.0;
         m_pos = 0.0;
         m_pending.clear();
@@ -27,12 +31,12 @@ public:
 
     void SetVolume(int percent) { m_volume = std::clamp(percent, 0, 200); }
 
-    // Small feedback from the output queue: consume the 32 kHz source slightly
+    // Small feedback from the output queue: consume the 32,040 Hz source slightly
     // faster when the card is behind, slower when it is starving. Keeps latency
     // bounded without an audio thread or a pitch jump.
     void SetCorrection(double factor) {
         m_correction = std::clamp(factor, 0.95, 1.05);
-        m_step = (32000.0 / double(m_outputRate)) * m_correction;
+        m_step = (double(kSourceRate) / double(m_outputRate)) * m_correction;
     }
 
     int OutputRate() const { return m_outputRate; }
@@ -67,7 +71,7 @@ private:
         return int16_t(std::clamp<int32_t>(scaled, -32768, 32767));
     }
 
-    int m_outputRate = 32000;
+    int m_outputRate = kSourceRate;
     int m_volume = 100;
     double m_step = 1.0;
     double m_correction = 1.0;
@@ -157,7 +161,7 @@ public:
         if (m_hwnd) Start(m_hwnd, sampleRate, m_volume);
     }
 
-    // Interleaved stereo frames at the DSP's 32 kHz.
+    // Interleaved stereo frames at the DSP's 32,040.5 Hz.
     void Push(const int16_t* frames, int count) {
         if (!m_active) return;
         const int queued = QueuedFrames();
@@ -312,7 +316,7 @@ private:
 
     HWND m_hwnd = nullptr;
     HWAVEOUT m_handle = nullptr;
-    int m_rate = 32000;
+    int m_rate = AudioResampler::kSourceRate;
     int m_volume = 100;
     int m_bufferFrames = 1024;
     AudioResampler m_resampler;
