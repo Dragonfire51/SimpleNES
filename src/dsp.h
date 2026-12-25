@@ -54,6 +54,10 @@ public:
                     }
                 }
                 break;
+            case 0x7C:  // ENDX: any write clears every end flag
+                endx = 0;
+                regs[address] = 0;
+                break;
             default:
                 regs[address] = value;
                 break;
@@ -385,8 +389,10 @@ private:
         firL = Clamp16(firL >> 6);
         firR = Clamp16(firR >> 6);
 
-        int32_t l = mainL + ((firL * int8_t(regs[0x2C])) >> 7);
-        int32_t r = mainR + ((firR * int8_t(regs[0x3C])) >> 7);
+        int32_t l = (mainL * int8_t(regs[0x0C])) >> 7;
+        int32_t r = (mainR * int8_t(regs[0x1C])) >> 7;
+        l += (firL * int8_t(regs[0x2C])) >> 7;
+        r += (firR * int8_t(regs[0x3C])) >> 7;
         l = Clamp16(l);
         r = Clamp16(r);
         if (regs[0x6C] & 0x40) {

@@ -142,6 +142,8 @@ void TestPlaybackAndEndx() {
     CHECK(peak > 1000);
     CHECK_EQ(l, r);
     CHECK(f.dsp.Endx() & 1);
+    f.Write(0x7C, 0x00);
+    CHECK_EQ(f.dsp.Endx(), 0);
 
     Fixture silent;
     silent.Write(0x6C, 0x00);
@@ -208,6 +210,32 @@ void TestNoise() {
     }
     CHECK(changed > 0);
     CHECK(peak > 0);
+}
+
+void TestMasterVolume() {
+    Fixture muted;
+    muted.Write(0x6C, 0x00);
+    muted.Write(0x0C, 0x00);  // MVOLL = 0
+    muted.Write(0x1C, 0x00);
+    muted.SetupVoice(0, 0x0500, 0x0500);
+    FillConstantBlock(&muted.aram[0x0500]);
+    muted.DirectGain(0, 0x7F);
+    muted.KeyOn(0);
+    int16_t l = 1, r = 1;
+    muted.Run(40, &l, &r);
+    CHECK_EQ(l, 0);
+    CHECK_EQ(r, 0);
+
+    Fixture loud;
+    loud.Write(0x6C, 0x00);
+    loud.Write(0x0C, 0x7F);
+    loud.Write(0x1C, 0x7F);
+    loud.SetupVoice(0, 0x0500, 0x0500);
+    FillConstantBlock(&loud.aram[0x0500]);
+    loud.DirectGain(0, 0x7F);
+    loud.KeyOn(0);
+    loud.Run(40, &l, &r);
+    CHECK(l != 0 || r != 0);
 }
 
 void TestEchoRouting() {
@@ -300,6 +328,7 @@ int main() {
     TestPanAndMute();
     TestNoise();
     TestEchoRouting();
+    TestMasterVolume();
     TestSpcPortLink();
     TestApuGeneratesSamples();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

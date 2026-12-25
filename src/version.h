@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.23"
+#define EMU_VERSION "0.6.24"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,10 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.24", "PPU layers now composite through one front-to-back priority walk per line, using the real mode-specific sprite priority table and BG3's high-priority bit. Low-priority sprites no longer draw over higher planes, and Mode 7 uses its own BG/sprite order."},
+    {"0.6.24", "Mode 7 honours M7SEL's repeat bits and direct colour: the screen repeats only for repeat values 0 and 1, and modes 3/4/7 take the low channel bits from the tilemap entry instead of CGRAM. Aerobiz's title logo is no longer black."},
+    {"0.6.24", "The S-DSP applies MVOLL/MVOLR to the voice mix and clears ENDX on any write. Games that use the master volume no longer play at full scale, and sound drivers that poll ENDX can retrigger voices."},
+    {"0.6.24", "Frame pacing runs at most one emulated frame per pass and drops excess backlog, so a stalled pass no longer presents two frames back-to-back followed by a long gap."},
     {"0.6.23", "Sprite tiles use OBSEL's 16 KiB base and its name-select gap, so tile $100-$1FF no longer land 4 KiB too low and Feda's battle sprites stop splitting into unrelated tiles."},
     {"0.6.23", "Horizontal flip mirrors the whole sprite tile grid and vertical flip mirrors each width-sized block, with tile columns and rows wrapping inside the 16x16 name grid; flipping only the pixels inside each 8x8 tile scrambled large sprites."},
     {"0.6.23", "OAMDATA uses a 10-bit byte address: the low table pairs bytes across all 512 bytes and the high table writes one byte per access. A 544-byte OAM DMA no longer writes the high-table bytes over sprites 0-7."},
