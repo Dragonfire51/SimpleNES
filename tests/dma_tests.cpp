@@ -308,7 +308,7 @@ void TestIrqEnableBits() {
     bus.CheckIrq();
     CHECK_EQ(bus.IrqFlag(), 0);
 
-    bus.Write(0x4200, 0x40);  // H-IRQ only
+    bus.Write(0x4200, 0x10);  // H-IRQ only
     bus.CheckIrq();
     CHECK_EQ(bus.IrqFlag(), 1);
 }
@@ -328,7 +328,7 @@ void TestHirqTarget() {
     SnesCore core;
     core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
     Bus& bus = core.GetBusMutable();
-    bus.Write(0x4200, 0x40);  // H-IRQ only
+    bus.Write(0x4200, 0x10);  // H-IRQ only
     bus.Write(0x4207, 0xE8);
     bus.Write(0x4208, 0x00);
     core.RunFrame();

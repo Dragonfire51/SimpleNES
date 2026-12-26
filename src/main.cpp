@@ -5,6 +5,7 @@
 #include <shellapi.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -65,8 +66,69 @@ bool g_ncTracking = false;
 
 constexpr int kFastForwardSpeeds[] = {2, 4, 8};
 
+#ifdef FFMQ_WAV_CAPTURE
+// Temporary capture: dump the mixed 32,040 Hz stereo stream to a WAV even when
+// no sound card is open, so the recording script can mux real game audio.
+static FILE* g_wavCapture = nullptr;
+static uint32_t g_wavDataBytes = 0;
+
+static void WavClose();
+static void WavOpen(const char* path) {
+    if (g_wavCapture) WavClose();
+    FILE* f = fopen(path, "wb");
+    if (!f) return;
+    const uint32_t zero = 0, fmtChunk = 16, rate = AudioResampler::kSourceRate;
+    const uint32_t byteRate = rate * 4;
+    const uint16_t pcm = 1, ch = 2, bits = 16, blockAlign = 4;
+    fwrite("RIFF", 1, 4, f);
+    fwrite(&zero, 4, 1, f);
+    fwrite("WAVEfmt ", 1, 8, f);
+    fwrite(&fmtChunk, 4, 1, f);
+    fwrite(&pcm, 2, 1, f);
+    fwrite(&ch, 2, 1, f);
+    fwrite(&rate, 4, 1, f);
+    fwrite(&byteRate, 4, 1, f);
+    fwrite(&blockAlign, 2, 1, f);
+    fwrite(&bits, 2, 1, f);
+    fwrite("data", 1, 4, f);
+    fwrite(&zero, 4, 1, f);
+    g_wavCapture = f;
+}
+
+static void WavClose() {
+    if (!g_wavCapture) return;
+    const uint32_t dataBytes = g_wavDataBytes;
+    const uint32_t fileLen = dataBytes + 36;
+    if (fseek(g_wavCapture, 4, SEEK_SET) == 0) fwrite(&fileLen, 4, 1, g_wavCapture);
+    if (fseek(g_wavCapture, 40, SEEK_SET) == 0) fwrite(&dataBytes, 4, 1, g_wavCapture);
+    fclose(g_wavCapture);
+    g_wavCapture = nullptr;
+    g_wavDataBytes = 0;
+}
+#endif
+
 void PushAudio() {
+#ifdef FFMQ_WAV_CAPTURE
+    if (g_wavCapture) {
+        int16_t frames[2048];
+        int n = 0;
+        int16_t left = 0, right = 0;
+        while (g_snes.GetApuMutable().PopSample(left, right)) {
+            frames[n * 2] = left;
+            frames[n * 2 + 1] = right;
+            if (++n == 1024) {
+                fwrite(frames, 4, 1024, g_wavCapture);
+                g_wavDataBytes += 4096;
+                n = 0;
+            }
+        }
+        if (n) {
+            fwrite(frames, 4, n, g_wavCapture);
+            g_wavDataBytes += uint32_t(n) * 4;
+        }
+    }
     if (!g_audio.Active()) return;
+#endif
     int16_t frames[2048];
     int count = 0;
     int16_t left = 0, right = 0;
@@ -999,6 +1061,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     RefreshEmulationMenu();
     RefreshBanner();
     UpdateTitle();
+#ifdef FFMQ_WAV_CAPTURE
+    if (const char* wavPath = getenv("FFMQ_WAV_PATH")) WavOpen(wavPath);
+#endif
 
     const bool preferGdi = g_config.videoBackend == "gdi";
     const UINT preferredId = preferGdi ? ID_VIDEO_GDI : ID_VIDEO_OGL;
@@ -1150,6 +1215,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
 
     timeEndPeriod(1);
     SaveSram();
+#ifdef FFMQ_WAV_CAPTURE
+    WavClose();
+#endif
     g_audio.Stop();
     if (g_accel) DestroyAcceleratorTable(g_accel);
     if (g_video) {

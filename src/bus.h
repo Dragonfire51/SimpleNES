@@ -172,25 +172,30 @@ public:
     void SetHvCounters(int h, int v) { m_hCounter = h; m_prevHCounter = h; m_vCounter = v; }
     void SetHCounter(int h) { m_prevHCounter = m_hCounter; m_hCounter = h; }
 
-    // Called at the start of each scanline and again as the H counter advances.
-    // The V match is the one commercial games use for status-bar splits.
-    void CheckIrq() {
+    // The timer IRQ is two one-sided coincidence conditions (bsnes S-CPU model):
+    // $4200 bit 5 (V-IRQ) makes it depend on V == VTIME, bit 4 (H-IRQ) on
+    // H == HTIME, and either alone is enough to participate. The flag latches
+    // on the rising edge of the chosen condition, so V-mode raises once when
+    // the beam enters the target line and H-mode raises at HTIME every line.
+    bool IrqConditionMet() const {
         const uint8_t enable = IoByte(0x4200);
-        if ((enable & 0x20) &&
-            m_vCounter == (IoByte(0x4209) | (IoByte(0x420A) << 8))) {
-            m_irqFlag = true;
-        }
+        const bool hIrq = enable & 0x10;
+        const bool vIrq = enable & 0x20;
+        if (!hIrq && !vIrq) return false;
         const int hTarget = IoByte(0x4207) | (IoByte(0x4208) << 8);
-        if ((enable & 0x40) &&
-            (m_hCounter == hTarget ||
-             (m_prevHCounter < hTarget && hTarget <= m_hCounter))) {
-            m_irqFlag = true;
-        }
+        const int vTarget = IoByte(0x4209) | (IoByte(0x420A) << 8);
+        const bool hMatch = (m_hCounter == hTarget ||
+                             (m_prevHCounter < hTarget && hTarget <= m_hCounter));
+        return (!vIrq || m_vCounter == vTarget) && (!hIrq || hMatch);
+    }
+    void CheckIrq() {
+        const bool met = IrqConditionMet();
+        if (met && !m_prevIrqCondition) m_irqFlag = true;  // rising edge
+        m_prevIrqCondition = met;
     }
     bool IrqAsserted() const {
-        // The TIMEUP flag latches until $4211 is read. Clearing the enable
-        // bits in $4200 must not drop the line: Final Fantasy Mystic Quest
-        // clears them and then executes WAI while the old IRQ is pending.
+        // The flag latches until $4211 is read or $4200 disables both IRQ
+        // bits. Sa-1 raises its own asynchronous line.
         return m_irqFlag || m_sa1Irq;
     }
     bool IrqFlag() const { return m_irqFlag; }
@@ -221,6 +226,7 @@ private:
     bool m_vblank = false;
     bool m_hblank = false;
     mutable bool m_irqFlag = false;
+    bool m_prevIrqCondition = false;
     int m_hCounter = 0;
     int m_prevHCounter = 0;
     int m_vCounter = 0;
@@ -398,6 +404,11 @@ private:
             m_mulDivResult = value ? uint16_t(m_divDividend % value) : m_divDividend;
         }
         m_io[address & (kIoWindow - 1)] = value;
+        if (io == 0x4200 && !(value & 0x30)) {
+            // Disabling both IRQ timer bits drops the line (bsnes S-CPU).
+            m_irqFlag = false;
+            m_prevIrqCondition = false;
+        }
         ++m_ioWrites;
         if (m_onIoWrite) m_onIoWrite(address, value);
     }

@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.27"
+#define EMU_VERSION "0.6.29"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,8 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.29", "SEP #$10, PLP and RTI now clear the high bytes of X and Y when the index-size flag turns 8-bit, as the 65816 silicon does. Final Fantasy Mystic Quest's attract mode indexes its handler table with the stale high byte of A after an 8-bit TAX, so one scene transition jumped past the table and hit the game's BRK/STP guard (PC $00:8254), freezing the demo. With the X/Y high bytes cleared the demo now plays through its first attract scenes; it still reaches $00:8254 again later on, at the start of the first attract transition, where the per-line timer IRQs that interrupt the transition code are still a cycle or so adrift."},
+    {"0.6.28", "Final Fantasy Mystic Quest reaches its title screen: the timer IRQ now follows the S-CPU's coincidence rules. $4200 bits 5 and 4 arm the V and H conditions independently, the flag latches on the rising edge of whichever condition is armed, and writing $4200 with both bits cleared drops the line. The old model kept a stale latch after a handler re-armed the timers mid-line, so FFMQ's second mid-frame IRQ ran on an even scanline where its cycle-surgery split routine desynchronised into a BRK/STP. STP also wakes on NMI as the 65816 silicon does. The DMA and bus test suites pin the new IRQ model."},
     {"0.6.27", "FEDA's opening credits render again: a BG character base nibble selects a 0x1000-word block of VRAM, so the half-size base used while chasing the 239-line frame moved every glyph into its neighbour and the credits looked like two pictures stacked. A PPU test now pins the base. Submenu parent rows are owner-drawn so Load State and Save State no longer overlap, and sprites are fetched one scanline at a time with Mode 7 masking each product, which keeps the intro fast without changing the picture."},
     {"0.6.26", "FEDA's opening narration keeps its last line: the PPU now renders the full 239-line frame like Mednafen, the core runs the matching 23-line vblank, and the video backends letterbox the taller frame instead of clipping it. FEDA puts text in lines 224-238 without setting SETINI, so the old 224-line limit cut the third line."},
     {"0.6.25", "The APU now runs at 1.025296 MHz (24,607,104 / 24) against the NTSC S-CPU instead of a rounded 1.024 MHz, and the resampler sources the matching 32,040 Hz. Music no longer plays about 0.13% flat and slowly drifts behind the picture."},

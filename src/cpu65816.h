@@ -71,7 +71,13 @@ public:
     // Executes one instruction (or services one pending interrupt) and returns
     // the CPU cycles it took. A halted CPU returns 1 so time still advances.
     int Step(Bus& bus) {
-        if (m_stopped) return 1;
+        if (m_stopped) {
+            // On real 65816 silicon STP halts the clock until an NMI or RESET
+            // restarts it (IRQ alone cannot). Games such as Final Fantasy
+            // Mystic Quest idle in a STP/BRA loop and wake every frame on NMI.
+            if (!m_nmiPending) return 1;
+            m_stopped = false;
+        }
 
         if (m_nmiPending) {
             m_nmiPending = false;
@@ -415,6 +421,7 @@ public:
             case Op::RTI: {
                 P = Pull8(bus);
                 if (E) P |= FlagM | FlagX;
+                if (P & FlagX) { X &= 0xFF; Y &= 0xFF; }  // 8-bit index zeroes the high byte
                 PC = Pull16(bus);
                 if (!E) PB = Pull8(bus);
                 break;
@@ -452,6 +459,7 @@ public:
             case Op::PLP:
                 P = Pull8(bus);
                 if (E) P |= FlagM | FlagX;
+                if (P & FlagX) { X &= 0xFF; Y &= 0xFF; }  // 8-bit index zeroes the high byte
                 break;
             case Op::PHD: Push16(bus, D); break;
             case Op::PLD:
@@ -496,6 +504,7 @@ public:
             case Op::SEP:
                 P |= uint8_t(imm);
                 if (E) P |= FlagM | FlagX;
+                if (P & FlagX) { X &= 0xFF; Y &= 0xFF; }  // 8-bit index zeroes the high byte
                 break;
             case Op::TAX:
                 X = wideXY ? A : uint16_t(uint8_t(A));

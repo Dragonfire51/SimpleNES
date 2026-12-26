@@ -561,6 +561,55 @@ void TestEightBitCompareUsesLowByte() {
     CHECK_EQ(f.cpu.P & Cpu65816::FlagZ, Cpu65816::FlagZ);
 }
 
+// The 65816 clears the high bytes of X/Y when the index size flag goes 8-bit
+// (SEP #$10, or PLP/RTI restoring an 8-bit X flag), and leaves them alone when
+// it goes 16-bit. Without this, code that does LDX #$xxxx / SEP #$10 / JMP (abs,X)
+// indexes the wrong table row when A's B-byte is non-zero at TAX.
+void TestSepClearsIndexHighBytes() {
+    {
+        // SEP #$10 (native): X/Y drop to 8-bit and their high bytes vanish.
+        Fixture f;
+        f.cpu.E = false;
+        f.cpu.P = 0x20;  // 16-bit M and X
+        f.cpu.X = 0x1234;
+        f.cpu.Y = 0x5678;
+        f.Load({0xE2, 0x10});  // SEP #$10
+        f.Run(1);
+        CHECK_EQ(f.cpu.X, 0x0034);
+        CHECK_EQ(f.cpu.Y, 0x0078);
+        CHECK(f.cpu.P & Cpu65816::FlagX);
+    }
+    {
+        // REP #$10 goes back to 16-bit X but leaves the current value alone.
+        Fixture f;
+        f.cpu.E = false;
+        f.cpu.P = 0x30;  // M and X set (8-bit registers)
+        f.cpu.X = 0x00AB;
+        f.cpu.Y = 0x0009;
+        f.Load({0xC2, 0x10});  // REP #$10
+        f.Run(1);
+        CHECK_EQ(f.cpu.X, 0x00AB);
+        CHECK_EQ(f.cpu.Y, 0x0009);
+        CHECK(!(f.cpu.P & Cpu65816::FlagX));
+    }
+    {
+        // PLP restoring an 8-bit X flag clears the high bytes too.
+        Fixture f;
+        f.cpu.E = false;
+        f.cpu.P = 0x30;  // M and X set (8-bit registers)
+        f.cpu.X = 0x1234;
+        f.cpu.Y = 0x5678;
+        f.Load({0x08,              // PHP            pushes P ($30, X set)
+                0xC2, 0x30,        // REP #$30       (16-bit registers)
+                0xA2, 0x34, 0x12,  // LDX #$1234
+                0xA0, 0x78, 0x56,  // LDY #$5678
+                0x28});            // PLP            restores X set -> high bytes cleared
+        f.Run(6);
+        CHECK_EQ(f.cpu.X, 0x0034);
+        CHECK_EQ(f.cpu.Y, 0x0078);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -574,6 +623,7 @@ int main() {
     TestAdcSubFlags();
     TestLogicAndCompare();
     TestEightBitCompareUsesLowByte();
+    TestSepClearsIndexHighBytes();
     TestBranches();
     TestSubroutines();
     TestStack();
