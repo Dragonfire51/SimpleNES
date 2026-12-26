@@ -1,5 +1,7 @@
 // Host tests for the 32,040.5 Hz -> output-rate resampler. waveOut itself needs
 // Windows; the resampling and volume maths live here and are tested directly.
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -82,6 +84,68 @@ void TestUpsample44100() {
     CHECK_NEAR(out.size() / 2, 1378, 4);
 }
 
+// The trim that keeps the output queue bounded has to move in tiny steps: at
+// 32,040 Hz a 6 ms buffer is 0.2 % of a second of audio, so counting the queue
+// in whole buffers made the trim swing two percent per buffer and the pitch
+// with it. This plays one minute of the 32,040.5 Hz DSP stream at 60.0988 fps
+// into a 32,040 Hz card and watches both the trim and the queue.
+void TestRateControlHoldsSteadyTrim() {
+    AudioRateControl control;
+    control.Reset(200, 32040.0);  // 6 ms output buffers
+    double queued = 400.0;        // frames in the card, target is two buffers
+    double lastTrim = 0.0, worstStep = 0.0, lo = 1.0, hi = 1.0;
+    int minSample = 1 << 30, maxSample = 0;
+    for (int frame = 0; frame < 3600; ++frame) {
+        queued -= 32040.0 / 60.0988;  // the card played one frame's worth
+        const int sample = int(queued);  // what the frontend measures per frame
+        const double trim = control.Step(sample);
+        queued += 533.125 / trim;  // the DSP handed over one frame's worth
+        if (frame > 600) {  // the queue starts empty, so skip the start-up
+            if (lastTrim > 0.0) {
+                const double step = std::abs(trim - lastTrim);
+                if (step > worstStep) worstStep = step;
+            }
+            lo = std::min(lo, trim);
+            hi = std::max(hi, trim);
+            if (sample < minSample) minSample = sample;
+            if (sample > maxSample) maxSample = sample;
+        }
+        lastTrim = trim;
+    }
+    CHECK_NEAR(worstStep * 1e6, 0, 200);   // <= 0.02 % per frame (the old code: 2 %)
+    CHECK_NEAR((hi - 1.0) * 1e6, 9, 40);   // 32,040.5 Hz on a 32,040 Hz card: 9 ppm
+    CHECK_NEAR((1.0 - lo) * 1e6, 0, 40);
+    CHECK_NEAR(minSample, 400, 40);        // the queue sits on its 2-buffer target
+    CHECK_NEAR(maxSample, 400, 40);
+}
+
+// One 6 ms buffer appearing in the queue is 0.31 % of a second: the old rule
+// answered it with a two percent pitch jump on the spot. The trim has to creep
+// up to that value instead.
+void TestRateControlBufferStepIsSmall() {
+    AudioRateControl control;
+    control.Reset(200, 32040.0);
+    double trim = 1.0;
+    for (int i = 0; i < 600; ++i) trim = control.Step(400);  // sitting on target
+    const double first = control.Step(600);                 // one buffer shows up
+    CHECK_NEAR((first - trim) * 1e6, 157, 40);              // a twentieth of the target
+    for (int i = 0; i < 600; ++i) trim = control.Step(600);
+    CHECK_NEAR((trim - 1.0) * 1e6, 3125, 100);              // 200 frames / 32,040 Hz / 2 s
+}
+
+// A queue that stays far from the target has to pull the trim to the clamp and
+// no further: 0.5 % is about 8.6 cents, the most that goes unnoticed.
+void TestRateControlClampsTrim() {
+    AudioRateControl control;
+    control.Reset(200, 32040.0);
+    double trim = 1.0;
+    for (int i = 0; i < 1200; ++i) trim = control.Step(8000);
+    CHECK_NEAR(trim * 1e6, 1005000, 20);
+    for (int i = 0; i < 1200; ++i) trim = control.Step(0);
+    CHECK_NEAR(trim * 1e6, 995000, 20);
+    CHECK_EQ(control.Trim(), trim);
+}
+
 void TestVolume() {
     AudioResampler r;
     r.Reset(AudioResampler::kSourceRate);
@@ -108,6 +172,9 @@ int main() {
     TestDownsample16k();
     TestUpsample48k();
     TestUpsample44100();
+    TestRateControlHoldsSteadyTrim();
+    TestRateControlBufferStepIsSmall();
+    TestRateControlClampsTrim();
     TestVolume();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

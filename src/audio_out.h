@@ -31,11 +31,11 @@ public:
 
     void SetVolume(int percent) { m_volume = std::clamp(percent, 0, 200); }
 
-    // Small feedback from the output queue: consume the 32,040 Hz source slightly
-    // faster when the card is behind, slower when it is starving. Keeps latency
-    // bounded without an audio thread or a pitch jump.
+    // Trim from AudioRateControl: consume the 32,040 Hz source slightly faster
+    // when the card is behind, slower when it is starving. The ±1 % clamp is
+    // only a safety net; the control itself stays within half a percent.
     void SetCorrection(double factor) {
-        m_correction = std::clamp(factor, 0.95, 1.05);
+        m_correction = std::clamp(factor, 0.99, 1.01);
         m_step = (double(kSourceRate) / double(m_outputRate)) * m_correction;
     }
 
@@ -79,6 +79,42 @@ private:
     std::vector<int16_t> m_pending;
 };
 
+// Turns the amount of audio waiting in the output into the resampler's trim.
+// The queue is only sampled once per emulated frame and one frame hands over
+// 533 frames (16 ms) at a time, so the sample is averaged before it is used;
+// the trim then moves by a few hundred ppm per frame. Measuring the queue in
+// whole 6 ms buffers instead made the trim jump two percent whenever a buffer
+// crossed the boundary, which is a pitch sway of about 35 cents.
+class AudioRateControl {
+public:
+    void Reset(int bufferFrames, double rate) {
+        m_target = double(bufferFrames) * 2.0;
+        m_framesPerSecond = rate > 0.0 ? rate : double(AudioResampler::kSourceRate);
+        m_average = m_target;
+        m_trim = 1.0;
+    }
+
+    // queuedFrames: frames already written to the card that it has not played.
+    double Step(int queuedFrames) {
+        m_average += (double(queuedFrames) - m_average) * kSmoothing;
+        const double errorSeconds = (m_average - m_target) / m_framesPerSecond;
+        m_trim = 1.0 + std::clamp(errorSeconds / kDrainSeconds, -kMaxTrim, kMaxTrim);
+        return m_trim;
+    }
+
+    double Trim() const { return m_trim; }
+    double AverageQueue() const { return m_average; }
+
+private:
+    static constexpr double kSmoothing = 0.05;    // per frame: about a third of a second at 60 Hz
+    static constexpr double kDrainSeconds = 2.0;  // time the trim takes to empty a full queue
+    static constexpr double kMaxTrim = 0.005;     // 0.5 %, under 9 cents
+    double m_target = 400.0;
+    double m_framesPerSecond = double(AudioResampler::kSourceRate);
+    double m_average = 400.0;
+    double m_trim = 1.0;
+};
+
 #ifdef _WIN32
 // waveOut output with six small buffers. A dedicated pump thread polls the
 // WHDR_DONE flags (CALLBACK_NULL), so painting or a slow emulated frame cannot
@@ -109,6 +145,11 @@ public:
         m_bufferFrames = std::clamp(sampleRate / 160, 128, kMaxBufferFrames);
         m_resampler.Reset(sampleRate);
         m_resampler.SetVolume(m_volume);
+        m_rateControl.Reset(m_bufferFrames, double(sampleRate));
+        m_writtenFrames = 0;
+        m_playedBytes = 0;
+        m_lastPosition = 0;
+        m_playedValid = false;
         m_ringRead = m_ringWrite = m_ringCount = 0;
         for (int i = 0; i < kBuffers; ++i) {
             WAVEHDR& header = m_headers[i];
@@ -164,13 +205,13 @@ public:
     // Interleaved stereo frames at the DSP's 32,040.5 Hz.
     void Push(const int16_t* frames, int count) {
         if (!m_active) return;
-        const int queued = QueuedFrames();
-        // Follow the queue continuously instead of flipping between two
-        // one-percent steps. A game running at 59 fps needs about 1.8 % of
-        // correction; the old limit left the audio drifting against the video.
-        const double target = double(m_bufferFrames) * 2.0;
-        const double error = (double(queued) - target) / double(m_bufferFrames);
-        m_resampler.SetCorrection(1.0 + std::clamp(error * 0.02, -0.05, 0.05));
+        double trim = 1.0;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            RefreshPlayedLocked();
+            trim = m_rateControl.Step(QueuedFramesLocked());
+        }
+        m_resampler.SetCorrection(trim);
         m_scratch.clear();
         m_resampler.Push(frames, count, m_scratch);
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -185,12 +226,33 @@ public:
         return QueuedFramesLocked();
     }
 
+    // Frames already written to the card minus the frames it has played, read
+    // from the driver's byte counter: a continuous measure of the queue, unlike
+    // counting which of the 6 ms buffers are still pending.
     int QueuedFramesLocked() const {
+        if (m_playedValid) {
+            const int queued = m_writtenFrames - int(m_playedBytes / 4);
+            return queued > 0 ? queued : 0;
+        }
         int queued = m_ringCount;
         for (int i = 0; i < kBuffers; ++i) {
             if (!(m_headers[i].dwFlags & WHDR_DONE)) queued += m_bufferFrames;
         }
         return queued;
+    }
+
+    void RefreshPlayedLocked() {
+        MMTIME time{};
+        time.wType = TIME_BYTES;
+        if (!m_handle || waveOutGetPosition(m_handle, &time, sizeof time) != MMSYSERR_NOERROR ||
+            time.wType != TIME_BYTES) {
+            m_playedValid = false;
+            return;
+        }
+        const DWORD position = time.u.cb;
+        m_playedBytes += uint64_t(position - m_lastPosition);  // wraps modulo 2^32
+        m_lastPosition = position;
+        m_playedValid = true;
     }
 
     void Pump() {
@@ -234,6 +296,8 @@ public:
             header.dwFlags &= ~DWORD(WHDR_DONE);
             if (waveOutWrite(m_handle, &header, sizeof header) != MMSYSERR_NOERROR) {
                 header.dwFlags |= WHDR_DONE;
+            } else {
+                m_writtenFrames += m_bufferFrames;
             }
             return;
         }
@@ -259,6 +323,8 @@ public:
             header.dwFlags &= ~DWORD(WHDR_DONE);
             if (waveOutWrite(m_handle, &header, sizeof header) != MMSYSERR_NOERROR) {
                 header.dwFlags |= WHDR_DONE;
+            } else {
+                m_writtenFrames += m_bufferFrames;
             }
         }
     }
@@ -282,6 +348,8 @@ private:
             header.dwFlags &= ~DWORD(WHDR_DONE);
             if (waveOutWrite(m_handle, &header, sizeof header) != MMSYSERR_NOERROR) {
                 header.dwFlags |= WHDR_DONE;
+            } else {
+                m_writtenFrames += m_bufferFrames;
             }
         }
     }
@@ -320,6 +388,11 @@ private:
     int m_volume = 100;
     int m_bufferFrames = 1024;
     AudioResampler m_resampler;
+    AudioRateControl m_rateControl;
+    int m_writtenFrames = 0;
+    uint64_t m_playedBytes = 0;
+    DWORD m_lastPosition = 0;
+    bool m_playedValid = false;
     std::vector<int16_t> m_scratch;
     WAVEHDR m_headers[kBuffers] = {};
     int16_t m_data[kBuffers][kMaxBufferFrames * 2] = {};
