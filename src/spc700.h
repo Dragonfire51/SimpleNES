@@ -43,7 +43,7 @@ public:
         control = 0x80;
         dspAddr = 0;
         stopped = false;
-        std::memset(timerDiv, 0, sizeof timerDiv);
+        std::memset(timerTarget, 0, sizeof timerTarget);
         std::memset(timerCount, 0, sizeof timerCount);
         std::memset(timerOut, 0, sizeof timerOut);
         std::memset(timerAcc, 0, sizeof timerAcc);
@@ -76,9 +76,9 @@ private:
     bool stopped = false;
     uint8_t control = 0x80;
     uint8_t dspAddr = 0;
-    uint8_t timerDiv[3] = {};
+    uint8_t timerTarget[3] = {};
     uint8_t timerCount[3] = {};
-    uint8_t timerOut[3] = {};
+    mutable uint8_t timerOut[3] = {};  // 4-bit overflow counter, $FD-$FF reads clear it
     uint32_t timerAcc[3] = {};
 
     uint8_t ReadIo(uint8_t reg) const {
@@ -92,9 +92,13 @@ private:
                 std::fprintf(stderr, "  SPC pc=%04X reads port%c = %02X\n", pc, '0' + (reg - 0xF4), cpuToApu[reg - 0xF4]);
 #endif
                 return cpuToApu[reg - 0xF4];
-            case 0xF8: case 0xF9: return 0xFF;
-            case 0xFA: case 0xFB: case 0xFC: return timerDiv[reg - 0xFA];
-            default: return timerOut[reg - 0xFD];
+            case 0xF8: case 0xF9: return aram[reg];
+            case 0xFA: case 0xFB: case 0xFC: return timerTarget[reg - 0xFA];
+            default: {
+                const uint8_t value = timerOut[reg - 0xFD];
+                timerOut[reg - 0xFD] = 0;
+                return value;
+            }
         }
     }
     void WriteIo(uint8_t reg, uint8_t value) {
@@ -103,11 +107,16 @@ private:
 #ifdef APU_TRACE
                 std::fprintf(stderr, "  SPC pc=%04X writes F1 = %02X\n", pc, value);
 #endif
+                for (int i = 0; i < 3; ++i) {
+                    if (!(control & (1u << i)) && (value & (1u << i))) {
+                        timerCount[i] = 0;
+                        timerOut[i] = 0;
+                    }
+                }
                 control = value;
                 ipl = (value & 0x80) != 0;
-                if (value & 0x10) { timerCount[0] = 0; timerOut[0] = 0; timerAcc[0] = 0; }
-                if (value & 0x20) { timerCount[1] = 0; timerOut[1] = 0; timerAcc[1] = 0; }
-                if (value & 0x40) { timerCount[2] = 0; timerOut[2] = 0; timerAcc[2] = 0; }
+                if (value & 0x10) { cpuToApu[0] = 0; cpuToApu[1] = 0; }
+                if (value & 0x20) { cpuToApu[2] = 0; cpuToApu[3] = 0; }
                 break;
             case 0xF2: dspAddr = value; break;
             case 0xF3: if (dspWrite) dspWrite(dspAddr, value); break;
@@ -117,7 +126,7 @@ private:
 #endif
                 apuToCpu[reg - 0xF4] = value;
                 break;
-            case 0xFA: case 0xFB: case 0xFC: timerDiv[reg - 0xFA] = value; break;
+            case 0xFA: case 0xFB: case 0xFC: timerTarget[reg - 0xFA] = value; break;
             default: break;
         }
     }
@@ -140,13 +149,19 @@ private:
         return uint16_t(lo | (hi << 8));
     }
     void TickTimers(int used) {
+        // Timers 0/1 tick every 128 clocks, timer 2 every 16. Each tick steps an
+        // 8-bit counter that reloads at the target (0 means 256) and bumps the
+        // 4-bit overflow count that $FD-$FF expose.
         for (int i = 0; i < 3; ++i) {
-            if (!(control & (1u << i))) continue;
-            const uint32_t period = (i == 2 ? 16u : 128u) * uint32_t(timerDiv[i] + 1);
+            const uint32_t period = i == 2 ? 16u : 128u;
             timerAcc[i] += uint32_t(used);
             while (timerAcc[i] >= period) {
                 timerAcc[i] -= period;
-                if (++timerCount[i] == 0) timerOut[i] ^= 1;
+                if (!(control & (1u << i))) continue;
+                if (++timerCount[i] == timerTarget[i]) {
+                    timerCount[i] = 0;
+                    timerOut[i] = uint8_t((timerOut[i] + 1) & 15);
+                }
             }
         }
     }

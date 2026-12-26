@@ -132,6 +132,48 @@ void TestRunClocksRequestedRate() {
     CHECK_EQ(dsp.AvailableSamples() >= 995 && dsp.AvailableSamples() <= 1005, true);
 }
 
+void TestTimers() {
+    // Timer 0 polled the way Final Fantasy Mystic Quest boots its driver:
+    // MOV $FA,#$04 ; MOV $F1,#$01 ; loop: MOV Y,$FD ; BEQ loop
+    Spc700 spc;
+    spc.Reset();
+    const uint8_t program[] = {0x8F, 0x04, 0xFA, 0x8F, 0x01, 0xF1,
+                               0xEB, 0xFD, 0xF0, 0xFC};
+    std::memcpy(&spc.aram[0x0200], program, sizeof program);
+    spc.pc = 0x0200;
+    spc.Run(400);  // 4 ticks of 128 cycles: no overflow yet
+    CHECK_EQ(spc.y, 0);
+    spc.Run(300);
+    CHECK_EQ(spc.y, 1);
+    // Reading the output register hands the count over once and clears it.
+    const uint8_t afterRead = spc.Peek(0x00FD);
+    CHECK_EQ(afterRead, 0);
+
+    // Timer 2 ticks every 16 cycles, so three overflows are 48 cycles.
+    Spc700 fast;
+    fast.Reset();
+    fast.pc = 0x03F0;  // zeroed ARAM: a NOP sled
+    fast.Poke(0x00FC, 0x01);  // timer 2 target 1
+    fast.Poke(0x00F1, 0x04);  // enable timer 2
+    fast.Run(48);
+    const uint8_t three = fast.Peek(0x00FF);
+    CHECK_EQ(three, 3);
+    const uint8_t cleared = fast.Peek(0x00FF);
+    CHECK_EQ(cleared, 0);
+    fast.Run(256);  // 16 more overflows wrap the nibble
+    const uint8_t wrapped = fast.Peek(0x00FF);
+    CHECK_EQ(wrapped, 0);
+
+    // CONTROL bits 4 and 5 clear the input ports.
+    Spc700 ports;
+    ports.Reset();
+    ports.cpuToApu[0] = 0x42;
+    ports.cpuToApu[1] = 0x24;
+    ports.Poke(0x00F1, 0x10);
+    CHECK_EQ(ports.cpuToApu[0], 0);
+    CHECK_EQ(ports.cpuToApu[1], 0);
+}
+
 }  // namespace
 
 int main() {
@@ -140,6 +182,7 @@ int main() {
     TestPortLatch();
     TestInstructions();
     TestRunClocksRequestedRate();
+    TestTimers();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
