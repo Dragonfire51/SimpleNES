@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.30"
+#define EMU_VERSION "0.6.31"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.31", "The SCREEN FORCED BLANK strip is drawn only when the screen really was blank for the whole visible period. Final Fantasy Mystic Quest turns INIDISP's forced blank on for the last few lines of a frame and off again during vblank, so the end-of-frame register was blank while the picture had already been rendered; the strip then painted over dialogue and battle scenes. Any visible line drawn with forced blank cleared now marks the frame, and the strip stays out of the way."},
     {"0.6.30", "(d,S),Y addressing now reads the 16-bit pointer off the stack before adding Y, as the 65816 specifies. The old code indexed S+offset+Y directly, so Final Fantasy Mystic Quest's far-call trampoline at $00:97BE read a word from the stack instead of the handler table at $02:EF0E, sent the call to a BRK guard at $02:008B and froze the attract demo at $00:8254 right when its first scene transition began. With the pointer fetch fixed the attract plays its full loop. CPU tests pin the mode for LDA and STA in both accumulator widths."},
     {"0.6.29", "SEP #$10, PLP and RTI now clear the high bytes of X and Y when the index-size flag turns 8-bit, as the 65816 silicon does. Final Fantasy Mystic Quest's attract mode indexes its handler table with the stale high byte of A after an 8-bit TAX, so one scene transition jumped past the table and hit the game's BRK/STP guard (PC $00:8254), freezing the demo. With the X/Y high bytes cleared the demo now plays through its first attract scenes; it still reaches $00:8254 again later on, at the start of the first attract transition, where the per-line timer IRQs that interrupt the transition code are still a cycle or so adrift."},
     {"0.6.28", "Final Fantasy Mystic Quest reaches its title screen: the timer IRQ now follows the S-CPU's coincidence rules. $4200 bits 5 and 4 arm the V and H conditions independently, the flag latches on the rising edge of whichever condition is armed, and writing $4200 with both bits cleared drops the line. The old model kept a stale latch after a handler re-armed the timers mid-line, so FFMQ's second mid-frame IRQ ran on an even scanline where its cycle-surgery split routine desynchronised into a BRK/STP. STP also wakes on NMI as the 65816 silicon does. The DMA and bus test suites pin the new IRQ model."},

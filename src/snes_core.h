@@ -79,6 +79,7 @@ private:
     int m_messageFrames = 0;
     int m_bannerFrames = 0;
     bool m_debugStrip = false;
+    bool m_frameDrawn = false;
 
     uint32_t SamplePattern(int x, int y) const {
         if (y >= HEIGHT - RAMP_ROWS) {
@@ -211,6 +212,7 @@ private:
     void RunCpuFrame(bool render = true) {
         if (render) {
             for (uint32_t& pixel : m_framebuffer) pixel = 0;
+            m_frameDrawn = false;
         }
         const int visibleLines = m_ppu.ActiveHeight();
         const int vblankLines = kScanlines - visibleLines;
@@ -235,7 +237,10 @@ private:
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
             // Draw with the registers as they were at the start of this line:
             // an IRQ handler that waits for HBlank changes the next line.
-            if (render) m_ppu.RenderLine(m_framebuffer.data(), line);
+            if (render) {
+                if (!m_ppu.ForcedBlank()) m_frameDrawn = true;
+                m_ppu.RenderLine(m_framebuffer.data(), line);
+            }
             RunCpuSlice(kCpuCyclesPerLine +
                         (frameLine < kCpuCycleRemainder ? 1 : 0), true);
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
@@ -346,7 +351,7 @@ public:
     void RunFrame() {
         if (m_cartridgeAttached) {
             RunCpuFrame();
-            if (m_ppu.ForcedBlank()) DrawBlankHint();
+            if (m_ppu.ForcedBlank() && !m_frameDrawn) DrawBlankHint();
             if (m_debugStrip) DrawDebugStrip();
         } else {
             for (int y = 0; y < HEIGHT; ++y) {

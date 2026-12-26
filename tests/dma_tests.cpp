@@ -359,6 +359,53 @@ void TestMachineReset() {
     CHECK_EQ(core.HasCartridge(), 1);
     CHECK_EQ(sram[0], 0x5A);
 }
+
+bool BlankStripDrawn(SnesCore& core) {
+    const uint32_t* fb = core.GetFramebuffer();
+    for (int y = 0; y < 26; ++y)
+        for (int x = 0; x < 256; ++x)
+            if (fb[y * 256 + x] == 0xFFD040) return true;
+    return false;
+}
+
+void TestBlankStripHiddenWhenFrameWasDrawn() {
+    // Final Fantasy Mystic Quest blanks the screen for the last visible lines
+    // and turns it back on during vblank. By the end of the frame INIDISP is
+    // blank again, but the picture is already in the framebuffer, so the
+    // diagnostic strip must not paint over it.
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    rom[0x1000] = 0xFF;  // 127 lines, repeated data, INIDISP = $0F
+    rom[0x1001] = 0x0F;
+    rom[0x1002] = 0xD9;  // 89 lines
+    rom[0x1003] = 0x0F;
+    rom[0x1004] = 0x88;  // 8 lines in forced blank
+    rom[0x1005] = 0x80;
+    rom[0x1006] = 0x00;  // end of table
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4300, 0x00);
+    bus.Write(0x4301, 0x00);  // INIDISP
+    bus.Write(0x4302, 0x00);  // table at $009000
+    bus.Write(0x4303, 0x90);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x420C, 0x01);  // HDMA channel 0
+    core.RunFrame();
+    CHECK_EQ(core.GetPpu().Inidisp(), 0x80);
+    CHECK_EQ(BlankStripDrawn(core), 0);
+}
+
+void TestBlankStripShownWhenScreenStaysBlank() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    core.GetBusMutable().Write(0x2100, 0x80);
+    core.RunFrame();
+    CHECK_EQ(BlankStripDrawn(core), 1);
+}
 }  // namespace
 
 int main() {
@@ -377,6 +424,8 @@ int main() {
     TestPairMode();
     TestVramUpload();
     TestCgramUpload();
+    TestBlankStripHiddenWhenFrameWasDrawn();
+    TestBlankStripShownWhenScreenStaysBlank();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
