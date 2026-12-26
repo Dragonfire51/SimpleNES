@@ -610,6 +610,57 @@ void TestSepClearsIndexHighBytes() {
     }
 }
 
+// (d,S),Y reads a 16-bit pointer off the stack, adds Y and accesses the data
+// bank. FFMQ's far-call trampoline at $00:97BE dispatches through the table
+// at $02:EF0E this way; treating the mode as plain stack-relative + Y read the
+// wrong word and sent the call to a BRK guard.
+void TestStackRelativeIndirectIndexed() {
+    Fixture f;
+    f.cpu.E = false;
+    f.cpu.P = 0x00;  // 16-bit A and X/Y
+    f.cpu.S = 0x1F00;
+    f.cpu.D = 0x0000;
+    f.cpu.DB = 0x7E;
+    f.cpu.Y = 0x0010;
+    f.bus.Wram()[0x1F04] = 0x00;  // pointer at (S + $04)
+    f.bus.Wram()[0x1F05] = 0x21;  // -> $2110
+    f.bus.Wram()[0x2110] = 0xEF;
+    f.bus.Wram()[0x2111] = 0xBE;
+    f.bus.Wram()[0x1F14] = 0xAA;  // what the old buggy mode read
+    f.Load({0xB3, 0x04});         // LDA ($04,S),Y
+    f.Run(1);
+    CHECK_EQ(f.cpu.A, 0xBEEF);
+
+    // 8-bit accumulator variant: same pointer, low byte only.
+    Fixture g;
+    g.cpu.E = false;
+    g.cpu.P = 0x20;  // 8-bit A
+    g.cpu.S = 0x1F00;
+    g.cpu.DB = 0x7E;
+    g.cpu.Y = 0x0000;
+    g.bus.Wram()[0x1F04] = 0x00;
+    g.bus.Wram()[0x1F05] = 0x21;
+    g.bus.Wram()[0x2100] = 0x5A;
+    g.Load({0xB3, 0x04});  // LDA ($04,S),Y
+    g.Run(1);
+    CHECK_EQ(g.cpu.A & 0xFF, 0x5A);
+
+    // STA (d,S),Y writes through the pointer as well.
+    Fixture h;
+    h.cpu.E = false;
+    h.cpu.P = 0x00;
+    h.cpu.S = 0x1F00;
+    h.cpu.DB = 0x7E;
+    h.cpu.Y = 0x0010;
+    h.cpu.A = 0x1234;
+    h.bus.Wram()[0x1F04] = 0x00;
+    h.bus.Wram()[0x1F05] = 0x21;
+    h.Load({0x93, 0x04});  // STA ($04,S),Y
+    h.Run(1);
+    CHECK_EQ(h.bus.Wram()[0x2110], 0x34);
+    CHECK_EQ(h.bus.Wram()[0x2111], 0x12);
+}
+
 }  // namespace
 
 int main() {
@@ -624,6 +675,7 @@ int main() {
     TestLogicAndCompare();
     TestEightBitCompareUsesLowByte();
     TestSepClearsIndexHighBytes();
+    TestStackRelativeIndirectIndexed();
     TestBranches();
     TestSubroutines();
     TestStack();

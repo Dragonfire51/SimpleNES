@@ -178,7 +178,7 @@ public:
             }
             case Mode::SrY: {
                 const uint8_t offset = Fetch8(bus);
-                const uint16_t base = uint16_t(S + offset);
+                const uint16_t base = Read16(bus, uint16_t(S + offset));
                 const uint16_t target = uint16_t(base + Y);
                 pageCrossed = (base & 0xFF00) != (target & 0xFF00);
                 ea = (uint32_t(DB) << 16) | target;
