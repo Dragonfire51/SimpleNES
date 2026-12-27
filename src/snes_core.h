@@ -34,6 +34,8 @@ public:
     int CpuCyclesPerLine() const { return CpuCyclesPerFrame() / Scanlines(); }
     int CpuCycleRemainder() const { return CpuCyclesPerFrame() % Scanlines(); }
     bool IsPal() const { return m_pal; }
+    bool SramDirty() const { return m_bus.SramDirty(); }
+    void ClearSramDirty() { m_bus.ClearSramDirty(); }
 
     // Region comes from the cartridge header, so this is set once per load.
     void SetPal(bool pal) {

@@ -108,6 +108,27 @@ void TestIrqFlagLatchesAfterDisable() {
     CHECK_EQ(bus.IrqAsserted(), 0);
 }
 
+// The frontend writes a battery save only when the game changed it, so a write
+// has to leave a mark and writing the file has to clear it.
+void TestSramDirtyFlag() {
+    std::vector<uint8_t> rom(0x8000, 0x00);
+    std::vector<uint8_t> sram(0x2000, 0xFF);
+    Bus bus;
+    bus.SetCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    CHECK_EQ(bus.SramDirty(), 0);
+    bus.Write(0x700000, 0x42);
+    CHECK_EQ(sram[0], 0x42);
+    CHECK_EQ(bus.SramDirty(), 1);
+    bus.ClearSramDirty();
+    CHECK_EQ(bus.SramDirty(), 0);
+
+    std::vector<uint8_t> noSave;
+    Bus bare;
+    bare.SetCartridge(rom.data(), rom.size(), "LoROM", &noSave);
+    bare.Write(0x700000, 0x42);
+    CHECK_EQ(bare.SramDirty(), 0);
+}
+
 void TestSerialJoypad() {
     Bus bus;
     bus.SetButtons(0x0080 | 0x0010 | 0x0800 | 0x0100);  // A, R, Up, Right
@@ -126,6 +147,7 @@ int main() {
     TestPpuCounterRead();
     TestLoRomBanksAbove2Mb();
     TestIrqFlagLatchesAfterDisable();
+    TestSramDirtyFlag();
     TestSerialJoypad();
     if (g_failures) {
         std::printf("%d checks, %d failures\n", g_checks, g_failures);

@@ -323,7 +323,10 @@ reaches the auto-joypad registers from the configured keys.
 ## 0.8.0 "Compatibility and quality of life"
 
 - [ ] Recent ROM list and a ROM browser window.
-- [ ] Automatic SRAM load/save with a size taken from the header.
+- [x] Automatic SRAM load/save with a size taken from the header (`0.6.42`):
+      the header's RAM size byte sizes the buffer, a `.srm` next to the ROM is
+      read on load, and the frontend flushes it on exit, on state save, before
+      switching ROMs and every five seconds when the game wrote to it.
 - [ ] Cheats: Game Genie and Pro Action Replay codes.
 - [ ] IPS/BPS patch loading.
 - [ ] Screenshot to PNG/BMP, fullscreen, integer scaling and aspect-ratio lock.

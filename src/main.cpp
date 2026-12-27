@@ -199,6 +199,15 @@ void SaveSram() {
     if (!file) return;
     std::fwrite(g_rom.Sram().data(), 1, g_rom.Sram().size(), file);
     std::fclose(file);
+    g_snes.ClearSramDirty();
+}
+
+// Flush only when the game has actually written something, so an idle session
+// does not rewrite the same file every five seconds.
+void MaybeSaveSram() {
+    if (!g_snes.SramDirty()) return;
+    SaveSram();
+    g_snes.ClearSramDirty();
 }
 
 void LoadSram() {
@@ -219,6 +228,9 @@ void SaveConfig() {
 }
 
 void LoadRomPath(const std::string& path, bool showErrors) {
+    // The previous game's battery save is still in memory: write it before the
+    // cartridge (and its SRAM vector) is replaced.
+    if (g_rom.IsLoaded()) SaveSram();
     std::string error;
     if (!g_rom.Load(path, &error)) {
         if (showErrors) MessageBoxA(g_hwnd, error.c_str(), "Open ROM", MB_ICONERROR | MB_OK);
@@ -1111,6 +1123,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     // makes the loop miss every other frame (~30 fps) on many systems.
     timeBeginPeriod(1);
     double accumulator = 0.0;
+    double sramSeconds = 0.0;
     LARGE_INTEGER fpsTime{};
     QueryPerformanceCounter(&fpsTime);
     int framesSinceFps = 0;
@@ -1137,6 +1150,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             static_cast<double>(now.QuadPart - lastTime.QuadPart) / static_cast<double>(freq.QuadPart);
         lastTime = now;
         if (elapsed > 0.25) elapsed = 0.25;  // do not spiral after a long stall
+        // Battery saves are only written on exit and on state save, so a crash
+        // or a power cut used to cost hours of play. Flush a dirty save every
+        // five seconds instead.
+        sramSeconds += elapsed;
+        if (sramSeconds >= 5.0) {
+            sramSeconds = 0.0;
+            MaybeSaveSram();
+        }
 
         bool drew = false;
         if (g_paused) {

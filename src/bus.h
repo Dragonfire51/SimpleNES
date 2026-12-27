@@ -35,6 +35,7 @@ public:
         m_romBytes = rom ? romBytes : 0;
         m_sram = sram;
         m_slowRom = slowRom;
+        m_sramDirty = false;
         m_mapping = Mapping::HiRom;
         if (mapping.find("LoROM") != std::string::npos) m_mapping = Mapping::LoRom;
         if (mapping.find("ExHiROM") != std::string::npos) m_mapping = Mapping::ExHiRom;
@@ -45,6 +46,11 @@ public:
             if (bytes & (bytes - 1)) m_sramMask = 0x1FFF;  // non power of two: keep it sane
         }
     }
+
+    // A fresh .srm is only worth writing once the game has stored something,
+    // which lets the frontend flush on a timer instead of every frame.
+    bool SramDirty() const { return m_sramDirty; }
+    void ClearSramDirty() { m_sramDirty = false; }
 
     // Master-clock dots charged per 8-bit bus access, following bsnes' CPU::read
     // timing (byte for byte the same tree snes9x uses in memory_speed()):
@@ -268,6 +274,7 @@ private:
     const uint8_t* m_rom = nullptr;
     size_t m_romBytes = 0;
     std::vector<uint8_t>* m_sram = nullptr;
+    bool m_sramDirty = false;
     size_t m_sramMask = 0;
     Mapping m_mapping = Mapping::LoRom;
     bool m_slowRom = false;
@@ -362,6 +369,7 @@ private:
     bool WriteSram(uint32_t address, uint8_t value) {
         if (!HasSram(address)) return false;
         (*m_sram)[SramOffset(address)] = value;
+        m_sramDirty = true;
         return true;
     }
 

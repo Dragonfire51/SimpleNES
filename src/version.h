@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.41"
+#define EMU_VERSION "0.6.42"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.42", "Battery saves survive a crash. The .srm was written on exit and on state save only, so a crash, a power cut or opening another ROM threw away whatever the game had stored since. The bus now notes when a game writes to cartridge RAM, the frontend flushes that dirty save every five seconds, and switching ROMs writes the outgoing cartridge's save first instead of dropping it. The size still comes from the header's RAM byte, which is now checked by a test along with the dirty flag."},
     {"0.6.41", "The European and Australian carts run at their own speed. Region was read from the cartridge but never used, so a PAL game ran on a 262-line, 60 Hz frame: gameplay and music came out about 17% fast, and the emulator fed it NTSC timing it never had. The header's region byte now picks the geometry: 312 scanlines, all 239 visible, 70,928 CPU cycles per frame, a PAL master clock for the APU ratio, and a 50 Hz pacing target in the window loop. No PAL ROM was available to test against, so the geometry, the cycle budget and the header parse are covered by the DMA suite on a synthetic cartridge; the visible picture of a real PAL title is still unverified."},
     {"0.6.40", "Pitch modulation works. PMON ($2D) was a dead register: the DSP counted every voice at its own pitch even when the driver asked voice n to follow voice n-1, which is how a driver makes brass, slap bass and vibrato. The pitch counter is now scaled by the output sample of the previous voice, which the mix loop has already produced, so a silent modulator leaves the carrier exactly where it was and a loud one bends it. No ROM here drives PMON in its title music, so the change is covered by a DSP unit test that checks both cases rather than by listening."},
     {"0.6.39", "Continuous integration. Every push and pull request now runs the host suites (bus, CPU, PPU, APU, DMA, DSP, audio, SA-1 and the SPC700 test cartridge) and cross-compiles both Windows executables with MinGW, uploading them as artifacts. Until now the 32 and 64 bit builds were only verified by hand, and the sandbox used for development did not even have the cross compiler installed, so a broken Windows build could reach main unnoticed."},

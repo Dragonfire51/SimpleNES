@@ -583,6 +583,17 @@ void TestRegionDecidesFrameGeometry() {
     CHECK_EQ(cart.Load(path, &error), 1);
     CHECK_EQ(cart.IsPal(), 1);
     CHECK_EQ(cart.Mapping() == "LoROM", 1);
+    CHECK_EQ(cart.HasSram(), 0);  // RAM size byte 0: no battery in the cart
+
+    // The battery size comes from the header, not from the ROM length.
+    rom[0x7FD8] = 0x03;  // 1 << (3 + 10) = 8 KiB
+    out = std::fopen(path, "wb");
+    std::fwrite(rom.data(), 1, rom.size(), out);
+    std::fclose(out);
+    Cartridge withSave;
+    CHECK_EQ(withSave.Load(path, &error), 1);
+    CHECK_EQ(withSave.SramBytes(), 8192);
+    CHECK_EQ(withSave.HasSram(), 1);
 
     rom[0x7FD9] = 0x01;  // USA: NTSC
     out = std::fopen(path, "wb");
