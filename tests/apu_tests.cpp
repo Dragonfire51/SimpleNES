@@ -235,11 +235,11 @@ void TestRunClocksRequestedRate() {
 }
 
 void TestTimers() {
-    // Timer 0 polled the way Final Fantasy Mystic Quest boots its driver:
-    // MOV $FA,#$04 ; MOV $F1,#$01 ; loop: MOV Y,$FD ; BEQ loop
+    // Timer 0 polled through its output register the way a sound driver does:
+    // MOV $F8,#$04 ; MOV $F1,#$01 ; loop: MOV Y,$FD ; BEQ loop
     Spc700 spc;
     spc.Reset();
-    const uint8_t program[] = {0x8F, 0x04, 0xFA, 0x8F, 0x01, 0xF1,
+    const uint8_t program[] = {0x8F, 0x04, 0xF8, 0x8F, 0x01, 0xF1,
                                0xEB, 0xFD, 0xF0, 0xFC};
     std::memcpy(&spc.aram[0x0200], program, sizeof program);
     spc.pc = 0x0200;
@@ -250,12 +250,19 @@ void TestTimers() {
     // Reading the output register hands the count over once and clears it.
     const uint8_t afterRead = spc.Peek(0x00FD);
     CHECK_EQ(afterRead, 0);
+    // The targets sit at $F8-$FA; $FB and $FC are not timer registers, and a
+    // write there must not disturb timer 0.
+    CHECK_EQ(spc.Peek(0x00F8), 4);
+    CHECK_EQ(spc.Peek(0x00F9), 0);
+    spc.Poke(0x00FB, 0x02);
+    spc.Poke(0x00FC, 0x02);
+    CHECK_EQ(spc.Peek(0x00FA), 0);
 
     // Timer 2 ticks every 16 cycles, so three overflows are 48 cycles.
     Spc700 fast;
     fast.Reset();
     fast.pc = 0x03F0;  // zeroed ARAM: a NOP sled
-    fast.Poke(0x00FC, 0x01);  // timer 2 target 1
+    fast.Poke(0x00FA, 0x01);  // timer 2 target 1
     fast.Poke(0x00F1, 0x04);  // enable timer 2
     fast.Run(48);
     const uint8_t three = fast.Peek(0x00FF);

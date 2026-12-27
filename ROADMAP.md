@@ -397,14 +397,15 @@ reaches the auto-joypad registers from the configured keys.
       Started in `0.6.46`: `tools/compat.cpp` runs a ROM headlessly and decodes
       the text console (`tile index == character code`) that most of higan's
       `snes-test-roms` suite draws, so the whole directory runs unattended.
-      With all 213 ROMs at 1200 frames, 13 report pass and 16 report failure
+      With all 213 ROMs at 1200 frames, 14 report pass and 14 report failure
       (plus the two SA-1 ROMs the separate harness runs); the rest draw no text
       console and still need a picture comparison.
       Fixed so far: decimal ADC/SBC (`0.6.46`) and the multiply/divide ALU
-      (`0.6.46`), which turned eight ADC/SBC ROMs and `mul_behavior` green.
+      (`0.6.46`), which turned eight ADC/SBC ROMs and `mul_behavior` green, and
+      the SPC700 timer target registers (`0.6.49`), which turned
+      `test_timer_stop` green.
       Still failing: the blargg timer tests (`test_timer_speed`,
-      `test_timer_stop`, `freezes2`, `timer_at_power_reset`,
-      `test_write_disable`), `mul_timing`/`div_timing`,
+      `freezes2`, `timer_at_power_reset`, `test_write_disable`), `mul_timing`/`div_timing`,
       `div_behavior` #6-#7 (the garbage a mid-flight WRDIVB leaves behind),
       the four blargg SPC ROMs, `test_tsc` and the two SA-1 ROMs.
       The counter work in `0.6.47` closed the register side of the timing
@@ -423,7 +424,23 @@ reaches the auto-joypad registers from the configured keys.
       measurement was rejected without ever printing a count, and the CPU then
       parks in the `$882B` `BRA *` halt. The first case (`0A 2731`) matches the
       count blargg's own notes expect, so the frame length is right and the
-      difference is inside the `1A` loop. The SPC ROMs fail the same kind
+      difference is inside the `1A` loop.
+      **What the timer ROMs actually measure (`0.6.49`)**: not the S-CPU at all.
+      `$8A85` uploads a 48-byte SPC700 program through the IPL (the table at
+      `$8ABA`, each case patched in as the second byte) and runs it at ARAM
+      `$0002`; the program sets timer 0 going, waits for one overflow, counts
+      `ADDW YA,$00 / MOV X,$FD / BEQ` iterations until the next one and sends
+      the count back in ports 2/3. `blargg_2010-03-14/notes.txt` gives the
+      expected per-iteration cycle counts, `base + (15 >> (3 - timer_speed))`
+      with `base = 1 + (1 << clock_speed)`, i.e. 3, 5, 9, 17 for the `0A`-`3A`
+      cases: the cases differ only in the byte written to the TEST register
+      (`$F0`), so what they exercise is the **wait states the RAM-disable bits
+      add to SPC700 memory accesses**. The emulator ignores `$F0` writes, so
+      every case returns the `0A` count (2731) and the range check for `1A`
+      (1622-1654) rejects it. Fixing this needs the TEST register's RAM
+      disable semantics *and* its timing, which is why it belongs with the
+      cycle-accurate SPC700 work below rather than with the S-CPU. The SPC ROMs
+      fail the same kind
       of test one level down (`spc_mem_access_times` prints a table of
       per-opcode cycle times), so they wait on a cycle-accurate SPC700.
 - [x] DMA and HDMA channels with the full register set (`0.6.48`). The engine
