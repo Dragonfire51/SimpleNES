@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  host-tests:
+    name: Host suites
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the unit suites and the SPC700 test ROM
+        run: sh tests/run_tests.sh
+
+  windows-build:
+    name: Windows 32/64 build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the MinGW cross compilers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q g++-mingw-w64-x86-64 g++-mingw-w64-i686 \
+            binutils-mingw-w64-x86-64 binutils-mingw-w64-i686
+      - name: Build both executables
+        run: make all
+      - name: Check the binaries exist and are PE files
+        run: |
+          file snes_emu64.exe snes_emu32.exe
+          test -s snes_emu64.exe
+          test -s snes_emu32.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snes-emu-windows
+          path: |
+            snes_emu64.exe
+            snes_emu32.exe

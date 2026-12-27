@@ -389,7 +389,9 @@ reaches the auto-joypad registers from the configured keys.
       (DirectDraw stays as a legacy entry or is dropped).
 - [ ] Shader-based filters for the GL path (or a documented reason to stay
       with `GL_NEAREST`).
-- [ ] Automated CI: build 32 and 64 bit, run the headless test ROMs under Wine.
+- [x] Automated CI: build 32 and 64 bit and run the host suites
+      (`.github/workflows/ci.yml`, `0.6.39`). Running the headless test ROMs
+      under Wine is still missing for lack of a Wine setup.
 - [ ] Performance budget documented (target: 60 fps on a 2010-era CPU, single
       core, no threads).
 
