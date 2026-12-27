@@ -59,9 +59,12 @@ public:
         dsp.SetAram(spc.aram);
         audio.Clear();
         m_dspClock = 0;
-        // Let the IPL zero its direct page and announce $BBAA before the S-CPU
-        // starts polling.
-        for (int i = 0; i < 100000 && (spc.apuToCpu[0] != 0xAA || spc.apuToCpu[1] != 0xBB); ++i) spc.Step();
+        // The SPC700 boots its IPL in step with the S-CPU. The $BBAA
+        // announcement must NOT be pre-run here: on real hardware the SPC is
+        // ~3.5x slower than the S-CPU, so the S-CPU's first poll of $2140
+        // happens while the IPL is still clearing ARAM (ports read 00). Games
+        // like FFMQ key their boot on that value; pre-booting made us skip a
+        // whole driver-init block that snes9x and the real machine execute.
     }
 
     void WritePort(int index, uint8_t value) {
@@ -78,6 +81,7 @@ public:
         m_apuBudget += cycles;
         while (m_apuBudget > 0) {
             const int used = spc.Step();
+            ++spcSteps;
             m_apuBudget -= used;
             m_dspClock += used;
             while (m_dspClock >= 32) {  // 1.025296 MHz / 32 = 32,040.5 Hz
@@ -97,4 +101,5 @@ public:
 
     int64_t m_apuBudget = 0;
     int m_dspClock = 0;
+    uint64_t spcSteps = 0;   // SPC700 instructions retired (host diagnostics)
 };

@@ -323,6 +323,17 @@ reaches the auto-joypad registers from the configured keys.
 
 ## Timing work (0.6.34 ->)
 
+- [x] **SPC700 boots in step with the S-CPU (0.6.35).** Apu::Reset no longer
+      pre-runs the IPL to the $BBAA announcement. On real hardware the SPC is
+      ~3.5x slower than the S-CPU, so the first S-CPU poll of $2140 happens
+      while the IPL is still clearing ARAM and the ports read 00. The old
+      pre-boot made Final Fantasy Mystic Quest see $BBAA at $0D:8044
+      CPX $2140, skip the $0D:8049 driver-init block (scrub $05FF-$0508, set
+      $48/$05/$00, JMP $0D:815C) and boot into a degenerate state; snes9x and
+      the real machine read 00, execute the block and upload the audio driver.
+      Frame-0 move-by-move now lines up (both emulators enter the block, then
+      park in the same bank-0C engine spin), and by frame 120 both S-CPUs sit
+      in the identical $0C:8009-800E wait loop.
 - [x] **Slow ROM wait states (0.6.34).** Carts with header $7FD5 bit 4 clear are
       slow ROM: every ROM/SRAM access costs 8 master clocks instead of 6, like
       the real cart and snes9x. Final Fantasy Mystic Quest (LoROM, $7FD5=0x20)

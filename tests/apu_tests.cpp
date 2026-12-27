@@ -24,10 +24,20 @@ bool RunUntilPort(Apu& apu, int port, uint8_t want, int budget = 2000000) {
     return false;
 }
 
-// What a game does at boot: read $BBAA, hand over an address, then a program.
+// Runs the APU until the IPL has announced $BBAA on both ports.
+bool RunUntilIplAnnounce(Apu& apu) {
+    for (int i = 0; i < 2000000; ++i) {
+        if (apu.ReadPort(0) == 0xAA && apu.ReadPort(1) == 0xBB) return true;
+        apu.Run(2);
+    }
+    return false;
+}
+
+// What a game does at boot: wait for $BBAA, hand over an address, then a
+// program. The SPC700 starts at the IPL entry on reset and only announces
+// $BBAA after its RAM-clear loop, so a real game first spins until it appears.
 void Upload(Apu& apu, uint16_t address, const uint8_t* code, int size, uint16_t entry) {
-    CHECK_EQ(apu.ReadPort(0), 0xAA);
-    CHECK_EQ(apu.ReadPort(1), 0xBB);
+    CHECK_EQ(RunUntilIplAnnounce(apu), true);  // IPL boots a while after reset
     apu.WritePort(2, uint8_t(address));
     apu.WritePort(3, uint8_t(address >> 8));
     apu.WritePort(1, 0xCC);
@@ -54,8 +64,12 @@ void Upload(Apu& apu, uint16_t address, const uint8_t* code, int size, uint16_t 
 void TestIplAnnounces() {
     Apu apu;
     apu.Reset();
-    CHECK_EQ(apu.ReadPort(0), 0xAA);
-    CHECK_EQ(apu.ReadPort(1), 0xBB);
+    // The IPL is NOT pre-booted: the SPC700 starts at its reset vector and only
+    // announces $BBAA after clearing ARAM (~720 cycles). Real hardware behaves
+    // the same way, so the S-CPU's first poll sees 00, not $BBAA.
+    CHECK_EQ(apu.ReadPort(0), 0x00);
+    CHECK_EQ(apu.ReadPort(1), 0x00);
+    CHECK_EQ(RunUntilIplAnnounce(apu), true);
     CHECK_EQ(apu.Ready(), 0);
 }
 
