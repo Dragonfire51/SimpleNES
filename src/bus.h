@@ -104,18 +104,27 @@ public:
         m_nmiLatch = false;
         m_sa1Irq = false;
         m_waitDots = 0;
+        m_mulCtr = 0;
+        m_divCtr = 0;
+        m_aluDots = 0;
+        m_mulDivResult = 0;
+        m_divQuotient = 0;
         m_sa1Mode = false;
     }
 
     uint8_t Read(uint32_t address) {
-        m_waitDots += AccessDots(address) - 6;
+        const int dots = AccessDots(address);
+        m_waitDots += dots - 6;
+        StepAlu(dots);
         const uint8_t value = Peek(address);
         m_openBus = value;
         return value;
     }
 
     void Write(uint32_t address, uint8_t value) {
-        m_waitDots += AccessDots(address) - 6;
+        const int dots = AccessDots(address);
+        m_waitDots += dots - 6;
+        StepAlu(dots);
         if (m_sa1Mode) {
             if (m_sa1Write) m_sa1Write(address, value);
             m_openBus = value;
@@ -269,6 +278,13 @@ private:
     uint8_t m_io[kIoWindow];
     uint8_t m_mulA = 0;
     uint16_t m_mulDivResult = 0;
+    uint8_t m_mulB = 0;
+    uint8_t m_divB = 0;
+    uint8_t m_mulCtr = 0;
+    uint8_t m_divCtr = 0;
+    uint16_t m_mulShift = 0;
+    uint32_t m_divShift = 0;
+    int m_aluDots = 0;
     uint16_t m_divDividend = 0;
     uint16_t m_divQuotient = 0;
     const uint8_t* m_rom = nullptr;
@@ -280,6 +296,33 @@ private:
     bool m_slowRom = false;
     // Slow-access wait states owed to the S-CPU, in master-clock dots. int, not
     // uint8_t, because a single $420B transfer can block the CPU for 64 KiB.
+    // Multiply/divide ALU, measured in master dots like the rest of the bus.
+    void StepAlu(int dots) {
+        if (!m_mulCtr && !m_divCtr) {
+            m_aluDots = 0;
+            return;
+        }
+        m_aluDots += dots;
+        while (m_aluDots >= 6 && (m_mulCtr || m_divCtr)) {
+            m_aluDots -= 6;
+            if (m_mulCtr) {
+                --m_mulCtr;
+                if (m_divQuotient & 1) m_mulDivResult = uint16_t(m_mulDivResult + m_mulShift);
+                m_divQuotient >>= 1;
+                m_mulShift = uint16_t(m_mulShift << 1);
+            } else {
+                --m_divCtr;
+                m_divQuotient <<= 1;
+                m_divShift >>= 1;
+                if (m_mulDivResult >= m_divShift) {
+                    m_mulDivResult = uint16_t(m_mulDivResult - m_divShift);
+                    m_divQuotient |= 1;
+                }
+            }
+        }
+        if (!m_mulCtr && !m_divCtr) m_aluDots = 0;
+    }
+
     int m_waitDots = 0;
     int m_dmaDots = 0;
     uint8_t m_openBus = 0;
@@ -456,14 +499,31 @@ private:
         if (io == 0x4202) {
             m_mulA = value;
         } else if (io == 0x4203) {
-            m_mulDivResult = uint16_t(m_mulA) * value;
+            // The product is shifted into RDMPY over eight cycles, and RDDIV
+            // holds WRMPYB:WRMPYA while that runs. A write that lands while the
+            // ALU is busy is dropped, but it still clears RDMPY.
+            m_mulDivResult = 0;
+            if (!m_mulCtr && !m_divCtr) {
+                m_mulB = value;
+                m_divQuotient = uint16_t((uint16_t(m_mulB) << 8) | m_mulA);
+                m_mulShift = m_mulB;
+                m_mulCtr = 8;
+                m_aluDots = 0;
+            }
         } else if (io == 0x4204) {
             m_divDividend = uint16_t((m_divDividend & 0xFF00) | value);
         } else if (io == 0x4205) {
             m_divDividend = uint16_t((m_divDividend & 0x00FF) | (uint16_t(value) << 8));
         } else if (io == 0x4206) {
-            m_divQuotient = value ? uint16_t(m_divDividend / value) : 0xFFFF;
-            m_mulDivResult = value ? uint16_t(m_divDividend % value) : m_divDividend;
+            // RDMPY takes the dividend at once; the sixteen-cycle shift register
+            // turns it into the remainder and leaves the quotient in RDDIV.
+            m_mulDivResult = m_divDividend;
+            if (!m_mulCtr && !m_divCtr) {
+                m_divB = value;
+                m_divShift = uint32_t(m_divB) << 16;
+                m_divCtr = 16;
+                m_aluDots = 0;
+            }
         }
         m_io[address & (kIoWindow - 1)] = value;
         if (io == 0x4200 && !(value & 0x30)) {

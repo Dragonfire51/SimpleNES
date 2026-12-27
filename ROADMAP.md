@@ -394,6 +394,18 @@ reaches the auto-joypad registers from the configured keys.
 ## 1.0.0 "Playable"
 
 - [ ] Pass a compatibility suite of test ROMs (CPU, PPU, DMA, SPC700, timing).
+      Started in `0.6.46`: `tools/compat.cpp` runs a ROM headlessly and decodes
+      the text console (`tile index == character code`) that most of higan's
+      `snes-test-roms` suite draws, so the whole directory runs unattended.
+      With all 214 ROMs at 1200 frames, 12 report pass and 18 report failure;
+      the rest draw no text console and still need a picture comparison.
+      Fixed so far: decimal ADC/SBC (`0.6.46`) and the multiply/divide ALU
+      (`0.6.46`), which turned eight ADC/SBC ROMs and `mul_behavior` green.
+      Still failing: the blargg timer tests (`test_timer_speed`,
+      `test_timer_stop`, `freezes2`, `timer_at_power_reset`,
+      `test_write_disable`), `mul_timing`/`div_timing`,
+      `div_behavior` #6-#7 (the garbage a mid-flight WRDIVB leaves behind),
+      the four blargg SPC ROMs, `test_tsc` and the two SA-1 ROMs.
 - [ ] DMA and HDMA channels with the full register set.
 - [ ] Cycle-level accuracy fixes found by the suite.
 - [ ] Direct3D 11 backend and the Vulkan placeholder replaced by a real backend

@@ -138,6 +138,56 @@ void TestSerialJoypad() {
     for (int i = 0; i < 12; ++i) serial = (serial << 1) | (bus.Peek(0x4016) & 1);
     CHECK_EQ(serial, 0x099);
 }
+// The multiply/divide ALU is a shift register clocked by the bus, not an
+// instant calculation: the product takes eight cycles, the quotient sixteen,
+// RDDIV holds WRMPYB:WRMPYA while a multiply runs, and a write that lands in
+// the middle of either operation is dropped.
+void TestMultiplyDivideAlu() {
+    Bus bus;
+    bus.Write(0x4202, 0xA3);            // WRMPYA
+    bus.Write(0x4203, 0x81);            // WRMPYB starts the multiply
+    CHECK_EQ(bus.Peek(0x4216), 0x00);   // RDMPY is cleared until it completes
+    for (int cycle = 0; cycle < 8; ++cycle) bus.Read(0x004210);
+    CHECK_EQ(bus.Peek(0x4216), 0x23);   // $A3 * $81 = $5223
+    CHECK_EQ(bus.Peek(0x4217), 0x52);
+    CHECK_EQ(bus.Peek(0x4214), 0x81);   // RDDIV keeps WRMPYB...
+    CHECK_EQ(bus.Peek(0x4215), 0x00);   // ...and the high byte stays clear
+
+    bus.Write(0x4204, 0x59);            // WRDIVL
+    bus.Write(0x4205, 0xA3);            // WRDIVH: dividend $A359
+    bus.Write(0x4206, 0x81);            // WRDIVB
+    CHECK_EQ(bus.Peek(0x4216), 0x59);   // RDMPY holds the dividend meanwhile
+    CHECK_EQ(bus.Peek(0x4217), 0xA3);
+    for (int cycle = 0; cycle < 16; ++cycle) bus.Read(0x004210);
+    CHECK_EQ(bus.Peek(0x4214), 0x44);   // $A359 / $81 = $0144
+    CHECK_EQ(bus.Peek(0x4215), 0x01);
+    CHECK_EQ(bus.Peek(0x4216), 0x15);   // remainder 21
+    CHECK_EQ(bus.Peek(0x4217), 0x00);
+
+    bus.Write(0x4204, 0xFF);
+    bus.Write(0x4205, 0xFF);
+    bus.Write(0x4206, 0x00);            // divide by zero
+    for (int cycle = 0; cycle < 16; ++cycle) bus.Read(0x004210);
+    CHECK_EQ(bus.Peek(0x4214), 0xFF);   // quotient saturates to $FFFF
+    CHECK_EQ(bus.Peek(0x4215), 0xFF);
+    CHECK_EQ(bus.Peek(0x4216), 0xFF);   // and RDMPY keeps the dividend
+    CHECK_EQ(bus.Peek(0x4217), 0xFF);
+
+    // A multiply that arrives during the divide is dropped, but it still
+    // clears RDMPY (bsnes CPU::writeIO returns after zeroing the product).
+    bus.Write(0x4204, 0x59);
+    bus.Write(0x4205, 0xA3);
+    bus.Write(0x4206, 0x81);
+    bus.Write(0x4202, 0xA3);
+    bus.Write(0x4203, 0x81);
+    CHECK_EQ(bus.Peek(0x4216), 0x00);   // RDMPY is cleared even when dropped
+    for (int cycle = 0; cycle < 16; ++cycle) bus.Read(0x004210);
+    // The running division keeps shifting from the cleared RDMPY, so its
+    // quotient and remainder are garbage from here on; hardware does the same,
+    // though not with the same garbage. Only the invariants above are pinned.
+    CHECK_EQ(bus.Peek(0x4216), 0x00);
+}
+
 }  // namespace
 
 int main() {
@@ -149,6 +199,7 @@ int main() {
     TestIrqFlagLatchesAfterDisable();
     TestSramDirtyFlag();
     TestSerialJoypad();
+    TestMultiplyDivideAlu();
     if (g_failures) {
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return 1;

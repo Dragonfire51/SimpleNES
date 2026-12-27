@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.45"
+#define EMU_VERSION "0.6.46"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.46", "Decimal ADC/SBC and the multiply/divide registers now match the hardware, found by running higan's snes-test-roms suite. Decimal mode is not the textbook BCD fix-up: the ALU works a nibble at a time, SBC complements the operand to the accumulator's width, the overflow flag comes from the value before the high-nibble adjustment and the fix-ups differ between addition and subtraction (bsnes' algorithmADC8/16 and algorithmSBC8/16 are the reference). The eight ADC/SBC test ROMs pass, including the CRC over all operand pairs and flag combinations. $4202-$4206 became a real shift register clocked off the bus: a multiply takes eight cycles and a divide sixteen, RDMPY holds zero during a multiply and the dividend during a divide, RDDIV ends a multiply holding WRMPYB and a divide holding the quotient, a write that lands mid-operation is dropped, and dividing by zero saturates the quotient to $FFFF with the dividend left in RDMPY. tools/compat.cpp runs a ROM headlessly and decodes the text console test ROMs print, which is how the suite is checked from the host."},
     {"0.6.45", "The repository no longer ships Nintendo's cartridges. Super Mario World (USA).zip and 4 Nin Shogi (J).zip were committed back in 0.4.26 and stayed in a public repository, which is exactly the kind of file that gets a project taken down; both are gone from the history, and .gitignore now keeps ROM images out. The homebrew test cartridge the suite needs (snes-tests.zip) and tests/demo.sfc stay. Nothing in the emulator changed."},
     {"0.6.44", "--help and --version. The executable took a ROM path and nothing else, so a flag was read as a file name and answered with an error dialog. Both flags now answer in a dialog (a windowed app has no console) with the version and the key map, and they no longer try to load anything."},
     {"0.6.43", "Frame skip. When the host fell more than a frame behind, the loop kept asking for one frame per pass and the backlog never cleared: sound and input drifted late and the picture stuttered. A skipped frame now runs the machine without redrawing, leaves the last picture on screen instead of clearing it, and the title reports how many frames were skipped in the last second. The core exposes this as RunFrame(false), which a host test checks: the framebuffer comes back untouched, the frame counter advances and the SPC keeps running."},

@@ -817,77 +817,60 @@ private:
         PC = Read16(bus, vector);
     }
 
+    // ADC and SBC, in binary and in decimal. Decimal mode is not the textbook
+    // BCD fix-up: the ALU works one nibble at a time, the overflow flag is taken
+    // from the value before the high-nibble adjustment, and the carry of each
+    // nibble feeds the next. SBC complements the operand and runs the same path.
+    // bsnes' algorithmADC8/16 and algorithmSBC8/16 are the reference.
     void Adc(uint16_t value, bool wide, bool subtract) {
-        if (P & FlagD) {
-            if (wide) {
-                bool carry = false;
-                const uint8_t low = BcdByte(uint8_t(A), uint8_t(value), subtract, carry);
-                bool highCarry = false;
-                const uint8_t high = BcdByte(uint8_t(A >> 8), uint8_t(value >> 8), subtract,
-                                            highCarry, carry);
-                SetFlag(FlagC, highCarry);
-                const uint16_t result = uint16_t((uint16_t(high) << 8) | low);
-                SetFlag(FlagV, ((A ^ result) & ~(A ^ value) & 0x8000) != 0);
-                A = result;
-                SetFlag(FlagZ, result == 0);
-                SetFlag(FlagN, (result & 0x8000) != 0);
-            } else {
-                bool carry = false;
-                const uint8_t result = BcdByte(uint8_t(A), uint8_t(value), subtract, carry);
-                const uint16_t binary = subtract
-                    ? uint16_t(uint8_t(A) - uint8_t(value) - (TestFlag(FlagC) ? 0 : 1))
-                    : uint16_t(uint8_t(A) + uint8_t(value) + (TestFlag(FlagC) ? 1 : 0));
-                SetFlag(FlagC, carry);
-                SetFlag(FlagV, ((uint8_t(A) ^ result) & ~(uint8_t(A) ^ uint8_t(value)) & 0x80) != 0);
-                A = KeepB(result);
-                SetFlag(FlagZ, (binary & 0xFF) == 0);
-                SetFlag(FlagN, (result & 0x80) != 0);
-            }
-            return;
-        }
+        const int mask = wide ? 0xFFFF : 0x00FF;
+        const int signBit = wide ? 0x8000 : 0x0080;
+        const uint16_t a = wide ? A : uint16_t(A & 0x00FF);
+        // SBC complements the operand, and the complement has to be the same
+        // width as the accumulator or the carry out comes from the wrong bit.
+        if (subtract) value = uint16_t(~value & mask);
 
-        const uint16_t carryIn = TestFlag(FlagC) ? 1 : 0;
-        if (wide) {
-            const uint16_t operand = subtract ? uint16_t(~value) : value;
-            const uint32_t sum = uint32_t(A) + operand + carryIn;
-            const uint16_t result = uint16_t(sum);
-            SetFlag(FlagC, sum > 0xFFFF);
-            SetFlag(FlagV, ((A ^ result) & (operand ^ result) & 0x8000) != 0);
-            A = result;
-            SetNZ(A, true);
+        const bool decimal = (P & FlagD) != 0;
+        int result;
+        int carry = TestFlag(FlagC) ? 1 : 0;
+        if (!decimal) {
+            result = int(a) + int(value) + carry;
+        } else if (wide) {
+            result = (a & 0x000F) + (value & 0x000F) + carry;
+            if (subtract) { if (result <= 0x000F) result -= 0x0006; }
+            else if (result > 0x0009) result += 0x0006;
+            carry = result > 0x000F;
+            result = (a & 0x00F0) + (value & 0x00F0) + (carry << 4) + (result & 0x000F);
+            if (subtract) { if (result <= 0x00FF) result -= 0x0060; }
+            else if (result > 0x009F) result += 0x0060;
+            carry = result > 0x00FF;
+            result = (a & 0x0F00) + (value & 0x0F00) + (carry << 8) + (result & 0x00FF);
+            if (subtract) { if (result <= 0x0FFF) result -= 0x0600; }
+            else if (result > 0x09FF) result += 0x0600;
+            carry = result > 0x0FFF;
+            result = (a & 0xF000) + (value & 0xF000) + (carry << 12) + (result & 0x0FFF);
         } else {
-            const uint8_t a = uint8_t(A);
-            const uint8_t operand = subtract ? uint8_t(~value) : uint8_t(value);
-            const uint16_t sum = uint16_t(uint16_t(a) + operand + carryIn);
-            const uint8_t result = uint8_t(sum);
-            SetFlag(FlagC, sum > 0xFF);
-            SetFlag(FlagV, ((a ^ result) & (operand ^ result) & 0x80) != 0);
-            A = KeepB(result);
-            SetNZ(A, false);
+            result = (a & 0x0F) + (value & 0x0F) + carry;
+            if (subtract) { if (result <= 0x0F) result -= 0x06; }
+            else if (result > 0x09) result += 0x06;
+            carry = result > 0x0F;
+            result = (a & 0xF0) + (value & 0xF0) + (carry << 4) + (result & 0x0F);
         }
-    }
 
-    // One BCD byte. Decimal mode on the 65816 is not fully understood publicly;
-    // this follows the usual fix-up algorithm.
-    uint8_t BcdByte(uint8_t a, uint8_t b, bool subtract, bool& carryOut, bool carryIn = false) {
-        int carry = carryIn || TestFlag(FlagC) ? 1 : 0;
-        if (subtract && !carryIn) carry = TestFlag(FlagC) ? 1 : 0;
-        int low = (a & 0x0F);
-        int high = (a >> 4);
-        if (subtract) {
-            low -= (b & 0x0F) + (carry ? 0 : 1);
-            high -= (b >> 4);
-            if (low < 0) { low -= 6; --high; }
-            if (high < 0) high -= 6;
-            carryOut = high >= 0;
-            return uint8_t(((high & 0x0F) << 4) | (low & 0x0F));
+        SetFlag(FlagV, (~(a ^ value) & (a ^ result) & signBit) != 0);
+        if (decimal) {
+            // The high nibble fix-up also decides the carry out.
+            if (subtract) {
+                if (result <= mask) result -= wide ? 0x6000 : 0x60;
+            } else if (result > (wide ? 0x9FFF : 0x9F)) {
+                result += wide ? 0x6000 : 0x60;
+            }
         }
-        low += (b & 0x0F) + carry;
-        high += (b >> 4);
-        if (low > 0x09) { low += 0x06; ++high; }
-        carryOut = high > 0x09;
-        if (carryOut) high += 0x06;
-        return uint8_t(((high & 0x0F) << 4) | (low & 0x0F));
+        SetFlag(FlagC, result > mask);
+        const uint16_t out = uint16_t(result & mask);
+        A = wide ? out : KeepB(out);
+        SetFlag(FlagZ, out == 0);
+        SetFlag(FlagN, (out & signBit) != 0);
     }
 
     uint16_t Shift(cpu65816::Op op, uint16_t value, bool wide) {
