@@ -518,9 +518,65 @@ public:
         m_frameCounter = 0;
     }
 
-    // $420B: copies every enabled channel from the A bus to the B bus (PPU
-    // registers). Games upload tiles, tilemaps and palettes this way, so without
-    // it VRAM stays empty and the screen stays black.
+    // The A bus is the address card plus the $43x4 bank, and it cannot see the
+    // B bus or the CPU's own registers: a transfer aimed there reads zero and
+    // writes nothing (bsnes CPU::Channel::validA).
+    static bool ValidDmaAddress(uint32_t address) {
+        if ((address & 0x40FF00) == 0x2100) return false;
+        if ((address & 0x40FE00) == 0x4000) return false;
+        if ((address & 0x40FFE0) == 0x4200) return false;
+        if ((address & 0x40FF80) == 0x4300) return false;
+        return true;
+    }
+
+    // WRAM-to-WRAM is the one transfer the hardware refuses: reading and
+    // writing $2180 at the same time would need two A-bus cycles.
+    static bool WramAddress(uint32_t address) {
+        return (address & 0xFE0000) == 0x7E0000 || (address & 0x40E000) == 0x0000;
+    }
+
+    // The B bus is the $2100-$21FF window: PPU registers and data ports, the
+    // APU ports and the WRAM data port. A B -> A transfer reads it, which is how
+    // a game pulls OAM or VRAM back into WRAM.
+    uint8_t ReadBusB(uint8_t offset) {
+        if (offset >= 0x40 && offset <= 0x43) return m_apu.ReadPort(int(offset & 0x03));
+        if (offset >= 0x80 && offset <= 0x83) return m_bus.Peek(0x2100u + offset);
+        return m_ppu.Read(0x2100u + offset);
+    }
+
+    void WriteBusB(uint8_t offset, uint8_t value) {
+        if (offset >= 0x40 && offset <= 0x43) {
+            m_apu.WritePort(int(offset & 0x03), value);
+            if (m_apuLogCount < 32) {
+                m_apuLog[m_apuLogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
+                m_apuLog[m_apuLogCount].port = uint8_t(0x2140 + (offset & 0x03));
+                m_apuLog[m_apuLogCount].value = value;
+                ++m_apuLogCount;
+            }
+        } else if (offset >= 0x80 && offset <= 0x83) {
+            // WMDATA/WMADD are B-bus registers too. Games upload code and
+            // tables to WRAM through $2180; sending those bytes to the PPU
+            // both loses the upload and corrupts VRAM.
+            m_bus.Write(0x2100u + offset, value);
+        } else {
+            m_ppu.Write(0x2100u + offset, value);
+        }
+    }
+
+    // Transfer modes walk the B-bus offset within each group: 1/5 alternate two
+    // registers, 3/7 write one register twice, 4 hits four in a row.
+    static int BusOffsetForMode(int mode, uint32_t index) {
+        switch (mode) {
+            case 1: case 5: return int(index & 1);
+            case 3: case 7: return int((index >> 1) & 1);
+            case 4: return int(index & 3);
+            default: return 0;
+        }
+    }
+
+    // $420B: copies every enabled channel, A bus to B bus or back. Games upload
+    // tiles, tilemaps and palettes this way (and read OAM back), so without it
+    // VRAM stays empty and the screen stays black.
     void RunDma() {
         const uint8_t enable = m_bus.IoByte(0x420B);
         for (int channel = 0; channel < 8; ++channel) {
@@ -528,14 +584,13 @@ public:
             const uint32_t base = 0x4300 + uint32_t(channel) * 0x10;
             const uint8_t bbad = m_bus.IoByte(base + 1);  // $43x1: B-bus offset
             uint32_t source = uint32_t(m_bus.IoByte(base + 2)) |
-                              (uint32_t(m_bus.IoByte(base + 3)) << 8) |
-                              (uint32_t(m_bus.IoByte(base + 4)) << 16);
+                              (uint32_t(m_bus.IoByte(base + 3)) << 8);
+            const uint32_t bank = uint32_t(m_bus.IoByte(base + 4)) << 16;
             uint32_t size = uint32_t(m_bus.IoByte(base + 5) | (m_bus.IoByte(base + 6) << 8));
             // Writing $00 to $43x5 means a full 64 KiB transfer, not an idle
             // channel. Super Mario World uses that to clear VRAM at level load.
             if (size == 0) size = 0x10000;
             const uint8_t control = m_bus.IoByte(base + 0x00);  // $43x0 DMAP
-            if (control & 0x80) continue;  // B -> A is rare and not needed yet
             const int mode = control & 0x07;
             if (m_dmaLogCount < 64) {
                 m_dmaLog[m_dmaLogCount][0] = uint8_t(channel);
@@ -543,43 +598,31 @@ public:
                 m_dmaLog[m_dmaLogCount][2] = uint8_t(mode);
                 m_dmaLog[m_dmaLogCount][3] = 0;
                 m_dmaLogSize[m_dmaLogCount] = size;
-                m_dmaLogSrc[m_dmaLogCount] = source;
+                m_dmaLogSrc[m_dmaLogCount] = bank | source;
                 for (int r = 0; r < 7; ++r) m_dmaLogRegs[m_dmaLogCount][r] = m_bus.IoByte(base + r);
                 ++m_dmaLogCount;
             }
-            // DMAP bit 3: 0 steps the A-bus address, 1 keeps it fixed, which is
-            // how a ROM fills VRAM with a constant 2-byte pattern.
+            // DMAP bit 3 keeps the A-bus address fixed (a ROM filling VRAM with
+            // a constant pattern), bit 4 walks it backwards, bit 7 swaps the
+            // ends so the B bus feeds WRAM.
             const bool fixedSource = (control & 0x08) != 0;
+            const bool backwards = (control & 0x10) != 0;
+            const bool fromB = (control & 0x80) != 0;
             uint32_t nonZero = 0;
             for (uint32_t i = 0; i < size; ++i) {
-                int offset = 0;
-                switch (mode) {
-                    case 0: case 2: case 6: offset = 0; break;
-                    case 1: case 5: offset = int(i & 1); break;
-                    case 3: case 7: offset = int((i >> 1) & 1); break;
-                    case 4: offset = int(i & 3); break;
-                }
-                const uint8_t byte = m_bus.Peek(source);
-                if (byte) ++nonZero;
-                const uint32_t target = (bbad + offset) & 0xFF;
-                if (target >= 0x40 && target <= 0x43) {
-                    // $2140-$2143 sit on the B bus too: a DMA can feed the APU.
-                    m_apu.WritePort(int(target & 0x03), byte);
-                    if (m_apuLogCount < 32) {
-                        m_apuLog[m_apuLogCount].pc = (uint32_t(m_cpu.PB) << 16) | m_cpu.PC;
-                        m_apuLog[m_apuLogCount].port = uint8_t(0x2140 + (target & 0x03));
-                        m_apuLog[m_apuLogCount].value = byte;
-                        ++m_apuLogCount;
-                    }
-                } else if (target >= 0x80 && target <= 0x83) {
-                    // WMDATA/WMADD are B-bus registers as well. Games upload
-                    // code and tables to WRAM through $2180; sending those
-                    // bytes to the PPU both loses the upload and corrupts VRAM.
-                    m_bus.Write(0x2100u + target, byte);
+                const uint8_t target = uint8_t((bbad + BusOffsetForMode(mode, i)) & 0xFF);
+                const uint32_t address = bank | source;
+                if (fromB) {
+                    // The refused case must not even read: $2180 would move the
+                    // WRAM cursor the hardware leaves alone.
+                    if (ValidDmaAddress(address) && !(target == 0x80 && WramAddress(address)))
+                        m_bus.Write(address, ReadBusB(target));
                 } else {
-                    m_ppu.Write(0x2100u + target, byte);
+                    const uint8_t byte = ValidDmaAddress(address) ? m_bus.Peek(address) : 0;
+                    if (byte) ++nonZero;
+                    WriteBusB(target, byte);
                 }
-                if (!fixedSource) source = (source & 0xFF0000) | uint16_t(source + 1);
+                if (!fixedSource) source = (source + (backwards ? 0xFFFF : 1)) & 0xFFFF;
             }
             // The CPU is off the bus for the whole transfer: 8 clocks per byte.
             m_bus.ChargeDmaDots(int(size) * 8);

@@ -170,6 +170,124 @@ void TestWramDma() {
     CHECK_EQ(bus.Wram()[0x1001], 0xA5);
 }
 
+// DMAP bit 7 turns a transfer around: the B bus feeds the A bus, which is how
+// a game copies a VRAM/OAM data port back into WRAM. Reading $2180 as the
+// source also proves the A-bus bank register is honoured ($7E:2100 is WRAM,
+// not the $2100 register file the old 16-bit address would have hit).
+void TestDmaReadsTheBBus() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    for (int i = 0; i < 16; ++i) bus.Wram()[0x2100 + i] = uint8_t(0x30 + i);
+    bus.Write(0x2181, 0x00);  // WMADD = $2100, the B-bus source
+    bus.Write(0x2182, 0x21);
+    bus.Write(0x2183, 0x00);
+    bus.Write(0x4300, 0x80);  // mode 0, B -> A
+    bus.Write(0x4301, 0x80);  // BBAD: $2180 WMDATA
+    bus.Write(0x4302, 0x00);  // A address = $70:0000 (SRAM)
+    bus.Write(0x4303, 0x00);
+    bus.Write(0x4304, 0x70);
+    bus.Write(0x4305, 0x10);
+    bus.Write(0x4306, 0x00);
+    bus.Write(0x420B, 0x01);
+    core.RunDma();
+
+    for (int i = 0; i < 16; ++i) CHECK_EQ(sram[size_t(i)], 0x30 + i);
+    CHECK_EQ(bus.IoByte(0x4302), 0x10);  // A1T walked forward
+}
+
+// DMAP bit 4 walks the A address down, which games use to read a table out
+// back to front.
+void TestDmaBackwardsAddress() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    for (int i = 0; i < 4; ++i) bus.Wram()[0x2100 + i] = uint8_t(0xA0 + i);
+    bus.Write(0x2181, 0x00);  // WMADD = $0200
+    bus.Write(0x2182, 0x02);
+    bus.Write(0x2183, 0x00);
+    bus.Write(0x4300, 0x10);  // mode 0, A address decrements
+    bus.Write(0x4301, 0x80);  // BBAD: $2180
+    bus.Write(0x4302, 0x03);  // A address = $7E:2103
+    bus.Write(0x4303, 0x21);
+    bus.Write(0x4304, 0x7E);
+    bus.Write(0x4305, 0x04);
+    bus.Write(0x4306, 0x00);
+    bus.Write(0x420B, 0x01);
+    core.RunDma();
+
+    CHECK_EQ(bus.Wram()[0x200], 0xA3);
+    CHECK_EQ(bus.Wram()[0x201], 0xA2);
+    CHECK_EQ(bus.Wram()[0x202], 0xA1);
+    CHECK_EQ(bus.Wram()[0x203], 0xA0);
+    CHECK_EQ(bus.IoByte(0x4302), 0xFF);  // wrapped down past $00
+}
+
+// $43x4 selects the A-bus bank, so a transfer can read past bank $00.
+void TestDmaUsesTheSourceBank() {
+    std::vector<uint8_t> rom(0x10000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    rom[0x0000] = 0x11;  // $00:8000 in LoROM
+    rom[0x8000] = 0x99;  // $01:8000 in LoROM
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x2181, 0x00);  // WMADD = $0300
+    bus.Write(0x2182, 0x03);
+    bus.Write(0x2183, 0x00);
+    bus.Write(0x4300, 0x00);  // mode 0, A -> B
+    bus.Write(0x4301, 0x80);  // BBAD: $2180
+    bus.Write(0x4302, 0x00);  // A address = $01:8000
+    bus.Write(0x4303, 0x80);
+    bus.Write(0x4304, 0x01);
+    bus.Write(0x4305, 0x02);
+    bus.Write(0x4306, 0x00);
+    bus.Write(0x420B, 0x01);
+    core.RunDma();
+
+    CHECK_EQ(bus.Wram()[0x300], 0x99);
+}
+
+// The A bus cannot see the B bus or the CPU's registers: a transfer aimed
+// there reads zero and writes nothing (bsnes CPU::Channel::validA).
+void TestDmaIgnoresIoAddresses() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x2181, 0x00);  // WMADD = $0400
+    bus.Write(0x2182, 0x04);
+    bus.Write(0x2183, 0x00);
+    bus.Write(0x4300, 0x00);  // mode 0, A -> B
+    bus.Write(0x4301, 0x80);  // BBAD: $2180
+    bus.Write(0x4302, 0x18);  // A address = $00:2118, a B-bus port
+    bus.Write(0x4303, 0x21);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x4305, 0x02);
+    bus.Write(0x4306, 0x00);
+    bus.Write(0x420B, 0x01);
+    core.RunDma();
+    CHECK_EQ(bus.Wram()[0x400], 0x00);
+    CHECK_EQ(bus.Wram()[0x401], 0x00);
+
+    // And a B -> A transfer cannot write into the PPU either.
+    const uint64_t before = core.PpuWriteCount(0x00);
+    bus.Write(0x4300, 0x80);  // mode 0, B -> A
+    bus.Write(0x4301, 0x80);
+    bus.Write(0x4302, 0x00);  // A address = $00:2100, INIDISP
+    bus.Write(0x4303, 0x21);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x4305, 0x01);
+    bus.Write(0x420B, 0x01);
+    core.RunDma();
+    CHECK_EQ(core.PpuWriteCount(0x00), before);
+}
+
 void TestHdmaDirect() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
@@ -704,6 +822,10 @@ void TestBlankStripShownWhenScreenStaysBlank() {
 int main() {
     TestDmaTransferModes();
     TestWramDma();
+    TestDmaReadsTheBBus();
+    TestDmaBackwardsAddress();
+    TestDmaUsesTheSourceBank();
+    TestDmaIgnoresIoAddresses();
     TestMachineReset();
     TestStateKeepsApu();
     TestStateKeepsPpu();

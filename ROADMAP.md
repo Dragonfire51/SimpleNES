@@ -417,10 +417,28 @@ reaches the auto-joypad registers from the configured keys.
       *inside* a scanline against the PPU, which the scanline scheduler cannot
       fake: it needs the CPU stepped in dots. The measurable gain is paulb-nl's
       `frame_timing_test`, which drew nothing before because the H counter
-      froze while the CPU sat in `WAI`. The SPC ROMs fail the same kind
+      froze while the CPU sat in `WAI`. `test_timer_speed` stops right after
+      printing the `1A` label: its verdict routine (`$87AE`) prints a bare
+      `Failed` for status 1 and `Failed #n` for anything above, so the second
+      measurement was rejected without ever printing a count, and the CPU then
+      parks in the `$882B` `BRA *` halt. The first case (`0A 2731`) matches the
+      count blargg's own notes expect, so the frame length is right and the
+      difference is inside the `1A` loop. The SPC ROMs fail the same kind
       of test one level down (`spc_mem_access_times` prints a table of
       per-opcode cycle times), so they wait on a cycle-accurate SPC700.
-- [ ] DMA and HDMA channels with the full register set.
+- [x] DMA and HDMA channels with the full register set (`0.6.48`). The engine
+      only ran A -> B and its source address was 16 bits wide: DMAP bit 7 (the
+      B -> A direction) was skipped outright, so a game copying OAM or a data
+      port back into memory got nothing, bit 4 (decrement) was ignored, and the
+      `$43x4` bank was dropped, so a transfer from `$01:8000` quietly read
+      `$00:8000`. The B bus is now read through the same PPU, APU and `$2180`
+      ports the S-CPU sees, the address walks down as well as up, and the A bus
+      refuses `$21xx`, `$40xx`, `$42xx` and `$43xx` (and WRAM-to-WRAM through
+      `$2180`) the way the hardware does, reading zero and dropping the write
+      instead of poking the PPU (bsnes `CPU::Channel::validA`). HDMA already
+      had modes 0-7, direct and indirect tables and the repeat bit; what it
+      still lacks is per-dot timing, since it runs once per line rather than at
+      dot 0 of each line.
 - [ ] Cycle-level accuracy fixes found by the suite.
 - [ ] Direct3D 11 backend and the Vulkan placeholder replaced by a real backend
       (DirectDraw stays as a legacy entry or is dropped).
