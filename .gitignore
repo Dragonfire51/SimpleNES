@@ -5,6 +5,18 @@
 *.pdb
 *.ilk
 
+# ROM images. Only the homebrew test cartridge the suite needs is committed; a
+# commercial game must be supplied by whoever runs the emulator.
+*.zip
+*.sfc
+*.smc
+*.SMC
+*.SFC
+*.fig
+*.swc
+!snes-tests.zip
+!tests/demo.sfc
+
 # Runtime files written next to the executable.
 simple_snes.ini
 *.srm
