@@ -17,7 +17,7 @@
 class SaveState {
 public:
     static constexpr uint32_t kMagic = 0x53534E53u;  // 'SNSS'
-    static constexpr uint32_t kVersion = 5;
+    static constexpr uint32_t kVersion = 6;
     static constexpr int kSlotCount = 10;
 
     struct Header {

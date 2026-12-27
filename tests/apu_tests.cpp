@@ -273,6 +273,40 @@ void TestTimers() {
     const uint8_t wrapped = fast.Peek(0x00FF);
     CHECK_EQ(wrapped, 0);
 
+    // TEST bits 4-5 put the internal RAM behind wait states and bits 6-7 do the
+    // same to the I/O registers, four clocks at a time. blargg's timer ROMs
+    // measure exactly that: their loop is 12 clocks per iteration with TEST at
+    // its power-on value and 20 with bit 4 set.
+    Spc700 ram;
+    ram.Reset();
+    ram.Poke(0x0200, 0xE4);  // MOV A,$00
+    ram.Poke(0x0201, 0x00);
+    ram.pc = 0x0200;
+    const int plain = ram.Step();
+    CHECK_EQ(plain, 3);
+    ram.pc = 0x0200;
+    ram.Poke(0x00F0, 0x1A);
+    const int speedOne = ram.Step();
+    CHECK_EQ(speedOne, 3 + 3);  // three ARAM accesses, one clock each
+    ram.pc = 0x0200;
+    ram.Poke(0x00F0, 0x3A);
+    const int speedThree = ram.Step();
+    CHECK_EQ(speedThree, 3 + 3 * 7);
+    const uint8_t readBack = ram.Peek(0x00F0);
+    CHECK_EQ(readBack, 0x3A);  // TEST reads back what was written
+
+    Spc700 io;
+    io.Reset();
+    io.Poke(0x0200, 0xE4);  // MOV A,$FD
+    io.Poke(0x0201, 0xFD);
+    io.pc = 0x0200;
+    const int ioPlain = io.Step();
+    CHECK_EQ(ioPlain, 3);
+    io.pc = 0x0200;
+    io.Poke(0x00F0, 0x4A);
+    const int ioSlow = io.Step();
+    CHECK_EQ(ioSlow, 3 + 4);  // one I/O access, four clocks
+
     // CONTROL bits 4 and 5 clear the input ports.
     Spc700 ports;
     ports.Reset();

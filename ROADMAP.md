@@ -397,15 +397,16 @@ reaches the auto-joypad registers from the configured keys.
       Started in `0.6.46`: `tools/compat.cpp` runs a ROM headlessly and decodes
       the text console (`tile index == character code`) that most of higan's
       `snes-test-roms` suite draws, so the whole directory runs unattended.
-      With all 213 ROMs at 1200 frames, 14 report pass and 14 report failure
+      With all 207 ROMs at 1200 frames, 16 report pass and 12 report failure
       (plus the two SA-1 ROMs the separate harness runs); the rest draw no text
       console and still need a picture comparison.
       Fixed so far: decimal ADC/SBC (`0.6.46`) and the multiply/divide ALU
       (`0.6.46`), which turned eight ADC/SBC ROMs and `mul_behavior` green, and
       the SPC700 timer target registers (`0.6.49`), which turned
-      `test_timer_stop` green.
-      Still failing: the blargg timer tests (`test_timer_speed`,
-      `freezes2`, `timer_at_power_reset`, `test_write_disable`), `mul_timing`/`div_timing`,
+      `test_timer_stop` green, and the SPC700 TEST register (`0.6.50`), which
+      turned `test_timer_speed` and `test_timer_speed2` green.
+      Still failing: the blargg timer tests (`freezes2`,
+      `timer_at_power_reset`, `test_timer_stop2`, `test_write_disable`), `mul_timing`/`div_timing`,
       `div_behavior` #6-#7 (the garbage a mid-flight WRDIVB leaves behind),
       the four blargg SPC ROMs, `test_tsc` and the two SA-1 ROMs.
       The counter work in `0.6.47` closed the register side of the timing
@@ -435,12 +436,14 @@ reaches the auto-joypad registers from the configured keys.
       with `base = 1 + (1 << clock_speed)`, i.e. 3, 5, 9, 17 for the `0A`-`3A`
       cases: the cases differ only in the byte written to the TEST register
       (`$F0`), so what they exercise is the **wait states the RAM-disable bits
-      add to SPC700 memory accesses**. The emulator ignores `$F0` writes, so
-      every case returns the `0A` count (2731) and the range check for `1A`
-      (1622-1654) rejects it. Fixing this needs the TEST register's RAM
-      disable semantics *and* its timing, which is why it belongs with the
-      cycle-accurate SPC700 work below rather than with the S-CPU. The SPC ROMs
-      fail the same kind
+      add to SPC700 memory accesses**.
+      **Fixed in `0.6.50`**: bits 4-5 of TEST take the internal RAM out of the
+      circuit and bits 6-7 do the same to the I/O registers; an access to the
+      disabled side costs `2^n` clocks instead of one (four at a time on the I/O
+      side), which is what the ranges encode — the driver's loop measures 12,
+      20, 36 and 68 clocks per iteration for the `0A`-`3A` cases, and `+4` or
+      `+28` on top of each for the `4A`-`7A` and `CA`-`FA` ones. `test_timer_speed`
+      and `test_timer_speed2` pass now. The SPC ROMs fail the same kind
       of test one level down (`spc_mem_access_times` prints a table of
       per-opcode cycle times), so they wait on a cycle-accurate SPC700.
 - [x] DMA and HDMA channels with the full register set (`0.6.48`). The engine

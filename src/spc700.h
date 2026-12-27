@@ -44,6 +44,7 @@ public:
         pc = 0xFFC0;
         cycles = 0;
         ipl = true;
+        test = 0x0A;
         control = 0x80;
         dspAddr = 0;
         stopped = false;
@@ -66,7 +67,10 @@ public:
 
     int Step() {
         if (stopped) return 2;
-        const int used = Exec();
+        ramAccesses = 0;
+        ioAccesses = 0;
+        int used = Exec();
+        used += ramAccesses * TestWaitStates() + ioAccesses * TestIoWaitStates();
         cycles += uint64_t(used);
         ++instructions;
         TickTimers(used);
@@ -94,6 +98,7 @@ public:
         out.Bool(stopped);
         out.U8(control);
         out.U8(dspAddr);
+        out.U8(test);
         out.Bytes(timerTarget, sizeof timerTarget);
         out.Bytes(timerCount, sizeof timerCount);
         out.Bytes(timerOut, sizeof timerOut);
@@ -117,6 +122,7 @@ public:
         stopped = in.Bool();
         control = in.U8();
         dspAddr = in.U8();
+        test = in.U8();
         in.Bytes(timerTarget, sizeof timerTarget);
         in.Bytes(timerCount, sizeof timerCount);
         in.Bytes(timerOut, sizeof timerOut);
@@ -125,10 +131,13 @@ public:
     }
 
 private:
-    static constexpr uint32_t kFieldCount = 1;
+    static constexpr uint32_t kFieldCount = 2;
 
     bool ipl = true;
     bool stopped = false;
+    uint8_t test = 0x0A;
+    mutable int ramAccesses = 0;
+    mutable int ioAccesses = 0;
     uint8_t control = 0x80;
     uint8_t dspAddr = 0;
     uint8_t timerTarget[3] = {};
@@ -137,8 +146,9 @@ private:
     uint32_t timerAcc[3] = {};
 
     uint8_t ReadIo(uint8_t reg) const {
+        ++ioAccesses;
         switch (reg) {
-            case 0xF0: return 0x0A;
+            case 0xF0: return test;
             case 0xF1: return control;
             case 0xF2: return dspAddr;
             case 0xF3: return dspRead ? dspRead(dspAddr) : 0;
@@ -157,7 +167,9 @@ private:
         }
     }
     void WriteIo(uint8_t reg, uint8_t value) {
+        ++ioAccesses;
         switch (reg) {
+            case 0xF0: test = value; break;
             case 0xF1:
 #ifdef APU_TRACE
                 std::fprintf(stderr, "  SPC pc=%04X writes F1 = %02X\n", pc, value);
@@ -188,6 +200,7 @@ private:
     uint8_t Read(uint16_t addr) const {
         if (ipl && addr >= 0xFFC0) return kIpl[addr - 0xFFC0];
         if ((addr & 0xFF00) == 0 && addr >= 0xF0) return ReadIo(uint8_t(addr));
+        ++ramAccesses;
         return aram[addr];
     }
     void Write(uint16_t addr, uint8_t value) {
@@ -196,7 +209,22 @@ private:
             WriteIo(uint8_t(addr), value);
             return;
         }
+        ++ramAccesses;
         aram[addr] = value;
+    }
+
+    // TEST bits 4-5 pick a slow test mode: the internal RAM is taken out of the
+    // circuit and every access to it costs 2^n clocks instead of one, which is
+    // what blargg's timer ROMs measure (notes: "clock_speed", 3/5/9/17 clocks
+    // per loop iteration for the four cases).
+    int TestWaitStates() const {
+        const int speed = (test >> 4) & 3;
+        return speed ? (1 << speed) - 1 : 0;
+    }
+    // TEST bits 6-7 do the same to the I/O registers, four clocks at a time.
+    int TestIoWaitStates() const {
+        const int speed = (test >> 6) & 3;
+        return speed ? 4 * ((1 << speed) - 1) : 0;
     }
     uint16_t Read16(uint16_t addr) const {
         const uint8_t lo = Read(addr);
