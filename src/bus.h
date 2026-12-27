@@ -78,7 +78,10 @@ public:
     // A DMA transfer halts the S-CPU for 8 master clocks per byte moved
     // (snes9x charges SLOW_ONE_CYCLE per byte). The blocked time is handed to
     // the engine that started the transfer through TakeWaitCycles().
-    void ChargeDmaDots(int dots) { m_dmaDots += dots; }
+    void ChargeDmaDots(int dots) {
+        m_dmaDots += dots;
+        AdvanceCounters(dots);
+    }
 
     int TakeWaitCycles() {
         const int dots = m_waitDots + m_dmaDots;
@@ -89,6 +92,17 @@ public:
 
     inline static FILE* g_opTrace = nullptr;  // debug: S-CPU instruction stream
     static void SetOpTrace(FILE* f) { g_opTrace = f; }
+    inline static FILE* g_ioTrace = nullptr;  // debug: $2100-$43FF accesses
+    static void SetIoTrace(FILE* f) { g_ioTrace = f; }
+
+    // One line per bus access to the IO window, tagged with the scanline and
+    // the H counter so a poll loop can be told apart from a one-off write.
+    void TraceIo(char dir, uint32_t address, uint8_t value) const {
+        if (!g_ioTrace) return;
+        const uint16_t a = static_cast<uint16_t>(address);
+        if (a < 0x2100 || a > 0x43FF) return;
+        std::fprintf(g_ioTrace, "%c %d %d %04X %02X\n", dir, m_vCounter, m_hCounter, a, value);
+    }
 
     void Reset() {
         std::memset(m_wram, 0, sizeof(m_wram));
@@ -96,7 +110,6 @@ public:
         m_openBus = 0;
         m_ioWrites = 0;
         m_vblank = false;
-        m_hblank = false;
         m_irqFlag = false;
         m_hCounter = 0;
         m_prevHCounter = 0;
@@ -116,7 +129,9 @@ public:
         const int dots = AccessDots(address);
         m_waitDots += dots - 6;
         StepAlu(dots);
+        AdvanceCounters(dots);
         const uint8_t value = Peek(address);
+        TraceIo('R', address, value);
         m_openBus = value;
         return value;
     }
@@ -125,6 +140,8 @@ public:
         const int dots = AccessDots(address);
         m_waitDots += dots - 6;
         StepAlu(dots);
+        AdvanceCounters(dots);
+        TraceIo('W', address, value);
         if (m_sa1Mode) {
             if (m_sa1Write) m_sa1Write(address, value);
             m_openBus = value;
@@ -231,10 +248,36 @@ public:
     }
     bool VblankFlag() const { return m_vblank; }
 
-    void SetHblankFlag(bool on) { m_hblank = on; }
-    bool HblankFlag() const { return m_hblank; }
-    void SetHvCounters(int h, int v) { m_hCounter = h; m_prevHCounter = h; m_vCounter = v; }
-    void SetHCounter(int h) { m_prevHCounter = m_hCounter; m_hCounter = h; }
+
+    void SetHvCounters(int h, int v) {
+        m_hCounter = h;
+        m_prevHCounter = h;
+        m_vCounter = v;
+        m_lineDots = h * 4;
+    }
+    void SetHCounter(int h) {
+        m_prevHCounter = m_hCounter;
+        m_hCounter = h;
+        m_lineDots = h * 4;
+    }
+    int HCounter() const { return m_hCounter; }
+
+    // H counts PPU dots (the master clock counter shifted down by two) and
+    // advances with the bus itself, so $213C/$213D report the beam where the
+    // access happened rather than where the instruction started.
+    void AdvanceCounters(int dots) {
+        m_lineDots += dots;
+        const int h = m_lineDots >> 2;
+        if (h == m_hCounter) return;
+        m_prevHCounter = m_hCounter;
+        m_hCounter = h > 340 ? 340 : h;
+    }
+
+    // The instruction's own take also moves the beam: a WAI stall touches no
+    // bus at all, so access dots alone would freeze H for the whole wait.
+    void SetHCounterDots(int dots) {
+        if (dots > m_lineDots) AdvanceCounters(dots - m_lineDots);
+    }
 
     // The timer IRQ is two one-sided coincidence conditions (bsnes S-CPU model):
     // $4200 bit 5 (V-IRQ) makes it depend on V == VTIME, bit 4 (H-IRQ) on
@@ -323,12 +366,12 @@ private:
         if (!m_mulCtr && !m_divCtr) m_aluDots = 0;
     }
 
+    int m_lineDots = 0;
     int m_waitDots = 0;
     int m_dmaDots = 0;
     uint8_t m_openBus = 0;
     uint64_t m_ioWrites = 0;
     bool m_vblank = false;
-    bool m_hblank = false;
     mutable bool m_irqFlag = false;
     bool m_prevIrqCondition = false;
     int m_hCounter = 0;
@@ -447,13 +490,18 @@ private:
                     m_nmiLatch = false;
                     return value;
                 }
-                case 0x11: {  // $4211 TIMEUP: reading acknowledges the IRQ
-                    const uint8_t value = m_irqFlag ? 0x80 : 0x00;
+                case 0x11: {  // $4211 TIMEUP: bit 0 is set, bit 7 mirrors the flag
+                    const uint8_t value = uint8_t((m_irqFlag ? 0x80 : 0x00) | 0x01);
                     m_irqFlag = false;
                     return value;
                 }
-                case 0x12:  // $4212 HVBJOY: bit 7 = vblank, bit 6 = hblank, bit 0 = busy
-                    return uint8_t((m_vblank ? 0x80 : 0x00) | (m_hblank ? 0x40 : 0x00));
+                case 0x12:  // $4212 HVBJOY: bit 7 = vblank, bit 6 = hblank
+                    // HBlank covers dots 0-2 and 274-340 of the line (bsnes
+                    // compares the master clock counter with 2 and 1096), and
+                    // the counter now tracks the beam, so this is exact for
+                    // the instruction that reads it.
+                    return uint8_t((m_vblank ? 0x80 : 0x00) |
+                                   ((m_hCounter <= 2 || m_hCounter >= 274) ? 0x40 : 0x00));
                 default:
                     break;
             }

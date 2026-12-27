@@ -397,8 +397,9 @@ reaches the auto-joypad registers from the configured keys.
       Started in `0.6.46`: `tools/compat.cpp` runs a ROM headlessly and decodes
       the text console (`tile index == character code`) that most of higan's
       `snes-test-roms` suite draws, so the whole directory runs unattended.
-      With all 214 ROMs at 1200 frames, 12 report pass and 18 report failure;
-      the rest draw no text console and still need a picture comparison.
+      With all 213 ROMs at 1200 frames, 13 report pass and 16 report failure
+      (plus the two SA-1 ROMs the separate harness runs); the rest draw no text
+      console and still need a picture comparison.
       Fixed so far: decimal ADC/SBC (`0.6.46`) and the multiply/divide ALU
       (`0.6.46`), which turned eight ADC/SBC ROMs and `mul_behavior` green.
       Still failing: the blargg timer tests (`test_timer_speed`,
@@ -406,6 +407,19 @@ reaches the auto-joypad registers from the configured keys.
       `test_write_disable`), `mul_timing`/`div_timing`,
       `div_behavior` #6-#7 (the garbage a mid-flight WRDIVB leaves behind),
       the four blargg SPC ROMs, `test_tsc` and the two SA-1 ROMs.
+      The counter work in `0.6.47` closed the register side of the timing
+      question: `$2137`/`$213C`/`$213D`/`$213F` now latch and read like the
+      S-PPU. Tracing the blargg timer ROMs (`Bus::SetIoTrace`, one line per
+      access to `$2100-$43FF` with the beam position) shows they never read
+      those registers at all: 43,175 of their IO reads out of 44,121 are
+      `BIT $4212`, a vblank wait, and the number they print is a loop count
+      between frames. What they compare is therefore the S-CPU's position
+      *inside* a scanline against the PPU, which the scanline scheduler cannot
+      fake: it needs the CPU stepped in dots. The measurable gain is paulb-nl's
+      `frame_timing_test`, which drew nothing before because the H counter
+      froze while the CPU sat in `WAI`. The SPC ROMs fail the same kind
+      of test one level down (`spc_mem_access_times` prints a table of
+      per-opcode cycle times), so they wait on a cycle-accurate SPC700.
 - [ ] DMA and HDMA channels with the full register set.
 - [ ] Cycle-level accuracy fixes found by the suite.
 - [ ] Direct3D 11 backend and the Vulkan placeholder replaced by a real backend

@@ -182,10 +182,6 @@ private:
     uint64_t m_apuNumerator = 24607104ull * 6ull;
     uint64_t m_apuDenominator = 24ull * 21477272ull;
     bool m_pal = false;
-    // HBlank starts near the end of the ~227 CPU cycles in a scanline. The
-    // exact pixel is not modelled, but games that poll HVBJOY ($4212 bit 6)
-    // must see the flag change inside one line or they spin forever.
-    static constexpr int kHblankStartCycle = 170;
 
     // The SPC700 runs at 1.025296 MHz against the ~3.58 MHz S-CPU.
     void AdvanceApu(int cpuCycles) {
@@ -195,7 +191,7 @@ private:
         m_apu.Run(apuCycles);
     }
 
-    int RunCpuSlice(int cycles, bool hblank) {
+    int RunCpuSlice(int cycles, bool hblank, int line) {
         // Each scanline slice stops after the first instruction that crosses
         // its boundary. Carry that overshoot into the next slice so a frame
         // still executes its nominal 59561 CPU cycles; otherwise the APU gets
@@ -213,18 +209,17 @@ private:
             elapsed += used;
             if ((++m_pcSampleCount & 0x3F) == 0) ++m_pcHist[(m_cpu.PC >> 4) & 0xFFF];
             AdvanceApu(used);
+            // Six master clocks per cycle, DMA included: the counter keeps
+            // moving through a WAI, which is how a handler can be woken by the
+            // H timer after the CPU has already parked itself.
+            m_bus.SetHCounterDots(elapsed * 6);
+            m_ppu.SetBeamPosition(m_bus.HCounter(), line);
             if (hblank) {
-                // H counts 0-339 over the line while the CPU gets ~227 cycles;
-                // scale so an H target in the HBlank range is reached near
-                // kHblankStartCycle instead of only matching H=0.
-                m_bus.SetHCounter((elapsed * 3) / 2);
                 m_bus.CheckIrq();
                 if (m_bus.IrqAsserted()) m_cpu.SetIrqLine(true);
-                m_bus.SetHblankFlag(elapsed >= kHblankStartCycle);
             }
         }
         m_cpuSliceDebt = elapsed - cycles;
-        m_bus.SetHblankFlag(false);
         return elapsed;
     }
 
@@ -248,9 +243,10 @@ private:
         if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
 
         for (int line = 0; line < vblankLines; ++line) {
-            m_bus.SetHvCounters(0, visibleLines + line);
-            m_ppu.SetBeamPosition(0, visibleLines + line);
-            RunCpuSlice(CpuCyclesPerLine() + (line < CpuCycleRemainder() ? 1 : 0), false);
+            const int vline = visibleLines + line;
+            m_bus.SetHvCounters(0, vline);
+            m_ppu.SetBeamPosition(0, vline);
+            RunCpuSlice(CpuCyclesPerLine() + (line < CpuCycleRemainder() ? 1 : 0), false, vline);
         }
         m_bus.SetVblankFlag(false);
 
@@ -272,7 +268,7 @@ private:
                 m_ppu.RenderLine(m_framebuffer.data(), line);
             }
             RunCpuSlice(CpuCyclesPerLine() +
-                        (frameLine < CpuCycleRemainder() ? 1 : 0) - hdmaCycles, true);
+                        (frameLine < CpuCycleRemainder() ? 1 : 0) - hdmaCycles, true, line);
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
         }
         if (render) {
@@ -282,7 +278,6 @@ private:
             }
             ++m_ppu.frames;
         }
-        m_bus.SetHblankFlag(false);
         if (g_frameLog) {
             std::fprintf(g_frameLog, "%d %llu %llu %02X:%04X\n", g_frameIdx,
                          static_cast<unsigned long long>(m_cpu.TotalCycles()), g_cpuInstr,
@@ -404,6 +399,7 @@ public:
             DrawMessage();
         }
         ++m_frameCounter;
+        m_ppu.ToggleField();
         if (m_messageFrames > 0) --m_messageFrames;
         if (m_bannerFrames > 0) --m_bannerFrames;
     }
@@ -467,6 +463,7 @@ public:
                     ++m_apuLogCount;
                 }
             }
+            if (offset == 0x4201) m_ppu.SetLatchEnable((value & 0x80) != 0);
             if (offset == 0x4200) {
                 if (value & 0x80) ++m_nmiEnables;
                 const int slot = m_reg4200Count % 16;

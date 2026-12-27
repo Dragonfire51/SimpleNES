@@ -78,9 +78,22 @@ void TestPpuCounterRead() {
     Bus bus;
     Ppu ppu;
     bus.m_onIoRead = [&ppu](uint32_t address) { return ppu.Read(address); };
-    ppu.SetBeamPosition(7, 216);
+    ppu.SetBeamPosition(0x107, 0xD8);  // H dot 263, line 216
+
+    // $4201 bit 7 gates the latch: until it is set, SLHV does nothing.
     bus.Peek(0x2137);  // SLHV must reach the PPU, not the $4016 case
-    CHECK_EQ(bus.Peek(0x213D), 216);
+    CHECK_EQ(bus.Peek(0x213D), 0x00);
+    ppu.SetLatchEnable(true);
+    bus.Peek(0x2137);
+    CHECK_EQ(bus.Peek(0x213D), 0xD8);        // OPVCT low byte
+    CHECK_EQ(bus.Peek(0x213D) & 0x01, 0x00);  // high byte: bit 8 clear
+    CHECK_EQ(bus.Peek(0x213C), 0x07);        // OPHCT low byte
+    CHECK_EQ(bus.Peek(0x213C) & 0x01, 0x01);  // high byte: bit 8 set
+    const uint8_t latched = bus.Peek(0x213F);
+    CHECK_EQ(latched & 0x40, 0x40);           // a latch happened
+    const uint8_t acked = bus.Peek(0x213F);
+    CHECK_EQ(acked & 0x40, 0x00);             // and the read cleared it
+    CHECK_EQ(bus.Peek(0x213C), 0x07);         // $213F restarted the flip-flops
 }
 
 void TestLoRomBanksAbove2Mb() {

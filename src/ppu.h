@@ -40,10 +40,18 @@ public:
     uint8_t fixedColor[3] = {};  // COLDATA red/green/blue, 5 bits each
     uint8_t latch = 0;          // $2139/$213A style low/high latch
     uint8_t m7Latch = 0;
-    uint8_t latchedH = 0;
-    uint8_t latchedV = 0;
     int beamH = 0;
     int beamV = 0;
+    // $2137 latches beamH/beamV into $213C/$213D. $4201 bit 7 gates the latch,
+    // $213F reports it and resets both byte flip-flops.
+    bool latchEnable = false;
+    bool counterLatch = false;
+    bool hFlip = false;
+    bool vFlip = false;
+    bool fieldFlag = false;
+    uint16_t latchedH = 0;
+    uint16_t latchedV = 0;
+    uint8_t mdr = 0;
     int16_t m7a = 0x0100, m7b = 0, m7c = 0, m7d = 0x0100;
     int16_t m7x = 0, m7y = 0;
     bool needMultiply = false;
@@ -83,6 +91,9 @@ public:
         std::memset(bgV, 0, sizeof(bgV));
         bgofsPPU1 = bgofsPPU2 = 0;
         latchedH = latchedV = 0;
+        latchEnable = counterLatch = false;
+        hFlip = vFlip = fieldFlag = false;
+        mdr = 0;
         frames = 0;
     }
 
@@ -109,8 +120,11 @@ public:
         out.Bytes(fixedColor, sizeof fixedColor);
         out.U8(latch);
         out.U8(m7Latch);
-        out.U8(latchedH);
-        out.U8(latchedV);
+        out.U16(latchedH);
+        out.U16(latchedV);
+        out.U8(uint8_t(latchEnable | (counterLatch << 1) | (hFlip << 2) | (vFlip << 3) |
+                     (fieldFlag << 4)));
+        out.U8(mdr);
         out.I32(beamH);
         out.I32(beamV);
         out.I16(m7a);
@@ -151,8 +165,17 @@ public:
         in.Bytes(fixedColor, sizeof fixedColor);
         latch = in.U8();
         m7Latch = in.U8();
-        latchedH = in.U8();
-        latchedV = in.U8();
+        latchedH = in.U16();
+        latchedV = in.U16();
+        {
+            const uint8_t flags = in.U8();
+            latchEnable = (flags & 0x01) != 0;
+            counterLatch = (flags & 0x02) != 0;
+            hFlip = (flags & 0x04) != 0;
+            vFlip = (flags & 0x08) != 0;
+            fieldFlag = (flags & 0x10) != 0;
+        }
+        mdr = in.U8();
         beamH = in.I32();
         beamV = in.I32();
         m7a = in.I16();
@@ -192,10 +215,13 @@ public:
     // Only the H/V counters answer: everything else reads as open bus for now.
     uint8_t Read(uint32_t address) {
         switch (address & 0x3F) {
-            case 0x37:  // SLHV: latch the counters
-                latchedH = uint8_t(beamH);
-                latchedV = uint8_t(beamV);
-                return 0xFF;
+            case 0x37:  // SLHV: reading latches the counters, if $4201 bit 7 allows
+                if (latchEnable) {
+                    latchedH = uint16_t(beamH & 0x1FF);
+                    latchedV = uint16_t(beamV & 0x1FF);
+                    counterLatch = true;
+                }
+                return mdr;
             case 0x34:  // MPYL
             case 0x35:  // MPYM
             case 0x36: {  // MPYH
@@ -205,10 +231,35 @@ public:
                 }
                 return uint8_t(uint32_t(multiplyResult) >> ((address & 3) * 8));
             }
-            case 0x3C: return latchedH;  // OPHCT low
-            case 0x3D: return latchedV;  // OPVCT low
-            case 0x3E: return 0;         // STAT77
-            case 0x3F: return 0;         // STAT78
+            case 0x3C:  // OPHCT: low byte, then the high byte with bit 8 in bit 0
+                if (!hFlip) {
+                    hFlip = true;
+                    mdr = uint8_t(latchedH);
+                } else {
+                    hFlip = false;
+                    mdr = uint8_t((latchedH >> 8) | (mdr & 0xFE));
+                }
+                return mdr;
+            case 0x3D:  // OPVCT: same flip-flop, for the vertical counter
+                if (!vFlip) {
+                    vFlip = true;
+                    mdr = uint8_t(latchedV);
+                } else {
+                    vFlip = false;
+                    mdr = uint8_t((latchedV >> 8) | (mdr & 0xFE));
+                }
+                return mdr;
+            case 0x3E: return 0;  // STAT77
+            case 0x3F: {          // STAT78: field, region and the latch flag
+                // Bit 6 reports a latch since the last read here, and stays set
+                // while $4201 bit 7 is clear (bsnes STAT78).
+                const uint8_t flag = (!latchEnable || counterLatch) ? 0x40 : 0x00;
+                mdr = uint8_t(0x03 | (m_pal ? 0x10 : 0x00) | (fieldFlag ? 0x80 : 0x00) | flag);
+                hFlip = false;
+                vFlip = false;
+                counterLatch = false;
+                return mdr;
+            }
             default: return 0xFF;
         }
     }
@@ -370,6 +421,8 @@ public:
         beamH = h & 0x1FF;
         beamV = v & 0x1FF;
     }
+    void SetLatchEnable(bool on) { latchEnable = on; }
+    void ToggleField() { fieldFlag = !fieldFlag; }
 
     // Renders one 256x239 frame as 0x00RRGGBB.
     void Render(uint32_t* out) {

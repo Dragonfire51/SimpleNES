@@ -327,13 +327,14 @@ void TestIrqEnableBits() {
     Bus bus;
     bus.Write(0x4209, 0x10);  // V target 16, not the current line 0
     bus.Write(0x4207, 0xE8);  // H target 232
-    bus.SetHvCounters(0xE8, 0x00);
 
     bus.Write(0x4200, 0x20);  // V-IRQ only
+    bus.SetHvCounters(0xE8, 0x00);  // beam parked on the H target
     bus.CheckIrq();
     CHECK_EQ(bus.IrqFlag(), 0);
 
     bus.Write(0x4200, 0x10);  // H-IRQ only
+    bus.SetHvCounters(0xE8, 0x00);
     bus.CheckIrq();
     CHECK_EQ(bus.IrqFlag(), 1);
 }
