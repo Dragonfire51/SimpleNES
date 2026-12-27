@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.43"
+#define EMU_VERSION "0.6.44"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.44", "--help and --version. The executable took a ROM path and nothing else, so a flag was read as a file name and answered with an error dialog. Both flags now answer in a dialog (a windowed app has no console) with the version and the key map, and they no longer try to load anything."},
     {"0.6.43", "Frame skip. When the host fell more than a frame behind, the loop kept asking for one frame per pass and the backlog never cleared: sound and input drifted late and the picture stuttered. A skipped frame now runs the machine without redrawing, leaves the last picture on screen instead of clearing it, and the title reports how many frames were skipped in the last second. The core exposes this as RunFrame(false), which a host test checks: the framebuffer comes back untouched, the frame counter advances and the SPC keeps running."},
     {"0.6.42", "Battery saves survive a crash. The .srm was written on exit and on state save only, so a crash, a power cut or opening another ROM threw away whatever the game had stored since. The bus now notes when a game writes to cartridge RAM, the frontend flushes that dirty save every five seconds, and switching ROMs writes the outgoing cartridge's save first instead of dropping it. The size still comes from the header's RAM byte, which is now checked by a test along with the dirty flag."},
     {"0.6.41", "The European and Australian carts run at their own speed. Region was read from the cartridge but never used, so a PAL game ran on a 262-line, 60 Hz frame: gameplay and music came out about 17% fast, and the emulator fed it NTSC timing it never had. The header's region byte now picks the geometry: 312 scanlines, all 239 visible, 70,928 CPU cycles per frame, a PAL master clock for the APU ratio, and a 50 Hz pacing target in the window loop. No PAL ROM was available to test against, so the geometry, the cycle budget and the header parse are covered by the DMA suite on a synthetic cartridge; the visible picture of a real PAL title is still unverified."},

@@ -169,6 +169,12 @@ double g_displayFps = 0.0;
 int g_skippedFrames = 0;      // skipped in the last FPS window
 int g_skippedSinceFps = 0;
 
+std::string ToLowerAscii(std::string text) {
+    for (char& c : text)
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    return text;
+}
+
 void UpdateTitle() {
     char fps[64];
     if (g_skippedFrames > 0) {
@@ -1116,6 +1122,26 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         std::string path(lpCmdLine);
         if (path.size() >= 2 && path.front() == '"' && path.back() == '"') {
             path = path.substr(1, path.size() - 2);
+        }
+        // A windowed app has no console, so the flags answer in a dialog and
+        // then say whether a ROM still needs loading.
+        const std::string arg = ToLowerAscii(path);
+        if (arg == "--version" || arg == "-v") {
+            MessageBoxA(g_hwnd, "SimpleNES " EMU_VERSION "\n\nA SNES emulator for Windows.",
+                        "SimpleNES", MB_ICONINFORMATION | MB_OK);
+            return 0;
+        }
+        if (arg == "--help" || arg == "-h" || arg == "/?" || arg == "-?") {
+            MessageBoxA(g_hwnd,
+                        "SimpleNES " EMU_VERSION "\n\n"
+                        "  snes_emu64.exe game.sfc      open a ROM (a .zip works too)\n"
+                        "  snes_emu64.exe --version     print the version\n"
+                        "  snes_emu64.exe --help        this text\n\n"
+                        "Keys: arrows move, Z A, X B, A Y, S X, Q L, W R, Enter Start,\n"
+                        "Right Shift Select, P pause, F10 step, Tab fast forward,\n"
+                        "F5/F8 save and load state, Ctrl+R reset.",
+                        "SimpleNES", MB_ICONINFORMATION | MB_OK);
+            return 0;
         }
         LoadRomPath(path, true);
     }

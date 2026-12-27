@@ -333,7 +333,8 @@ reaches the auto-joypad registers from the configured keys.
 - [ ] IPS/BPS patch loading.
 - [ ] Screenshot to PNG/BMP, fullscreen, integer scaling and aspect-ratio lock.
 - [ ] Savestate thumbnails and a slot picker showing the ROM title and date.
-- [ ] `--help`/`--version` flags and per-ROM settings.
+- [x] `--help`/`--version` flags (`0.6.44`); per-ROM settings are still
+      missing.
 
 ## Timing work (0.6.34 ->)
 
