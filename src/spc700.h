@@ -29,6 +29,7 @@ public:
     uint8_t a = 0, x = 0, y = 0, sp = 0xEF, psw = 0x02;
     uint16_t pc = 0xFFC0;
     uint64_t cycles = 0;
+    uint64_t instructions = 0;  // executed instructions (diagnostics and tests)
 
     void Reset() {
         std::memset(aram, 0, sizeof aram);
@@ -64,6 +65,7 @@ public:
         if (stopped) return 2;
         const int used = Exec();
         cycles += uint64_t(used);
+        ++instructions;
         TickTimers(used);
         return used;
     }

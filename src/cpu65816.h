@@ -48,6 +48,9 @@ public:
         m_nmiPending = false;
         m_irqLine = false;
         PC = Read16(bus, 0xFFFC);
+        // The reset sequence itself is not cycle-accounted; don't hand its
+        // fractional dots to the first instruction.
+        bus.ClearWaitDots();
     }
 
     // SA-1 release-from-reset starts at a vector supplied by its I/O port,
@@ -102,7 +105,7 @@ public:
 
         const uint8_t opcode = Fetch8(bus);
         m_lastOpcode = opcode;
-        if (bus.g_opTrace) std::fprintf(bus.g_opTrace, "%02X:%04X %02X\n", PB, PC - 1, opcode);
+        const uint16_t tracePc = uint16_t(PC - 1);
         const cpu65816::OpcodeInfo& info = cpu65816::kOpcodes[opcode];
         using cpu65816::Mode;
         using cpu65816::Op;
@@ -606,6 +609,9 @@ public:
 
         cycles += bus.TakeWaitCycles();  // slow-ROM wait states accrued this step
         m_cycles += uint64_t(cycles);
+        // Debug stream: bank:pc opcode cycles, one line per retired instruction.
+        if (bus.g_opTrace)
+            std::fprintf(bus.g_opTrace, "%02X:%04X %02X %d\n", PB, tracePc, opcode, cycles);
         return cycles;
     }
 

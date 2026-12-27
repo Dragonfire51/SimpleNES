@@ -28,7 +28,10 @@ public:
         StartChannels(bus);
     }
 
-    void RunLine(Bus& bus) {
+    // Returns the master-clock dots the engine stole from the S-CPU on this
+    // line: 8 per table fetch and 8 per byte written to the B bus.
+    int RunLine(Bus& bus) {
+        int dots = 0;
         for (int index = 0; index < 8; ++index) {
             if (!(m_enabled & (1u << index))) continue;
             Channel& channel = m_channels[index];
@@ -40,6 +43,7 @@ public:
             if (channel.lines == 0) {
                 const uint8_t count = bus.Peek(channel.table);
                 channel.table = (channel.table + 1) & 0xFFFFFF;
+                dots += 8;
                 if (count == 0) {
                     channel.done = true;
                     continue;
@@ -50,6 +54,7 @@ public:
                     const uint16_t address = uint16_t(bus.Peek(channel.table) |
                                                       (bus.Peek(channel.table + 1) << 8));
                     channel.table = (channel.table + 2) & 0xFFFFFF;
+                    dots += 16;
                     channel.data = (uint32_t(bus.IoByte(base + 7)) << 16) | address;
                 } else {
                     channel.data = channel.table;
@@ -65,6 +70,7 @@ public:
             for (int i = 0; i < bytes; ++i) {
                 const uint8_t value = bus.Peek(channel.data + uint32_t(i));
                 bus.Write(0x2100u + bbad + offsets[i], value);
+                dots += 8;
             }
             // Indirect tables hold one address per scanline, so the data pointer
             // advances even when the count byte has the repeat bit set.
@@ -72,6 +78,7 @@ public:
                 channel.data = (channel.data + uint32_t(bytes)) & 0xFFFFFF;
             --channel.lines;
         }
+        return dots;
     }
 
     uint8_t Enabled() const { return m_enabled; }

@@ -72,6 +72,13 @@ struct Fixture {
         for (int i = 0; i < instructions; ++i) cycles += cpu.Step(bus);
         return cycles;
     }
+
+    // Exact cost of one instruction: the fractional slow-access wait is dropped
+    // first so the previous instruction's leftover dots don't leak into it.
+    int StepClean() {
+        bus.ClearWaitDots();
+        return cpu.Step(bus);
+    }
 };
 
 void TestOpcodeTableCoverage() {
@@ -174,12 +181,13 @@ void TestIndexedReadPageCrossCycles() {
     f.Load({0xBD, 0xFF, 0x04});  // LDA $04FF,X
     f.cpu.X = 0x0001;
     f.cpu.P &= uint8_t(~Cpu65816::FlagX);
-    CHECK_EQ(f.cpu.Step(f.bus), 5);  // 4 base + 1 for the page cross
+    // 4 base + 1 page cross + 1 for the 8-dot ROM/WRAM accesses.
+    CHECK_EQ(f.StepClean(), 6);
 
     Fixture g;
     g.Load({0xBD, 0xFF, 0x04});
     g.cpu.X = 0;
-    CHECK_EQ(g.cpu.Step(g.bus), 4);
+    CHECK_EQ(g.StepClean(), 5);  // 4 base + 1 for the 8-dot accesses, no cross
 }
 
 void TestAdcSubFlags() {
@@ -461,7 +469,8 @@ void TestNmi() {
     f.Load({0xEA, 0xEA, 0xEA});
     f.cpu.E = false;
     f.cpu.TriggerNmi();
-    CHECK_EQ(f.cpu.Step(f.bus), 8);
+    // 8 base + 2: PB/PC/P pushed to WRAM and the vector read all cost 8 dots.
+    CHECK_EQ(f.StepClean(), 10);
     CHECK_EQ(f.cpu.PC, 0xE000);
     CHECK_EQ(f.cpu.PB, 0);
     CHECK_EQ(f.cpu.S, 0x01FB);
@@ -485,7 +494,7 @@ void TestWaiAndStp() {
     h.Run(1);
     CHECK_EQ(h.cpu.Waiting(), 1);
     h.cpu.SetIrqLine(true);  // I is set, so this resumes without vectoring
-    CHECK_EQ(h.cpu.Step(h.bus), 2);
+    CHECK_EQ(h.StepClean(), 2);
     CHECK_EQ(h.cpu.Waiting(), 0);
     CHECK_EQ(h.cpu.PC, 0x8003);
     CHECK_EQ(h.cpu.A, 0x42);

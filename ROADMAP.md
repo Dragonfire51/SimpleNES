@@ -341,18 +341,36 @@ reaches the auto-joypad registers from the configured keys.
       instructions/frame against snes9x's ~13,384 for the same 59,561-cycle
       budget; its APU upload ran at ~200 port-0 blocks/frame instead of ~182.
       The wait states drop it to ~13,966 instructions and ~191 blocks/frame.
-- [ ] Close the residual ~4% timing gap on FFMQ against snes9x. Two known
-      sources, both measured:
-      - snes9x charges more per access than just slow ROM: its `memory_speed()`
-        gives most of the S-CPU map 8 clocks (including WRAM/DP/stack) and 12
-        for $4000-$41FF, so a slow-Rom game's S-CPU retires fewer instructions
-        per frame. Mirroring it fully brings FFMQ to ~13,788 instr and ~185
-        blocks/frame, still short of 13,384/182; adopting it means slowing
-        WRAM/DP for every slow cart, which has not been risk-checked.
-      - The S-CPU and SPC700 diverge in program state after the upload (same
-        ROM, different transfer routine: ours at $0D:84C7, snes9x at
-        $0D:80C1) and the APU handshake spins ~26.5 S-CPU iterations per block
-        vs snes9x's ~5.6, so the SPC-side sync granularity also differs.
+- [x] **Real bus cost for every access, plus DMA/HDMA time (0.6.36).**
+      `AccessDots` now mirrors snes9x's `memory_speed()` / bsnes' `CPU::read`
+      completely: ROM and SRAM 8 clocks (6 in banks `$80-$FF` when the header
+      sets FastROM), WRAM and its low mirrors 8, the PPU/APU ports and the
+      internal CPU registers at `$4200-$43FF` 6, and the joypad ports
+      `$4016/$4017` 12. `$420B` DMA was moving data for free and now holds the
+      CPU off the bus for 8 clocks per byte (`SLOW_ONE_CYCLE` in snes9x), and
+      HDMA charges 8 clocks per table fetch and per byte written, taken out of
+      that scanline's CPU budget. The SPC keeps its own clock over the time the
+      CPU loses to either engine, so the music rate does not drift.
+- [ ] **Two measurement traps worth remembering.** The `ffmq.smc` tracked in
+      the repo root is a 237,104-byte dump with no valid header (`$7FD5`
+      garbage, no code at `$0D:8000`); every FFMQ figure measured from it is
+      meaningless. Use the ROM inside `Final Fantasy - Mystic Quest (U)
+      (V1.1).zip` (524,800 bytes with a 0x200 copier header, strip it). The
+      earlier note that "ours runs the transfer at `$0D:84C7` while snes9x runs
+      `$0D:80C1`" was an artifact of that dump: with the real ROM both sit in
+      the same `$0D:80C1-$0D:80D4` handshake. The "26.5 spins per block" figure
+      came from counting instructions between two loop labels that span a whole
+      block; the real figure is 5.9 (snes9x 5.6).
+- [ ] Close the residual ~4% timing gap on FFMQ against snes9x. With the fixes
+      above the SPC700 is in lockstep (4,777 instructions and 17,060 APU
+      cycles/frame in both) and the S-CPU retires 14,164 instructions/frame
+      against snes9x's 13,600, with the APU upload at 682 port-0 writes/frame
+      against 672. The rest is phase, not cost: snes9x advances the SPC at the
+      moment of an APU port access while this core advances it once per
+      instruction, so the echo of a port write is seen up to one instruction
+      late and the handshake spins 5.9 times per byte instead of 5.6. Closing
+      it means syncing the APU inside the bus access, which needs the
+      instruction's partial cycle position.
 - [ ] Frame skip and a stable 60.0988 Hz / 50.0 Hz (PAL) pacing loop (moved
       from 0.7.0).
 

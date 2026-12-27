@@ -49,6 +49,30 @@ void TestVramUpload() {
     CHECK_EQ(bus.IoByte(0x4302), 0x14);      // the source advanced by four
 }
 
+// A transfer holds the S-CPU off the bus for 8 master clocks per byte, which is
+// what snes9x charges (SLOW_ONE_CYCLE per byte) and what makes a level-load
+// upload cost the frames it does on hardware.
+void TestDmaBlocksTheCpu() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+
+    bus.Write(0x4300, 0x00);
+    bus.Write(0x4301, 0x18);
+    bus.Write(0x4302, 0x00);
+    bus.Write(0x4303, 0x80);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x4305, 0x04);  // 4 bytes
+    bus.Write(0x4306, 0x00);
+    bus.ClearWaitDots();
+    bus.Write(0x420B, 0x01);
+    // 4 bytes x 8 clocks = 32 dots = 5 whole cycles plus 2 dots carried over.
+    const int blocked = bus.TakeWaitCycles();  // consuming: not safe inside CHECK_EQ
+    CHECK_EQ(blocked, 5);
+}
+
 void TestCgramUpload() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
@@ -422,6 +446,7 @@ int main() {
     TestIrqEnableBits();
     TestHirqTarget();
     TestPairMode();
+    TestDmaBlocksTheCpu();
     TestVramUpload();
     TestCgramUpload();
     TestBlankStripHiddenWhenFrameWasDrawn();

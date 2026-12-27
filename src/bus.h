@@ -46,27 +46,39 @@ public:
         }
     }
 
-    // Master-clock dots charged per 8-bit bus access (6 = fast, 8 = slow).
-    // Fast carts keep the historical 6-dot timing everywhere; slow carts (header
-    // $7FD5 bit 4 clear) stretch every ROM/SRAM window to 8 dots, matching the
-    // real cart and snes9x's SLOW_ONE_CYCLE for ROM areas. DP/WRAM/IO stay at 6.
+    // Master-clock dots charged per 8-bit bus access, following bsnes' CPU::read
+    // timing (byte for byte the same tree snes9x uses in memory_speed()):
+    // ROM/SRAM windows are slow (8) unless the cart sets the FastROM bit, WRAM
+    // and its low mirrors are always 8, the PPU/APU ports and the internal CPU
+    // registers are 6, and the joypad ports $4016/$4017 cost 12.
     int AccessDots(uint32_t address) const {
-        if (!m_slowRom) return 6;
         address &= 0xFFFFFF;
-        const uint8_t bank = static_cast<uint8_t>(address >> 16);
-        const uint16_t offset = static_cast<uint16_t>(address);
-        if (bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF)) return offset >= 0x6000 ? 8 : 6;
-        if (bank >= 0x40 && bank <= 0x7D) return 8;
-        if (bank >= 0xC0) return 8;
-        return 6;
+        if (address & 0x408000) {
+            if ((address & 0x800000) && !m_slowRom) return 6;
+            return 8;
+        }
+        if ((address + 0x6000) & 0x4000) return 8;
+        if ((address - 0x4000) & 0x7E00) return 6;
+        return 12;
     }
 
-    // The S-CPU consumes the wait states it accrued; the DMA path is excluded
-    // (it uses Peek), so no foreign bus traffic pollutes the CPU's timing.
+    // Drops any residual fractional wait so it is not billed to the next
+    // instruction (used after the reset/vector fetches).
+    void ClearWaitDots() {
+        m_waitDots = 0;
+        m_dmaDots = 0;
+    }
+
+    // A DMA transfer halts the S-CPU for 8 master clocks per byte moved
+    // (snes9x charges SLOW_ONE_CYCLE per byte). The blocked time is handed to
+    // the engine that started the transfer through TakeWaitCycles().
+    void ChargeDmaDots(int dots) { m_dmaDots += dots; }
+
     int TakeWaitCycles() {
-        const int whole = m_waitDots / 6;
-        m_waitDots = static_cast<uint8_t>(m_waitDots % 6);
-        return whole;
+        const int dots = m_waitDots + m_dmaDots;
+        m_waitDots = dots % 6;
+        m_dmaDots = 0;
+        return dots / 6;
     }
 
     inline static FILE* g_opTrace = nullptr;  // debug: S-CPU instruction stream
@@ -90,14 +102,14 @@ public:
     }
 
     uint8_t Read(uint32_t address) {
-        m_waitDots = static_cast<uint8_t>(m_waitDots + AccessDots(address) - 6);
+        m_waitDots += AccessDots(address) - 6;
         const uint8_t value = Peek(address);
         m_openBus = value;
         return value;
     }
 
     void Write(uint32_t address, uint8_t value) {
-        m_waitDots = static_cast<uint8_t>(m_waitDots + AccessDots(address) - 6);
+        m_waitDots += AccessDots(address) - 6;
         if (m_sa1Mode) {
             if (m_sa1Write) m_sa1Write(address, value);
             m_openBus = value;
@@ -259,7 +271,10 @@ private:
     size_t m_sramMask = 0;
     Mapping m_mapping = Mapping::LoRom;
     bool m_slowRom = false;
-    uint8_t m_waitDots = 0;  // fractional slow-ROM wait states, in master-clock dots
+    // Slow-access wait states owed to the S-CPU, in master-clock dots. int, not
+    // uint8_t, because a single $420B transfer can block the CPU for 64 KiB.
+    int m_waitDots = 0;
+    int m_dmaDots = 0;
     uint8_t m_openBus = 0;
     uint64_t m_ioWrites = 0;
     bool m_vblank = false;

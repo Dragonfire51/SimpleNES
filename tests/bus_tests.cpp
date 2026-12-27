@@ -35,6 +35,31 @@ void TestAutoJoypadRegisters() {
     CHECK_EQ(bus.Peek(0x4219), 0x09);
 }
 
+// The S-CPU's per-access cost follows bsnes' CPU::read tree, which is the same
+// table snes9x uses in memory_speed(): ROM/SRAM 8 dots (6 for FastROM in banks
+// $80-$FF), WRAM and its low mirrors 8, the PPU/APU ports and the internal CPU
+// registers 6, and only the joypad ports $4016/$4017 pay 12.
+void TestAccessDots() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    Bus slow;
+    slow.SetCartridge(rom.data(), rom.size(), "LoROM", &sram, true);
+    Bus fast;
+    fast.SetCartridge(rom.data(), rom.size(), "LoROM", &sram, false);
+
+    CHECK_EQ(slow.AccessDots(0x008000), 8);   // ROM, slow cart
+    CHECK_EQ(fast.AccessDots(0x008000), 8);   // bank $00 keeps 8 even on FastROM
+    CHECK_EQ(fast.AccessDots(0x808000), 6);   // FastROM window
+    CHECK_EQ(slow.AccessDots(0x808000), 8);   // slow cart, same window
+    CHECK_EQ(slow.AccessDots(0x000000), 8);   // WRAM mirror
+    CHECK_EQ(slow.AccessDots(0x7E0000), 8);   // WRAM
+    CHECK_EQ(slow.AccessDots(0x000600), 8);   // SRAM window under $7FFF
+    CHECK_EQ(slow.AccessDots(0x002100), 6);   // PPU ports
+    CHECK_EQ(slow.AccessDots(0x002140), 6);   // APU ports
+    CHECK_EQ(slow.AccessDots(0x004210), 6);   // internal CPU register
+    CHECK_EQ(slow.AccessDots(0x004016), 12);  // joypad
+}
+
 void TestApuOnlyInIoBanks() {
     Bus bus;
     Apu apu;
@@ -95,6 +120,7 @@ void TestSerialJoypad() {
 }  // namespace
 
 int main() {
+    TestAccessDots();
     TestAutoJoypadRegisters();
     TestApuOnlyInIoBanks();
     TestPpuCounterRead();

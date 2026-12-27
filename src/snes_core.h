@@ -167,6 +167,14 @@ private:
     // must see the flag change inside one line or they spin forever.
     static constexpr int kHblankStartCycle = 170;
 
+    // The SPC700 runs at 1.025296 MHz against the ~3.58 MHz S-CPU.
+    void AdvanceApu(int cpuCycles) {
+        m_apuAcc += uint64_t(cpuCycles) * kApuNumerator;
+        const int apuCycles = int(m_apuAcc / kApuDenominator);
+        m_apuAcc %= kApuDenominator;
+        m_apu.Run(apuCycles);
+    }
+
     int RunCpuSlice(int cycles, bool hblank) {
         // Each scanline slice stops after the first instruction that crosses
         // its boundary. Carry that overshoot into the next slice so a frame
@@ -184,11 +192,7 @@ private:
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
             elapsed += used;
             if ((++m_pcSampleCount & 0x3F) == 0) ++m_pcHist[(m_cpu.PC >> 4) & 0xFFF];
-            // The SPC700 runs at 1.025296 MHz against the ~3.58 MHz S-CPU.
-            m_apuAcc += uint64_t(used) * kApuNumerator;
-            const int apuCycles = int(m_apuAcc / kApuDenominator);
-            m_apuAcc %= kApuDenominator;
-            m_apu.Run(apuCycles);
+            AdvanceApu(used);
             if (hblank) {
                 // H counts 0-339 over the line while the CPU gets ~227 cycles;
                 // scale so an H target in the HBlank range is reached near
@@ -232,7 +236,11 @@ private:
 
         for (int line = 0; line < visibleLines; ++line) {
             const int frameLine = vblankLines + line;
-            m_hdma.RunLine(m_bus);
+            // The HDMA engine holds the CPU off the bus at the start of the
+            // line, so its transfer time comes out of the line's budget.
+            const int hdmaCycles = m_hdma.RunLine(m_bus) / 6;
+            // The stolen clocks still pass for the SPC, which has its own clock.
+            if (hdmaCycles > 0) AdvanceApu(hdmaCycles);
             m_bus.SetHvCounters(0, line);
             m_ppu.SetBeamPosition(0, line);
             m_bus.CheckIrq();
@@ -244,7 +252,7 @@ private:
                 m_ppu.RenderLine(m_framebuffer.data(), line);
             }
             RunCpuSlice(kCpuCyclesPerLine +
-                        (frameLine < kCpuCycleRemainder ? 1 : 0), true);
+                        (frameLine < kCpuCycleRemainder ? 1 : 0) - hdmaCycles, true);
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
         }
         if (render) {
@@ -550,6 +558,8 @@ public:
                 }
                 if (!fixedSource) source = (source & 0xFF0000) | uint16_t(source + 1);
             }
+            // The CPU is off the bus for the whole transfer: 8 clocks per byte.
+            m_bus.ChargeDmaDots(int(size) * 8);
             if (m_dmaLogCount > 0 && m_dmaLogCount <= 64) m_dmaLogNonZero[m_dmaLogCount - 1] = nonZero;
             m_bus.SetIoByte(base + 2, uint8_t(source));
             m_bus.SetIoByte(base + 3, uint8_t(source >> 8));
