@@ -4,6 +4,8 @@
 #include <cstring>
 #include <vector>
 
+#include "serialize.h"
+
 // S-PPU: registers, VRAM/CGRAM/OAM and a scanline renderer. First slice of
 // 0.4.0: BG modes 0 and 1 with 4bpp/2bpp tiles, backdrop colour, forced blank.
 // Sprites, modes 2-7 and windows come next. No Windows headers: testable.
@@ -81,6 +83,92 @@ public:
         bgofsPPU1 = bgofsPPU2 = 0;
         latchedH = latchedV = 0;
         frames = 0;
+    }
+
+    // Savestate block: VRAM, CGRAM, OAM, the forty registers and the internal
+    // latches. Without it a load left the picture to whatever the game redrew.
+    void Serialize(state::Writer& out) const {
+        out.Tag("PPU1");
+        out.Bytes(regs, sizeof regs);
+        for (uint16_t word : vram) out.U16(word);
+        out.Bytes(cgram, sizeof cgram);
+        out.Bytes(oam, sizeof oam);
+        out.U16(vramAddress);
+        out.U16(vramWriteMin);
+        out.U16(vramWriteMax);
+        out.U8(vramStep);
+        out.Bool(vramWord);
+        out.U16(vramMask1);
+        out.U16(vramFullGraphicCount);
+        out.U16(vramShift);
+        out.U16(cgramAddress);
+        out.Bool(cgramLow);
+        out.U16(oamAddress);
+        out.U8(oamLatch);
+        out.Bytes(fixedColor, sizeof fixedColor);
+        out.U8(latch);
+        out.U8(m7Latch);
+        out.U8(latchedH);
+        out.U8(latchedV);
+        out.I32(beamH);
+        out.I32(beamV);
+        out.I16(m7a);
+        out.I16(m7b);
+        out.I16(m7c);
+        out.I16(m7d);
+        out.I16(m7x);
+        out.I16(m7y);
+        out.Bool(needMultiply);
+        out.I32(multiplyResult);
+        for (uint16_t value : bgH) out.U16(value);
+        for (uint16_t value : bgV) out.U16(value);
+        out.U8(bgofsPPU1);
+        out.U8(bgofsPPU2);
+        out.U8(m7byte);
+        out.U64(frames);
+        out.U32(kFieldCount);
+    }
+
+    bool Deserialize(state::Reader& in) {
+        if (!in.Tag("PPU1")) return false;
+        in.Bytes(regs, sizeof regs);
+        for (uint16_t& word : vram) word = in.U16();
+        in.Bytes(cgram, sizeof cgram);
+        in.Bytes(oam, sizeof oam);
+        vramAddress = in.U16();
+        vramWriteMin = in.U16();
+        vramWriteMax = in.U16();
+        vramStep = in.U8();
+        vramWord = in.Bool();
+        vramMask1 = in.U16();
+        vramFullGraphicCount = in.U16();
+        vramShift = in.U16();
+        cgramAddress = in.U16();
+        cgramLow = in.Bool();
+        oamAddress = in.U16();
+        oamLatch = in.U8();
+        in.Bytes(fixedColor, sizeof fixedColor);
+        latch = in.U8();
+        m7Latch = in.U8();
+        latchedH = in.U8();
+        latchedV = in.U8();
+        beamH = in.I32();
+        beamV = in.I32();
+        m7a = in.I16();
+        m7b = in.I16();
+        m7c = in.I16();
+        m7d = in.I16();
+        m7x = in.I16();
+        m7y = in.I16();
+        needMultiply = in.Bool();
+        multiplyResult = in.I32();
+        for (uint16_t& value : bgH) value = in.U16();
+        for (uint16_t& value : bgV) value = in.U16();
+        bgofsPPU1 = in.U8();
+        bgofsPPU2 = in.U8();
+        m7byte = in.U8();
+        frames = in.U64();
+        return in.Ok() && in.U32() == kFieldCount;
     }
 
     uint8_t Inidisp() const { return regs[0x00]; }
@@ -401,6 +489,8 @@ public:
     }
 
 private:
+    static constexpr uint32_t kFieldCount = 1;
+
     static constexpr int kSpriteSizes[8][4] = {
         {8, 8, 16, 16}, {8, 8, 32, 32}, {8, 8, 64, 64}, {16, 16, 32, 32},
         {16, 16, 64, 64}, {32, 32, 64, 64}, {16, 32, 32, 64}, {16, 32, 32, 64},

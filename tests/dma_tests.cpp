@@ -434,6 +434,132 @@ void TestStateKeepsApu() {
     CHECK_EQ(rejected, 0);
 }
 
+// A loaded state must put the picture back: VRAM, CGRAM, OAM, the PPU registers
+// and the frame the state belongs to must be identical after a reload.
+void TestStateKeepsPpu() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    // Reset -> $8000: full brightness, mode 1, BG1 characters at $1000 words,
+    // BG1 on the main screen, then WAI so each frame is a few cycles.
+    const uint8_t code[] = {0xA9, 0x0F, 0x8D, 0x00, 0x21, 0xA9, 0x01, 0x8D, 0x05, 0x21,
+                            0xA9, 0x01, 0x8D, 0x0B, 0x21, 0xA9, 0x01, 0x8D, 0x2C, 0x21,
+                            0xCB};
+    std::memcpy(rom.data(), code, sizeof code);
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+    rom[0x7FFE] = 0x00;
+    rom[0x7FFF] = 0x80;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x2107, 0x00);  // BG1SC: tilemap at $0000
+    bus.Write(0x2116, 0x00);
+    bus.Write(0x2117, 0x00);
+    bus.Write(0x2118, 0x00);  // tilemap entry 0: tile 0, palette 0
+    bus.Write(0x2119, 0x00);
+    bus.Write(0x2116, 0x00);
+    bus.Write(0x2117, 0x10);                       // tile 0 data at word $1000
+    bus.Write(0x2118, 0xFF);                       // plane 0: every pixel on
+    bus.Write(0x2119, 0x00);
+    for (int i = 1; i < 16; ++i) {                 // other planes stay clear
+        bus.Write(0x2118, 0x00);
+        bus.Write(0x2119, 0x00);
+    }
+    bus.Write(0x2121, 0x01);  // CGRAM colour 1
+    bus.Write(0x2122, 0xFF);
+    bus.Write(0x2122, 0x7F);
+    core.RunFrame();
+    core.RunFrame();
+
+    const uint32_t* frame = core.GetFramebuffer();
+    std::vector<uint32_t> before(frame, frame + SnesCore::WIDTH * SnesCore::HEIGHT);
+    int lit = 0;
+    for (uint32_t pixel : before) lit += pixel != 0 ? 1 : 0;
+    CHECK_EQ(lit > 0, 1);  // the frame is not blank, so comparing it means something
+
+    const uint16_t savedTile = core.GetPpu().vram[0x1000];
+    const uint8_t savedColour = core.GetPpu().cgram[3];
+    std::vector<uint8_t> state;
+    core.SerializeState(state);
+
+    // Scramble every table through the ports, the way a bare load leaves them.
+    bus.Write(0x2116, 0x00);
+    bus.Write(0x2117, 0x10);
+    bus.Write(0x2118, 0x00);
+    bus.Write(0x2119, 0x00);
+    bus.Write(0x2121, 0x01);
+    bus.Write(0x2122, 0x00);
+    bus.Write(0x2122, 0x00);
+    bus.Write(0x2105, 0x00);
+    core.RunFrame();
+
+    const bool loaded = core.DeserializeState(state.data(), state.size());
+    CHECK_EQ(loaded, 1);
+    CHECK_EQ(core.GetPpu().vram[0x1000], savedTile);
+    CHECK_EQ(core.GetPpu().cgram[3], savedColour);
+    CHECK_EQ(core.GetPpu().regs[0x05], 0x01);
+
+    core.RunFrame();
+    const uint32_t* after = core.GetFramebuffer();
+    bool same = true;
+    for (size_t i = 0; i < before.size() && same; ++i) same = after[i] == before[i];
+    CHECK_EQ(same, 1);
+}
+
+// A golden hash of the same synthetic frame: any accidental change in the PPU
+// pipeline moves it, so the renderer has a canary that does not need a ROM.
+void TestGoldenFrameHash() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    const uint8_t code[] = {0xA9, 0x0F, 0x8D, 0x00, 0x21, 0xA9, 0x01, 0x8D, 0x05, 0x21,
+                            0xA9, 0x01, 0x8D, 0x0B, 0x21, 0xA9, 0x03, 0x8D, 0x2C, 0x21,
+                            0xCB};
+    std::memcpy(rom.data(), code, sizeof code);
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+    rom[0x7FFE] = 0x00;
+    rom[0x7FFF] = 0x80;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x2107, 0x00);
+    bus.Write(0x2116, 0x00);
+    bus.Write(0x2117, 0x00);
+    bus.Write(0x2118, 0x00);
+    bus.Write(0x2119, 0x00);
+    bus.Write(0x2116, 0x00);
+    bus.Write(0x2117, 0x10);
+    for (int i = 0; i < 8; ++i) {
+        bus.Write(0x2118, uint8_t(0xF0 | i));  // a wedge so the tile is not uniform
+        bus.Write(0x2119, uint8_t(0x0F));
+    }
+    for (int i = 0; i < 8; ++i) {
+        bus.Write(0x2118, 0x00);
+        bus.Write(0x2119, 0x00);
+    }
+    for (int i = 1; i < 16; ++i) {
+        bus.Write(0x2121, uint8_t(i));
+        bus.Write(0x2122, uint8_t(i * 0x0A));
+        bus.Write(0x2122, uint8_t(i * 0x07));
+    }
+    core.RunFrame();
+    core.RunFrame();
+    const uint32_t* frame = core.GetFramebuffer();
+    uint64_t hash = 1469598103934665603ull;  // FNV-1a
+    for (int i = 0; i < SnesCore::WIDTH * SnesCore::HEIGHT; ++i) {
+        hash ^= frame[i] & 0xFFFFFFu;
+        hash *= 1099511628211ull;
+    }
+    // Recorded once from a known-good build; a mismatch means the picture
+    // changed, which is exactly what this canary is for.
+    const uint64_t golden = 0xce7b13106f2e2583ull;
+    if (hash != golden) std::printf("golden frame hash: %016llx (want %016llx)\n",
+                                    (unsigned long long)hash, (unsigned long long)golden);
+    CHECK_EQ(hash == golden, 1);
+}
+
 void TestBlankStripHiddenWhenFrameWasDrawn() {
     // Final Fantasy Mystic Quest blanks the screen for the last visible lines
     // and turns it back on during vblank. By the end of the frame INIDISP is
@@ -479,6 +605,8 @@ int main() {
     TestWramDma();
     TestMachineReset();
     TestStateKeepsApu();
+    TestStateKeepsPpu();
+    TestGoldenFrameHash();
     TestHdmaDirect();
     TestHdmaMode2WritesSameRegister();
     TestHdmaIndirect();

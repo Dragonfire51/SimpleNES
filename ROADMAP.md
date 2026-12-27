@@ -59,7 +59,10 @@ keeps each step verifiable.
 - [x] Latch behaviour: `$213F` field bit, `H/V` counters, NMI at VBlank.
 - [x] Output 256x224 or 256x239 XRGB8888 into `SnesCore::GetFramebuffer()` so the
       existing backends keep working unchanged.
-- [x] Savestate: VRAM, CGRAM, OAM and PPU registers.
+- [x] Savestate: VRAM, CGRAM, OAM and PPU registers (`0.6.38`, payload version
+      4: tagged `PPU1` block with all 64 KiB of VRAM, CGRAM, OAM, the forty
+      registers, the write/latch state and the beam, so a load puts the picture
+      back instead of waiting for a repaint).
 
 **Hecho en 0.4.0; cerrado en 0.4.42.** `$2116/$2117` ya son dirección de
 palabra y la VRAM es de 64 KiB de words, así que los tilemaps, los tiles y las
@@ -394,7 +397,9 @@ reaches the auto-joypad registers from the configured keys.
 
 - [x] Tests: the ZIP, cartridge, CPU, DMA and SPC700 tests exist (the latter
       runs `spctest.sfc`); the DMA suite covers WRAM-port uploads too. The PPU
-      still needs golden frame hashes.
+      has a golden frame hash (`TestGoldenFrameHash`, FNV-1a over a synthetic
+      mode 1 frame) and a savestate round-trip that compares the whole
+      framebuffer.
 - [ ] Documentation: keep `README.md` and the About dialog in sync with each
       release, and add a `docs/` page per subsystem.
 - [ ] Localisation: the UI is US English only; Spanish is the author's language,
