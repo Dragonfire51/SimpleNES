@@ -188,6 +188,61 @@ void TestPanAndMute() {
     CHECK_EQ(r, 0);
 }
 
+// PMON ($2D) scales voice n's pitch counter by voice n-1's output. A silent
+// modulator has to leave the carrier untouched, and a loud one has to bend it.
+void TestPitchModulation() {
+    struct Carrier {
+        std::vector<int16_t> samples;
+    };
+    auto capture = [](bool pmon, uint8_t modulatorGain) {
+        Fixture f;
+        f.Write(0x6C, 0x00);  // no mute, no soft reset
+        f.Write(0x0C, 0x7F);
+        f.Write(0x1C, 0x7F);
+        f.Write(0x5D, 0x04);  // DIR: sample table at $0400
+        f.aram[0x0400] = 0x00;
+        f.aram[0x0401] = 0x06;  // sample 0 at $0600
+        f.aram[0x0402] = 0x00;
+        f.aram[0x0403] = 0x06;
+        f.aram[0x0404] = 0x00;
+        f.aram[0x0405] = 0x07;  // sample 1 at $0700
+        f.aram[0x0406] = 0x00;
+        f.aram[0x0407] = 0x07;
+        FillConstantBlock(f.aram + 0x0600, 0x77);  // modulator: loud and positive
+        FillConstantBlock(f.aram + 0x0700, 0x35);  // carrier: quieter, still moving
+        for (int voice = 0; voice < 2; ++voice) {
+            f.Write(uint8_t((voice << 4) + 2), 0x00);  // pitch $1000
+            f.Write(uint8_t((voice << 4) + 3), 0x10);
+            f.Write(uint8_t((voice << 4) + 4), uint8_t(voice));  // SRCN
+            f.DirectGain(voice, voice == 0 ? modulatorGain : 0x7F);
+        }
+        f.Write(0x00, 0x00);  // the modulator stays out of the mix
+        f.Write(0x01, 0x00);
+        f.Write(0x10, 0x7F);  // the carrier is audible
+        f.Write(0x11, 0x7F);
+        if (pmon) f.Write(0x2D, 0x02);  // PMON bit 1: voice 1 follows voice 0
+        f.KeyOn(0);
+        f.KeyOn(1);
+        Carrier out;
+        for (int i = 0; i < 64; ++i) {
+            int16_t l = 0, r = 0;
+            f.dsp.Sample(f.aram, l, r);
+            out.samples.push_back(l);
+        }
+        return out;
+    };
+
+    const Carrier plain = capture(false, 0x7F);
+    const Carrier silentModulator = capture(true, 0x00);
+    const Carrier loudModulator = capture(true, 0x7F);
+
+    int lit = 0;
+    for (int16_t sample : plain.samples) lit += sample != 0 ? 1 : 0;
+    CHECK_EQ(lit > 0, 1);  // the carrier really plays, so the comparisons matter
+    CHECK_EQ(plain.samples == silentModulator.samples, 1);
+    CHECK_EQ(plain.samples != loudModulator.samples, 1);
+}
+
 void TestNoise() {
     Fixture f;
     f.Write(0x6C, 0x00);
@@ -326,6 +381,7 @@ int main() {
     TestAdsrAttack();
     TestPlaybackAndEndx();
     TestPanAndMute();
+    TestPitchModulation();
     TestNoise();
     TestEchoRouting();
     TestMasterVolume();

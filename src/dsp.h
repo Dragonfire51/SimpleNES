@@ -205,7 +205,12 @@ public:
                         v.brrOffset = 1;
                     }
                 }
-                v.interpPos = uint16_t((v.interpPos & 0x3FFF) + pitch);
+                // PMON ($2D): voice n's pitch counter is scaled by the output
+                // sample of voice n-1, which this loop has already produced.
+                int step = pitch;
+                if (i > 0 && (regs[0x2D] & (1u << i)))
+                    step = (pitch * (voices[i - 1].out + 0x8000)) >> 15;
+                v.interpPos = uint16_t((v.interpPos & 0x3FFF) + step);
                 if (v.interpPos > 0x7FFF) v.interpPos = 0x7FFF;
             }
         }

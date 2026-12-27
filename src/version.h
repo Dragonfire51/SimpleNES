@@ -4,7 +4,7 @@
 // Help > About. Bump EMU_VERSION and add the matching changelog entry for every
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
-#define EMU_VERSION "0.6.39"
+#define EMU_VERSION "0.6.40"
 #define EMU_CODENAME "Super Accelerator"
 
 namespace version {
@@ -15,6 +15,7 @@ struct ChangelogEntry {
 };
 
 inline constexpr ChangelogEntry kChangelog[] = {
+    {"0.6.40", "Pitch modulation works. PMON ($2D) was a dead register: the DSP counted every voice at its own pitch even when the driver asked voice n to follow voice n-1, which is how a driver makes brass, slap bass and vibrato. The pitch counter is now scaled by the output sample of the previous voice, which the mix loop has already produced, so a silent modulator leaves the carrier exactly where it was and a loud one bends it. No ROM here drives PMON in its title music, so the change is covered by a DSP unit test that checks both cases rather than by listening."},
     {"0.6.39", "Continuous integration. Every push and pull request now runs the host suites (bus, CPU, PPU, APU, DMA, DSP, audio, SA-1 and the SPC700 test cartridge) and cross-compiles both Windows executables with MinGW, uploading them as artifacts. Until now the 32 and 64 bit builds were only verified by hand, and the sandbox used for development did not even have the cross compiler installed, so a broken Windows build could reach main unnoticed."},
     {"0.6.38", "Loading a state puts the picture back, and the renderer has a canary. The payload kept WRAM, the 65816 and the APU but nothing of the PPU, so a load left VRAM, CGRAM, OAM and the registers holding the state of whatever had run since, and the screen stayed wrong until the game repainted. The PPU now writes a tagged 'PPU1' block: all 64 KiB of VRAM, the palette and sprite tables, the forty registers, the write cursor and its increment rules, the byte latches the games rely on, mode 7's matrix and the beam position; the state version goes to 4 so a version 3 file is refused with a message. Alongside it, a golden frame hash (FNV-1a over a synthetic mode 1 frame) fails the DMA suite whenever the picture changes by accident, and the savestate test compares the whole 256x239 framebuffer after a reload."},
     {"0.6.37", "Saving and loading a state keeps the music, and the state file is version 3. The payload carried WRAM and the 65816 registers only, so a load left the APU holding whatever the running game had built and the next note came out with the wrong sample data, envelope and echo buffer. The APU now stores its 64 KiB of ARAM, both port latches, the SPC700 registers and timers, the IPL flag and the 128 DSP registers together with every voice's BRR pointer, interpolator, envelope, last output, the noise and echo history and the two fractional clocks that keep the APU and DSP in step; the host sample queue is dropped on load because those samples belong to a timeline that no longer exists. Each block is tagged ('APU1', 'SPC7', 'DSP1') and ends with a field count, so a payload from another build is rejected instead of half-loaded, and a version 2 file is refused cleanly. The APU suite saves a state mid-note and checks that the restored machine produces the same 64 samples."},

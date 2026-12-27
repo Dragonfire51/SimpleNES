@@ -88,7 +88,7 @@ tilemap y el fondo salía negro.
 set, the real IPL boot ROM and its timers (`spctest.sfc`: 1368/1368), and the
 S-DSP decodes BRR voices with ADSR/GAIN, noise, echo and the stereo mixer. The
 32 kHz stream is resampled to the Audio menu rate and played through `waveOut`.
-Still missing: APU savestate, pitch modulation and audio-clock pacing.
+Still missing: audio-clock pacing.
 
 - [x] `src/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
 - [x] IPL boot ROM transfer protocol so the game can upload its audio driver.
@@ -96,7 +96,8 @@ Still missing: APU savestate, pitch modulation and audio-clock pacing.
       modulation, noise, echo buffer, master volume.
 - [x] Mixer resampling from the 32 kHz DSP rate to the configured output rate
       (8 kHz through 48 kHz, linear interpolation in `AudioResampler`).
-- [ ] Pitch modulation (`PMON`): the pitch counter ignores it for now.
+- [x] Pitch modulation (`PMON`): voice n's pitch counter is scaled by voice
+      n-1's output sample (`0.6.40`).
 - [x] `src/audio_out.h`: `waveOut` ring buffer (no external libraries) with the
       0-200% volume applied, replacing the settings-only Audio menu.
 - [x] Savestate: APU RAM, SPC700 registers, DSP registers (`0.6.37`, payload
