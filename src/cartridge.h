@@ -69,6 +69,7 @@ public:
         m_crc32 = 0;
         m_sramBytes = 0;
         m_hasSa1 = false;
+        m_slowRom = false;
     }
 
     bool IsLoaded() const { return !m_rom.empty(); }
@@ -78,6 +79,10 @@ public:
     const std::string& Title() const { return m_title; }
     const std::string& Stem() const { return m_stem; }
     const std::string& Mapping() const { return m_mapping; }
+    // True when the cart declares a slow ROM ($7FD5 bit 4 clear). Slow carts
+    // stretch every ROM/SRAM bus access from 6 to 8 master clocks, which is
+    // why snes9x retires fewer S-CPU instructions per frame than we do.
+    bool IsSlowRom() const { return m_slowRom; }
     int RomSizeKb() const { return m_romSizeKb; }
     uint32_t Crc32Value() const { return m_crc32; }
     size_t SramBytes() const { return m_sramBytes; }
@@ -107,6 +112,7 @@ private:
     uint32_t m_crc32 = 0;
     size_t m_sramBytes = 0;
     bool m_hasSa1 = false;
+    bool m_slowRom = false;
 
     static void SetError(std::string* error, const char* text) {
         if (error) *error = text;
@@ -205,6 +211,8 @@ private:
         const uint8_t mapMode = m_rom[base + 0x15];
         const uint8_t cartridgeType = m_rom[base + 0x16];
         m_hasSa1 = mapMode == 0x23 || cartridgeType == 0x34 || cartridgeType == 0x35;
+        // $7FD5 bit 4 selects fast ROM on real carts; FFMQ (0x20) is slow.
+        m_slowRom = (mapMode & 0x10) == 0;
         m_mapping = hi ? "HiROM" : "LoROM";
         if (m_hasSa1) m_mapping += "+SA1";
         m_romSizeKb = static_cast<int>((m_rom.size() + 1023) / 1024);

@@ -83,8 +83,9 @@ public:
             m_nmiPending = false;
             m_waiting = false;
             Interrupt(bus, E ? 0xFFFA : 0xFFEA);
-            m_cycles += 8;
-            return 8;
+            const int extra = bus.TakeWaitCycles();
+            m_cycles += uint64_t(8 + extra);
+            return 8 + extra;
         }
         if (m_waiting) {
             // WAI resumes on an asserted interrupt even when I is set; the
@@ -94,12 +95,14 @@ public:
         }
         if (m_irqLine && !(P & FlagI)) {
             Interrupt(bus, E ? 0xFFFE : 0xFFEE);
-            m_cycles += 7;
-            return 7;
+            const int extra = bus.TakeWaitCycles();
+            m_cycles += uint64_t(7 + extra);
+            return 7 + extra;
         }
 
         const uint8_t opcode = Fetch8(bus);
         m_lastOpcode = opcode;
+        if (bus.g_opTrace) std::fprintf(bus.g_opTrace, "%02X:%04X %02X\n", PB, PC - 1, opcode);
         const cpu65816::OpcodeInfo& info = cpu65816::kOpcodes[opcode];
         using cpu65816::Mode;
         using cpu65816::Op;
@@ -601,6 +604,7 @@ public:
             if (info.mode != Mode::Rel && info.mode != Mode::RelL) ++cycles;
         }
 
+        cycles += bus.TakeWaitCycles();  // slow-ROM wait states accrued this step
         m_cycles += uint64_t(cycles);
         return cycles;
     }

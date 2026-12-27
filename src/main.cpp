@@ -230,7 +230,7 @@ void LoadRomPath(const std::string& path, bool showErrors) {
     g_frameStep = false;
     LoadSram();
     g_snes.AttachCartridge(g_rom.Data().data(), g_rom.Data().size(), g_rom.Mapping(),
-                           &g_rom.Sram());
+                           &g_rom.Sram(), g_rom.IsSlowRom());
     RefreshBanner();
     UpdateTitle();
     g_snes.ShowMessage("Loaded: " + g_rom.Title());

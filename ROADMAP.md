@@ -321,6 +321,30 @@ reaches the auto-joypad registers from the configured keys.
 - [ ] Savestate thumbnails and a slot picker showing the ROM title and date.
 - [ ] `--help`/`--version` flags and per-ROM settings.
 
+## Timing work (0.6.34 ->)
+
+- [x] **Slow ROM wait states (0.6.34).** Carts with header $7FD5 bit 4 clear are
+      slow ROM: every ROM/SRAM access costs 8 master clocks instead of 6, like
+      the real cart and snes9x. Final Fantasy Mystic Quest (LoROM, $7FD5=0x20)
+      was running at the fast-ROM rate and retired ~17,135 S-CPU
+      instructions/frame against snes9x's ~13,384 for the same 59,561-cycle
+      budget; its APU upload ran at ~200 port-0 blocks/frame instead of ~182.
+      The wait states drop it to ~13,966 instructions and ~191 blocks/frame.
+- [ ] Close the residual ~4% timing gap on FFMQ against snes9x. Two known
+      sources, both measured:
+      - snes9x charges more per access than just slow ROM: its `memory_speed()`
+        gives most of the S-CPU map 8 clocks (including WRAM/DP/stack) and 12
+        for $4000-$41FF, so a slow-Rom game's S-CPU retires fewer instructions
+        per frame. Mirroring it fully brings FFMQ to ~13,788 instr and ~185
+        blocks/frame, still short of 13,384/182; adopting it means slowing
+        WRAM/DP for every slow cart, which has not been risk-checked.
+      - The S-CPU and SPC700 diverge in program state after the upload (same
+        ROM, different transfer routine: ours at $0D:84C7, snes9x at
+        $0D:80C1) and the APU handshake spins ~26.5 S-CPU iterations per block
+        vs snes9x's ~5.6, so the SPC-side sync granularity also differs.
+- [ ] Frame skip and a stable 60.0988 Hz / 50.0 Hz (PAL) pacing loop (moved
+      from 0.7.0).
+
 ## 1.0.0 "Playable"
 
 - [ ] Pass a compatibility suite of test ROMs (CPU, PPU, DMA, SPC700, timing).

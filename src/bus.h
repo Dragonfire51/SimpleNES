@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -11,6 +12,11 @@
 // 65816 address bus: 24 bits, WRAM mirrors, the I/O window, SRAM and the ROM
 // mapping. No Windows headers here: the bus and the CPU are testable on the
 // host with tests/cpu_tests.cpp.
+static FILE* g_apuPwLog = nullptr;
+static unsigned long long apuCycleLogBase = 0;
+static unsigned long long g_cpuInstr = 0;
+static FILE* g_frameLog = nullptr;
+static int g_frameIdx = 0;
 class Bus {
 public:
     static constexpr uint32_t kWramBytes = 0x20000;  // 128 KiB, banks $7E-$7F
@@ -24,10 +30,11 @@ public:
     // The cartridge only supplies the ROM image, SRAM and the header mapping;
     // the bus keeps no pointer, so the ROM can be swapped between loads.
     void SetCartridge(const uint8_t* rom, size_t romBytes, const std::string& mapping,
-                      std::vector<uint8_t>* sram) {
+                      std::vector<uint8_t>* sram, bool slowRom = false) {
         m_rom = rom;
         m_romBytes = rom ? romBytes : 0;
         m_sram = sram;
+        m_slowRom = slowRom;
         m_mapping = Mapping::HiRom;
         if (mapping.find("LoROM") != std::string::npos) m_mapping = Mapping::LoRom;
         if (mapping.find("ExHiROM") != std::string::npos) m_mapping = Mapping::ExHiRom;
@@ -38,6 +45,32 @@ public:
             if (bytes & (bytes - 1)) m_sramMask = 0x1FFF;  // non power of two: keep it sane
         }
     }
+
+    // Master-clock dots charged per 8-bit bus access (6 = fast, 8 = slow).
+    // Fast carts keep the historical 6-dot timing everywhere; slow carts (header
+    // $7FD5 bit 4 clear) stretch every ROM/SRAM window to 8 dots, matching the
+    // real cart and snes9x's SLOW_ONE_CYCLE for ROM areas. DP/WRAM/IO stay at 6.
+    int AccessDots(uint32_t address) const {
+        if (!m_slowRom) return 6;
+        address &= 0xFFFFFF;
+        const uint8_t bank = static_cast<uint8_t>(address >> 16);
+        const uint16_t offset = static_cast<uint16_t>(address);
+        if (bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF)) return offset >= 0x6000 ? 8 : 6;
+        if (bank >= 0x40 && bank <= 0x7D) return 8;
+        if (bank >= 0xC0) return 8;
+        return 6;
+    }
+
+    // The S-CPU consumes the wait states it accrued; the DMA path is excluded
+    // (it uses Peek), so no foreign bus traffic pollutes the CPU's timing.
+    int TakeWaitCycles() {
+        const int whole = m_waitDots / 6;
+        m_waitDots = static_cast<uint8_t>(m_waitDots % 6);
+        return whole;
+    }
+
+    inline static FILE* g_opTrace = nullptr;  // debug: S-CPU instruction stream
+    static void SetOpTrace(FILE* f) { g_opTrace = f; }
 
     void Reset() {
         std::memset(m_wram, 0, sizeof(m_wram));
@@ -52,16 +85,19 @@ public:
         m_vCounter = 0;
         m_nmiLatch = false;
         m_sa1Irq = false;
+        m_waitDots = 0;
         m_sa1Mode = false;
     }
 
     uint8_t Read(uint32_t address) {
+        m_waitDots = static_cast<uint8_t>(m_waitDots + AccessDots(address) - 6);
         const uint8_t value = Peek(address);
         m_openBus = value;
         return value;
     }
 
     void Write(uint32_t address, uint8_t value) {
+        m_waitDots = static_cast<uint8_t>(m_waitDots + AccessDots(address) - 6);
         if (m_sa1Mode) {
             if (m_sa1Write) m_sa1Write(address, value);
             m_openBus = value;
@@ -70,6 +106,7 @@ public:
         if (IsApuAddress(address)) {
             const uint16_t f = static_cast<uint16_t>(address);
             ++m_apuWriteCount[f & 3];
+            if (g_apuPwLog && (f & 3) == 0) std::fprintf(g_apuPwLog, "%llu %02X\n", apuCycleLogBase, value);
             if (m_apu) m_apu->WritePort(int(f & 3), value);
             if (m_onApuWrite) m_onApuWrite(int(f & 3), value);
             return;
@@ -221,6 +258,8 @@ private:
     std::vector<uint8_t>* m_sram = nullptr;
     size_t m_sramMask = 0;
     Mapping m_mapping = Mapping::LoRom;
+    bool m_slowRom = false;
+    uint8_t m_waitDots = 0;  // fractional slow-ROM wait states, in master-clock dots
     uint8_t m_openBus = 0;
     uint64_t m_ioWrites = 0;
     bool m_vblank = false;

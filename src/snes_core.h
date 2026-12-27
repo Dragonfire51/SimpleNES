@@ -176,6 +176,8 @@ private:
         int elapsed = 0;
         while (elapsed < cycles) {
             const int used = m_cpu.Step(m_bus);
+            apuCycleLogBase += uint64_t(used);
+            ++g_cpuInstr;
             if (m_sa1.Configured()) m_sa1.Run(used * 3);
             // A handler can disable $4200 or acknowledge $4211 mid-slice; the
             // CPU must see the line drop immediately or it re-enters the IRQ.
@@ -253,6 +255,12 @@ private:
             ++m_ppu.frames;
         }
         m_bus.SetHblankFlag(false);
+        if (g_frameLog) {
+            std::fprintf(g_frameLog, "%d %llu %llu %02X:%04X\n", g_frameIdx,
+                         static_cast<unsigned long long>(m_cpu.TotalCycles()), g_cpuInstr,
+                         m_cpu.PB, m_cpu.PC);
+        }
+        ++g_frameIdx;
     }
 
     void DrawCpuMonitor() {
@@ -368,9 +376,9 @@ public:
     }
 
     void AttachCartridge(const uint8_t* rom, size_t bytes, const std::string& mapping,
-                         std::vector<uint8_t>* sram) {
+                         std::vector<uint8_t>* sram, bool slowRom = false) {
         m_bus.Reset();
-        m_bus.SetCartridge(rom, bytes, mapping, sram);
+        m_bus.SetCartridge(rom, bytes, mapping, sram, slowRom);
         const bool hasSa1 = mapping.find("SA1") != std::string::npos;
         m_sa1.Configure(hasSa1 ? rom : nullptr, hasSa1 ? bytes : 0, hasSa1 ? sram : nullptr);
         m_sa1.onCpuIrq = [this](bool line) { m_bus.SetSa1Irq(line); };
