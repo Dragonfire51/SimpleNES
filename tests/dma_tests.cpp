@@ -4,6 +4,7 @@
 #include <cstring>
 #include <vector>
 
+#include "cartridge.h"
 #include "snes_core.h"
 
 namespace {
@@ -560,6 +561,64 @@ void TestGoldenFrameHash() {
     CHECK_EQ(hash == golden, 1);
 }
 
+// The region byte decides the frame geometry: PAL carts run 312 lines at 50 Hz
+// with the full 239 visible, NTSC ones 262 lines at 60.0988 Hz with 224.
+void TestRegionDecidesFrameGeometry() {
+    std::vector<uint8_t> rom(0x8000, 0x00);
+    const char title[] = "REGION TEST";
+    std::memcpy(rom.data(), title, sizeof title - 1);
+    rom[0x7FD5] = 0x20;  // fast ROM
+    rom[0x7FD6] = 0x02;  // LoROM
+    rom[0x7FD7] = 0x09;
+    rom[0x7FD9] = 0x02;  // Europe: PAL
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+    const char* path = "/tmp/snes_region_probe.sfc";
+    std::FILE* out = std::fopen(path, "wb");
+    std::fwrite(rom.data(), 1, rom.size(), out);
+    std::fclose(out);
+
+    std::string error;
+    Cartridge cart;
+    CHECK_EQ(cart.Load(path, &error), 1);
+    CHECK_EQ(cart.IsPal(), 1);
+    CHECK_EQ(cart.Mapping() == "LoROM", 1);
+
+    rom[0x7FD9] = 0x01;  // USA: NTSC
+    out = std::fopen(path, "wb");
+    std::fwrite(rom.data(), 1, rom.size(), out);
+    std::fclose(out);
+    Cartridge ntsc;
+    CHECK_EQ(ntsc.Load(path, &error), 1);
+    CHECK_EQ(ntsc.IsPal(), 0);
+    std::remove(path);
+
+    // A PAL core must spend a PAL frame's worth of cycles in one frame.
+    rom[0x7FD9] = 0x0D;  // Korea: also PAL
+    rom[0x8000] = 0xCB;  // WAI
+    SnesCore palCore;
+    std::vector<uint8_t> sram(0x2000, 0);
+    palCore.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram, false, true);
+    CHECK_EQ(palCore.IsPal(), 1);
+    CHECK_EQ(palCore.Scanlines(), 312);
+    CHECK_EQ(palCore.CpuCyclesPerFrame(), 70928);
+    CHECK_EQ(palCore.GetPpu().ActiveHeight(), 239);
+    const uint64_t before = palCore.GetCpu().TotalCycles();
+    palCore.RunFrame();
+    const int spent = int(palCore.GetCpu().TotalCycles() - before);
+    CHECK_EQ(spent > 70500 && spent < 71500, 1);
+
+    SnesCore ntscCore;
+    ntscCore.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram, false, false);
+    CHECK_EQ(ntscCore.IsPal(), 0);
+    CHECK_EQ(ntscCore.Scanlines(), 262);
+    CHECK_EQ(ntscCore.GetPpu().ActiveHeight(), 224);
+    const uint64_t ntscBefore = ntscCore.GetCpu().TotalCycles();
+    ntscCore.RunFrame();
+    const int ntscSpent = int(ntscCore.GetCpu().TotalCycles() - ntscBefore);
+    CHECK_EQ(ntscSpent > 59000 && ntscSpent < 60000, 1);
+}
+
 void TestBlankStripHiddenWhenFrameWasDrawn() {
     // Final Fantasy Mystic Quest blanks the screen for the last visible lines
     // and turns it back on during vblank. By the end of the frame INIDISP is
@@ -607,6 +666,7 @@ int main() {
     TestStateKeepsApu();
     TestStateKeepsPpu();
     TestGoldenFrameHash();
+    TestRegionDecidesFrameGeometry();
     TestHdmaDirect();
     TestHdmaMode2WritesSameRegister();
     TestHdmaIndirect();

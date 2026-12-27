@@ -19,6 +19,7 @@ public:
     static constexpr uint32_t kOamBytes = 0x220;
 
     uint8_t regs[0x40] = {};
+    bool m_pal = false;
     uint16_t vram[kVramWords] = {};
     uint8_t cgram[kCgramBytes] = {};
     uint8_t oam[kOamBytes] = {};
@@ -177,11 +178,15 @@ public:
     int BgMode() const { return regs[0x05] & 0x07; }
     bool BgEnabled(int layer) const { return (regs[0x2C] & (1u << layer)) != 0; }
     bool Overscan() const { return (regs[0x33] & 0x04) != 0; }
+    void SetPal(bool pal) { m_pal = pal; }
+    bool IsPal() const { return m_pal; }
     // Timing height: 224 lines normally, 239 when SETINI bit 2 is set. FEDA
     // leaves SETINI clear but still draws narration in lines 224-238, so the
     // frame buffer always renders the full 239 lines; only the vblank length
     // follows the real mode.
-    int ActiveHeight() const { return Overscan() ? kHeight : kVisibleHeight; }
+    // PAL frames have 312 lines and always show the full 239; NTSC shows 224
+    // unless SETINI asks for the overscan lines too.
+    int ActiveHeight() const { return (m_pal || Overscan()) ? kHeight : kVisibleHeight; }
     int RenderHeight() const { return kHeight; }
 
     // Only the H/V counters answer: everything else reads as open bus for now.

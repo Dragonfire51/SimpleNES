@@ -70,6 +70,7 @@ public:
         m_sramBytes = 0;
         m_hasSa1 = false;
         m_slowRom = false;
+        m_pal = false;
     }
 
     bool IsLoaded() const { return !m_rom.empty(); }
@@ -83,6 +84,9 @@ public:
     // stretch every ROM/SRAM bus access from 6 to 8 master clocks, which is
     // why snes9x retires fewer S-CPU instructions per frame than we do.
     bool IsSlowRom() const { return m_slowRom; }
+    // Region byte $7FD9/$FFD9: 0 is Japan and 1 is the USA (both NTSC, 60 Hz);
+    // 2 through 13 are the European and Australian carts, which run at 50 Hz.
+    bool IsPal() const { return m_pal; }
     int RomSizeKb() const { return m_romSizeKb; }
     uint32_t Crc32Value() const { return m_crc32; }
     size_t SramBytes() const { return m_sramBytes; }
@@ -113,6 +117,7 @@ private:
     size_t m_sramBytes = 0;
     bool m_hasSa1 = false;
     bool m_slowRom = false;
+    bool m_pal = false;
 
     static void SetError(std::string* error, const char* text) {
         if (error) *error = text;
@@ -214,6 +219,8 @@ private:
         // $7FD5 bit 4 selects fast ROM on real carts; FFMQ (0x20) is slow.
         m_slowRom = (mapMode & 0x10) == 0;
         m_mapping = hi ? "HiROM" : "LoROM";
+        const uint8_t region = m_rom[base + 0x19];
+        m_pal = region >= 2 && region <= 13;
         if (m_hasSa1) m_mapping += "+SA1";
         m_romSizeKb = static_cast<int>((m_rom.size() + 1023) / 1024);
 

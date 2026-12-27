@@ -230,7 +230,7 @@ void LoadRomPath(const std::string& path, bool showErrors) {
     g_frameStep = false;
     LoadSram();
     g_snes.AttachCartridge(g_rom.Data().data(), g_rom.Data().size(), g_rom.Mapping(),
-                           &g_rom.Sram(), g_rom.IsSlowRom());
+                           &g_rom.Sram(), g_rom.IsSlowRom(), g_rom.IsPal());
     RefreshBanner();
     UpdateTitle();
     g_snes.ShowMessage("Loaded: " + g_rom.Title());
@@ -1105,7 +1105,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     LARGE_INTEGER freq{}, lastTime{}, now{};
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&lastTime);
-    const double targetFrameSec = 1.0 / 60.0988;  // NTSC SNES frame rate.
+    // 60.0988 Hz on NTSC carts, 50.0 Hz on the European and Australian ones.
+    const double targetFrameSec = 1.0 / (g_snes.IsPal() ? 50.0 : 60.0988);
     // Without this Sleep(1) is rounded up to the 15.6 ms timer tick, which
     // makes the loop miss every other frame (~30 fps) on many systems.
     timeBeginPeriod(1);

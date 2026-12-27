@@ -21,8 +21,28 @@ public:
     static constexpr int WIDTH = 256;
     static constexpr int HEIGHT = Ppu::kHeight;
     static constexpr int MESSAGE_FRAMES = 150;  // ~2.5 s at 60 Hz
-    // 262 lines * 1364 master cycles / 6 = ~59.5k CPU cycles per 60 Hz frame.
-    static constexpr int kCpuCyclesPerFrame = 59561;
+    // 262 lines * 1364 master cycles / 6 = ~59.5k CPU cycles per 60 Hz frame;
+    // a PAL frame carries 312 lines, which is why its 50 Hz is not simply
+    // 50/60 of the NTSC work per second.
+    static constexpr int kNtscCpuCyclesPerFrame = 59561;
+    static constexpr int kPalCpuCyclesPerFrame = 70928;
+
+    int Scanlines() const { return m_pal ? 312 : 262; }
+    int CpuCyclesPerFrame() const {
+        return m_pal ? kPalCpuCyclesPerFrame : kNtscCpuCyclesPerFrame;
+    }
+    int CpuCyclesPerLine() const { return CpuCyclesPerFrame() / Scanlines(); }
+    int CpuCycleRemainder() const { return CpuCyclesPerFrame() % Scanlines(); }
+    bool IsPal() const { return m_pal; }
+
+    // Region comes from the cartridge header, so this is set once per load.
+    void SetPal(bool pal) {
+        m_pal = pal;
+        m_ppu.SetPal(pal);
+        // SNES PAL: 21.28137 MHz CPU and the same 24.607104 MHz APU clock.
+        m_apuNumerator = 24607104ull * 6ull;
+        m_apuDenominator = 24ull * (pal ? 21281370ull : 21477272ull);
+    }
 
 private:
     // Vertical colour bars, then a sweep line and per-channel ramps that expose
@@ -154,14 +174,12 @@ private:
         DrawText(6, 18, line, 0x9FB8D0);
     }
 
-    static constexpr int kScanlines = 262;
-    static constexpr int kCpuCyclesPerLine = kCpuCyclesPerFrame / kScanlines;
-    static constexpr int kCpuCycleRemainder = kCpuCyclesPerFrame % kScanlines;
     // APU clock (24,607,104 / 24) against the NTSC S-CPU clock
     // (21,477,272 / 6). The old 286/1000 ratio ran the SPC700 about 0.15%
     // slow, which made music drift below the correct 32,040.5 Hz rate.
-    static constexpr uint64_t kApuNumerator = 24607104ull * 6ull;
-    static constexpr uint64_t kApuDenominator = 24ull * 21477272ull;
+    uint64_t m_apuNumerator = 24607104ull * 6ull;
+    uint64_t m_apuDenominator = 24ull * 21477272ull;
+    bool m_pal = false;
     // HBlank starts near the end of the ~227 CPU cycles in a scanline. The
     // exact pixel is not modelled, but games that poll HVBJOY ($4212 bit 6)
     // must see the flag change inside one line or they spin forever.
@@ -169,9 +187,9 @@ private:
 
     // The SPC700 runs at 1.025296 MHz against the ~3.58 MHz S-CPU.
     void AdvanceApu(int cpuCycles) {
-        m_apuAcc += uint64_t(cpuCycles) * kApuNumerator;
-        const int apuCycles = int(m_apuAcc / kApuDenominator);
-        m_apuAcc %= kApuDenominator;
+        m_apuAcc += uint64_t(cpuCycles) * m_apuNumerator;
+        const int apuCycles = int(m_apuAcc / m_apuDenominator);
+        m_apuAcc %= m_apuDenominator;
         m_apu.Run(apuCycles);
     }
 
@@ -221,7 +239,7 @@ private:
             m_frameDrawn = false;
         }
         const int visibleLines = m_ppu.ActiveHeight();
-        const int vblankLines = kScanlines - visibleLines;
+        const int vblankLines = Scanlines() - visibleLines;
         m_hdma.StartFrame(m_bus);
         m_bus.SetVblankFlag(true);
         m_ppu.SetBeamPosition(0, visibleLines);
@@ -230,7 +248,7 @@ private:
         for (int line = 0; line < vblankLines; ++line) {
             m_bus.SetHvCounters(0, visibleLines + line);
             m_ppu.SetBeamPosition(0, visibleLines + line);
-            RunCpuSlice(kCpuCyclesPerLine + (line < kCpuCycleRemainder ? 1 : 0), false);
+            RunCpuSlice(CpuCyclesPerLine() + (line < CpuCycleRemainder() ? 1 : 0), false);
         }
         m_bus.SetVblankFlag(false);
 
@@ -251,8 +269,8 @@ private:
                 if (!m_ppu.ForcedBlank()) m_frameDrawn = true;
                 m_ppu.RenderLine(m_framebuffer.data(), line);
             }
-            RunCpuSlice(kCpuCyclesPerLine +
-                        (frameLine < kCpuCycleRemainder ? 1 : 0) - hdmaCycles, true);
+            RunCpuSlice(CpuCyclesPerLine() +
+                        (frameLine < CpuCycleRemainder() ? 1 : 0) - hdmaCycles, true);
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
         }
         if (render) {
@@ -384,7 +402,7 @@ public:
     }
 
     void AttachCartridge(const uint8_t* rom, size_t bytes, const std::string& mapping,
-                         std::vector<uint8_t>* sram, bool slowRom = false) {
+                         std::vector<uint8_t>* sram, bool slowRom = false, bool pal = false) {
         m_bus.Reset();
         m_bus.SetCartridge(rom, bytes, mapping, sram, slowRom);
         const bool hasSa1 = mapping.find("SA1") != std::string::npos;
@@ -476,6 +494,7 @@ public:
             if (offset >= 0x2140 && offset <= 0x217F) return m_apu.ReadPort(int((offset - 0x2140) & 3));
             return m_ppu.Read(address);
         };
+        SetPal(pal);
         m_cpu.Reset(m_bus);
         m_cartridgeAttached = true;
     }
