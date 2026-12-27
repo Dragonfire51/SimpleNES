@@ -618,10 +618,15 @@ public:
     const Apu& GetApu() const { return m_apu; }
     Apu& GetApuMutable() { return m_apu; }
 
+    // WRAM, the 65816 registers and the whole APU. The PPU is rebuilt by the
+    // game from the next frame it renders, so it is not stored yet.
     void SerializeState(std::vector<uint8_t>& out) const {
         out.insert(out.end(), m_bus.Wram(), m_bus.Wram() + Bus::kWramBytes);
         m_cpu.Serialize(out);
         out.push_back(m_cartridgeAttached ? 1 : 0);
+        state::Writer apu;
+        m_apu.Serialize(apu);
+        out.insert(out.end(), apu.Data().begin(), apu.Data().end());
     }
 
     bool DeserializeState(const uint8_t* data, size_t size) {
@@ -632,6 +637,11 @@ public:
         if (!m_cpu.Deserialize(data + offset, size - offset)) return false;
         offset += Cpu65816::kSerializedBytes;
         m_cartridgeAttached = data[offset] != 0;
+        ++offset;
+        if (offset < size) {
+            state::Reader in(data + offset, size - offset);
+            if (!m_apu.Deserialize(in)) return false;
+        }
         return true;
     }
 

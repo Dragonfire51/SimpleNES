@@ -10,12 +10,14 @@
 #include "snes_core.h"
 
 // Savestate files: a small header that ties the file to one ROM, then SRAM and
-// the machine state (WRAM plus the 65816 registers). Version 1 files (payload:
-// frame counter and SRAM only) still load; everything written now is version 2.
+// the machine state (WRAM, the 65816 registers and the whole APU). Version 1
+// files (payload: frame counter and SRAM only) still load; everything written
+// now is version 3, and a state from another version is refused outright
+// instead of being half-loaded.
 class SaveState {
 public:
     static constexpr uint32_t kMagic = 0x53534E53u;  // 'SNSS'
-    static constexpr uint32_t kVersion = 2;
+    static constexpr uint32_t kVersion = 3;
     static constexpr int kSlotCount = 10;
 
     struct Header {

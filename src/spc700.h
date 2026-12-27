@@ -5,6 +5,9 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <vector>
+
+#include "serialize.h"
 #ifdef APU_TRACE
 #include <cstdio>
 #endif
@@ -73,7 +76,57 @@ public:
         while (budget > 0) budget -= Step();
     }
 
+    // Savestate block: the 64 KiB of ARAM, both port latches, the registers, the
+    // IPL/timer state and the cycles retired so far.
+    void Serialize(state::Writer& out) const {
+        out.Tag("SPC7");
+        out.Bytes(aram, sizeof aram);
+        out.Bytes(cpuToApu, sizeof cpuToApu);
+        out.Bytes(apuToCpu, sizeof apuToCpu);
+        out.U8(a);
+        out.U8(x);
+        out.U8(y);
+        out.U8(sp);
+        out.U8(psw);
+        out.U16(pc);
+        out.U64(cycles);
+        out.Bool(ipl);
+        out.Bool(stopped);
+        out.U8(control);
+        out.U8(dspAddr);
+        out.Bytes(timerTarget, sizeof timerTarget);
+        out.Bytes(timerCount, sizeof timerCount);
+        out.Bytes(timerOut, sizeof timerOut);
+        for (uint32_t acc : timerAcc) out.U32(acc);
+        out.U32(kFieldCount);
+    }
+
+    bool Deserialize(state::Reader& in) {
+        if (!in.Tag("SPC7")) return false;
+        in.Bytes(aram, sizeof aram);
+        in.Bytes(cpuToApu, sizeof cpuToApu);
+        in.Bytes(apuToCpu, sizeof apuToCpu);
+        a = in.U8();
+        x = in.U8();
+        y = in.U8();
+        sp = in.U8();
+        psw = in.U8();
+        pc = in.U16();
+        cycles = in.U64();
+        ipl = in.Bool();
+        stopped = in.Bool();
+        control = in.U8();
+        dspAddr = in.U8();
+        in.Bytes(timerTarget, sizeof timerTarget);
+        in.Bytes(timerCount, sizeof timerCount);
+        in.Bytes(timerOut, sizeof timerOut);
+        for (uint32_t& acc : timerAcc) acc = in.U32();
+        return in.Ok() && in.U32() == kFieldCount;
+    }
+
 private:
+    static constexpr uint32_t kFieldCount = 1;
+
     bool ipl = true;
     bool stopped = false;
     uint8_t control = 0x80;

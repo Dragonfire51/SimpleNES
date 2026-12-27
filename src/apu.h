@@ -93,11 +93,36 @@ public:
         }
     }
 
+    // Savestate block: both chips plus the fractional clocks that keep the APU
+    // and the DSP in step. The host-side sample queue is dropped on load, since
+    // those samples belong to a timeline that no longer exists.
+    void Serialize(state::Writer& out) const {
+        out.Tag("APU1");
+        spc.Serialize(out);
+        dsp.Serialize(out);
+        out.U64(uint64_t(m_apuBudget));
+        out.I32(m_dspClock);
+        out.U32(kFieldCount);
+    }
+
+    bool Deserialize(state::Reader& in) {
+        if (!in.Tag("APU1")) return false;
+        if (!spc.Deserialize(in)) return false;
+        if (!dsp.Deserialize(in)) return false;
+        m_apuBudget = int64_t(in.U64());
+        m_dspClock = in.I32();
+        audio.Clear();
+        dsp.SetAram(spc.aram);
+        return in.Ok() && in.U32() == kFieldCount;
+    }
+
     bool PopSample(int16_t& left, int16_t& right) { return audio.Pop(left, right); }
     int AvailableSamples() const { return audio.Count(); }
 
     // True once a sound driver has taken over from the IPL ROM.
     bool Ready() const { return !spc.IplEnabled(); }
+
+    static constexpr uint32_t kFieldCount = 1;
 
     int64_t m_apuBudget = 0;
     int m_dspClock = 0;

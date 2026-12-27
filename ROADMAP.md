@@ -96,7 +96,10 @@ Still missing: APU savestate, pitch modulation and audio-clock pacing.
 - [ ] Pitch modulation (`PMON`): the pitch counter ignores it for now.
 - [x] `src/audio_out.h`: `waveOut` ring buffer (no external libraries) with the
       0-200% volume applied, replacing the settings-only Audio menu.
-- [ ] Savestate: APU RAM, SPC700 registers, DSP registers.
+- [x] Savestate: APU RAM, SPC700 registers, DSP registers (`0.6.37`, payload
+      version 3: tagged `APU1`/`SPC7`/`DSP1` blocks covering ARAM, the port
+      latches, the SPC registers and timers, every DSP voice mid-note and the
+      fractional APU/DSP clocks; older payloads are refused, not half-loaded).
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 

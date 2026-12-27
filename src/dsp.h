@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "serialize.h"
+
 class Dsp {
 public:
     static constexpr int kVoiceCount = 8;
@@ -29,6 +31,71 @@ public:
             echoHistL[i] = 0;
             echoHistR[i] = 0;
         }
+    }
+
+    // Savestate block: the 128 registers plus every voice's BRR pointer,
+    // interpolator, envelope and last output, which is what makes a loaded game
+    // keep playing the note that was sounding.
+    void Serialize(state::Writer& out) const {
+        out.Tag("DSP1");
+        out.Bytes(regs, sizeof regs);
+        out.U8(endx);
+        out.I16(noise);
+        out.I32(counter);
+        out.U16(echoOffset);
+        for (int i = 0; i < 8; ++i) {
+            out.I16(echoHistL[i]);
+            out.I16(echoHistR[i]);
+        }
+        for (const Voice& voice : voices) {
+            out.Bytes(voice.buf, sizeof voice.buf);
+            out.U8(voice.bufPos);
+            out.U16(voice.interpPos);
+            out.U16(voice.brrAddr);
+            out.U16(voice.brrNextAddr);
+            out.U16(voice.startAddr);
+            out.U16(voice.loopAddr);
+            out.U8(voice.brrOffset);
+            out.U8(voice.brrHeader);
+            out.I32(voice.env);
+            out.I32(voice.hiddenEnv);
+            out.I32(voice.envMode);
+            out.I32(voice.konDelay);
+            out.I16(voice.out);
+            out.I32(voice.index);
+        }
+        out.U32(kFieldCount);
+    }
+
+    bool Deserialize(state::Reader& in) {
+        if (!in.Tag("DSP1")) return false;
+        in.Bytes(regs, sizeof regs);
+        endx = in.U8();
+        noise = in.I16();
+        counter = in.I32();
+        echoOffset = in.U16();
+        for (int i = 0; i < 8; ++i) {
+            echoHistL[i] = in.I16();
+            echoHistR[i] = in.I16();
+        }
+        for (Voice& voice : voices) {
+            in.Bytes(voice.buf, sizeof voice.buf);
+            voice.bufPos = in.U8();
+            voice.interpPos = in.U16();
+            voice.brrAddr = in.U16();
+            voice.brrNextAddr = in.U16();
+            voice.startAddr = in.U16();
+            voice.loopAddr = in.U16();
+            voice.brrOffset = in.U8();
+            voice.brrHeader = in.U8();
+            voice.env = in.I32();
+            voice.hiddenEnv = in.I32();
+            voice.envMode = in.I32();
+            voice.konDelay = in.I32();
+            voice.out = in.I16();
+            voice.index = in.I32();
+        }
+        return in.Ok() && in.U32() == kFieldCount;
     }
 
     void Write(uint8_t address, uint8_t value) {
@@ -176,6 +243,8 @@ public:
     }
 
 private:
+    static constexpr uint32_t kFieldCount = 1;
+
     struct Voice {
         int16_t buf[24] = {};  // 12 decoded samples mirrored for wrap-around
         uint8_t bufPos = 0;

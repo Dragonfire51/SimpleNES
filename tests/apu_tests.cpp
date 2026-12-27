@@ -1,6 +1,8 @@
 // Host tests for the APU boot link: the real IPL handshake, the upload path and
 // a few SPC700 instruction cases. No Windows needed.
 #include <cstdio>
+#include <vector>
+
 #include "apu.h"
 
 namespace {
@@ -93,6 +95,92 @@ void TestPortLatch() {
     apu.ReadPort(0);
     for (int i = 0; i < 4; ++i) apu.WritePort(i, uint8_t(0x40 + i));
     for (int i = 0; i < 4; ++i) CHECK_EQ(apu.spc.cpuToApu[i], 0x40 + i);
+}
+
+// A savestate must put the whole APU back on the timeline it was saved from:
+// ARAM, the port latches, the SPC registers, the DSP registers and the voice
+// that was sounding. Restoring then running must produce the same samples.
+void TestSavestateRoundTrip() {
+    Apu apu;
+    apu.Reset();
+    // MOV A,#$5A ; MOV $F4,A ; MOV $F5,#$A5 ; BRA -2
+    const uint8_t program[] = {0xE8, 0x5A, 0xC4, 0xF4, 0x8F, 0xA5, 0xF5, 0x8F, 0x00, 0xF1, 0x2F, 0xFE};
+    Upload(apu, 0x0300, program, sizeof program, 0x0300);
+    for (int i = 0; i < 2000 && apu.ReadPort(0) != 0x5A; ++i) apu.Run(2);
+    // A looping BRR block at $0210, with its sample directory at page $02, so a
+    // voice is really sounding: the restored DSP has to be mid-note (envelope,
+    // BRR pointer, interpolator) to match.
+    const uint8_t brr[] = {0xC6, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77};
+    for (int i = 0; i < int(sizeof brr); ++i) apu.spc.aram[0x0210 + i] = brr[i];
+    apu.spc.aram[0x0200] = 0x10;  // directory entry 0: start = $0210
+    apu.spc.aram[0x0201] = 0x02;
+    apu.spc.aram[0x0202] = 0x10;  // loop = $0210
+    apu.spc.aram[0x0203] = 0x02;
+    apu.dsp.Write(0x5D, 0x02);  // DIR
+    apu.dsp.Write(0x00, 0x7F);  // VOLL
+    apu.dsp.Write(0x01, 0x7F);  // VOLR
+    apu.dsp.Write(0x02, 0x00);  // V0PITCHL
+    apu.dsp.Write(0x03, 0x10);  // V0PITCHH: 1:1 playback
+    apu.dsp.Write(0x04, 0x00);  // V0SRCN: samples at ARAM $0200
+    apu.dsp.Write(0x0C, 0x7F);  // MVOL L
+    apu.dsp.Write(0x1C, 0x7F);  // MVOL R
+    apu.dsp.Write(0x05, 0x00);  // V0ADSR1: GAIN mode, so the voice is audible at once
+    apu.dsp.Write(0x07, 0x7F);  // V0GAIN: direct level
+    apu.dsp.Write(0x6C, 0x20);  // FLG: echo writes off, mute off
+    apu.dsp.Write(0x4C, 0x01);  // KON: key on voice 0
+    apu.Run(64);
+
+    state::Writer out;
+    apu.Serialize(out);
+    const std::vector<uint8_t> saved = out.Data();
+    const uint16_t savedPc = apu.spc.pc;
+    const uint8_t savedPsw = apu.spc.psw;
+    const uint8_t savedEndx = apu.dsp.Endx();
+
+    // Drop the samples the run before the save already queued: the restored APU
+    // starts with an empty queue, so both sides must start from the same point.
+    int16_t dropL, dropR;
+    while (apu.PopSample(dropL, dropR)) {}
+
+    int16_t refL[64], refR[64];
+    for (int i = 0; i < 64; ++i) {
+        while (!apu.PopSample(refL[i], refR[i])) apu.Run(32);
+    }
+
+    Apu restored;
+    restored.Reset();
+    state::Reader in(saved.data(), saved.size());
+    const bool loaded = restored.Deserialize(in);  // consuming: not safe inside CHECK_EQ
+    CHECK_EQ(loaded, 1);
+    CHECK_EQ(restored.spc.pc, savedPc);
+    CHECK_EQ(restored.spc.psw, savedPsw);
+    CHECK_EQ(restored.spc.aram[0x0300], program[0]);
+    CHECK_EQ(restored.dsp.regs[0x00], 0x7F);
+    CHECK_EQ(restored.dsp.regs[0x01], 0x7F);
+    CHECK_EQ(restored.dsp.Endx(), savedEndx);
+
+    int16_t gotL = 0, gotR = 0;
+    bool same = true;
+    bool nonZero = false;
+    for (int i = 0; i < 64 && same; ++i) {
+        for (int guard = 0; guard < 1000; ++guard) {
+            restored.Run(32);
+            if (restored.PopSample(gotL, gotR)) break;
+        }
+        same = gotL == refL[i] && gotR == refR[i];
+        if (gotL != 0 || gotR != 0) nonZero = true;
+    }
+    CHECK_EQ(same, 1);
+    CHECK_EQ(nonZero, 1);  // the voice is audible, so the DSP state was loaded
+
+    // A payload from another build is rejected instead of half-loaded.
+    std::vector<uint8_t> broken = saved;
+    broken[0] = 'X';
+    state::Reader bad(broken.data(), broken.size());
+    Apu other;
+    other.Reset();
+    const bool rejected = other.Deserialize(bad);
+    CHECK_EQ(rejected, 0);
 }
 
 void TestInstructions() {
@@ -197,6 +285,7 @@ int main() {
     TestInstructions();
     TestRunClocksRequestedRate();
     TestTimers();
+    TestSavestateRoundTrip();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

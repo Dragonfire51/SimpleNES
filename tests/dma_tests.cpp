@@ -392,6 +392,48 @@ bool BlankStripDrawn(SnesCore& core) {
     return false;
 }
 
+// The machine state has to carry the APU: a load used to keep WRAM and the
+// 65816 registers only, so the music came back with stale sample data.
+void TestStateKeepsApu() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    // Reset vector -> $8000, then WAI so the frame ends quickly.
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+    rom[0x7FFE] = 0x00;
+    rom[0x7FFF] = 0x80;
+    rom[0] = 0xCB;  // WAI
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    core.RunFrame();
+    Apu& apu = core.GetApuMutable();
+    apu.spc.aram[0x0123] = 0x5A;
+    apu.spc.aram[0x4567] = 0xA5;
+    apu.dsp.Write(0x0C, 0x33);
+    const uint16_t savedPc = apu.spc.pc;
+
+    std::vector<uint8_t> state;
+    core.SerializeState(state);
+    const size_t withApu = state.size();
+
+    apu.spc.aram[0x0123] = 0;
+    apu.spc.aram[0x4567] = 0;
+    apu.dsp.Write(0x0C, 0x00);
+    apu.spc.pc = 0x1234;
+
+    const bool loaded = core.DeserializeState(state.data(), state.size());
+    CHECK_EQ(loaded, 1);
+    CHECK_EQ(apu.spc.aram[0x0123], 0x5A);
+    CHECK_EQ(apu.spc.aram[0x4567], 0xA5);
+    CHECK_EQ(apu.dsp.regs[0x0C], 0x33);
+    CHECK_EQ(apu.spc.pc, savedPc);
+
+    // A payload without the APU block (an older, shorter state) is refused.
+    const bool rejected = core.DeserializeState(state.data(), withApu - 8);
+    CHECK_EQ(rejected, 0);
+}
+
 void TestBlankStripHiddenWhenFrameWasDrawn() {
     // Final Fantasy Mystic Quest blanks the screen for the last visible lines
     // and turns it back on during vblank. By the end of the frame INIDISP is
@@ -436,6 +478,7 @@ int main() {
     TestDmaTransferModes();
     TestWramDma();
     TestMachineReset();
+    TestStateKeepsApu();
     TestHdmaDirect();
     TestHdmaMode2WritesSameRegister();
     TestHdmaIndirect();
