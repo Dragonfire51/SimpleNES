@@ -435,13 +435,11 @@ void TestStateKeepsApu() {
     CHECK_EQ(rejected, 0);
 }
 
-// A loaded state must put the picture back: VRAM, CGRAM, OAM, the PPU registers
-// and the frame the state belongs to must be identical after a reload.
-void TestStateKeepsPpu() {
-    std::vector<uint8_t> rom(0x8000, 0xEA);
-    std::vector<uint8_t> sram(0x2000, 0);
-    // Reset -> $8000: full brightness, mode 1, BG1 characters at $1000 words,
-    // BG1 on the main screen, then WAI so each frame is a few cycles.
+// A ROM whose reset code turns on mode 1 with a white 8x8 tile in the top-left
+// corner: the frame is not blank, so it can be compared pixel for pixel.
+void LoadWhiteTileRom(SnesCore& core, std::vector<uint8_t>& rom, std::vector<uint8_t>& sram) {
+    rom.assign(0x8000, 0xEA);
+    sram.assign(0x2000, 0);
     const uint8_t code[] = {0xA9, 0x0F, 0x8D, 0x00, 0x21, 0xA9, 0x01, 0x8D, 0x05, 0x21,
                             0xA9, 0x01, 0x8D, 0x0B, 0x21, 0xA9, 0x01, 0x8D, 0x2C, 0x21,
                             0xCB};
@@ -451,7 +449,6 @@ void TestStateKeepsPpu() {
     rom[0x7FFE] = 0x00;
     rom[0x7FFF] = 0x80;
 
-    SnesCore core;
     core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
     Bus& bus = core.GetBusMutable();
     bus.Write(0x2107, 0x00);  // BG1SC: tilemap at $0000
@@ -460,16 +457,25 @@ void TestStateKeepsPpu() {
     bus.Write(0x2118, 0x00);  // tilemap entry 0: tile 0, palette 0
     bus.Write(0x2119, 0x00);
     bus.Write(0x2116, 0x00);
-    bus.Write(0x2117, 0x10);                       // tile 0 data at word $1000
-    bus.Write(0x2118, 0xFF);                       // plane 0: every pixel on
+    bus.Write(0x2117, 0x10);  // tile 0 data at word $1000
+    bus.Write(0x2118, 0xFF);  // plane 0: every pixel on
     bus.Write(0x2119, 0x00);
-    for (int i = 1; i < 16; ++i) {                 // other planes stay clear
+    for (int i = 1; i < 16; ++i) {  // the other planes stay clear
         bus.Write(0x2118, 0x00);
         bus.Write(0x2119, 0x00);
     }
     bus.Write(0x2121, 0x01);  // CGRAM colour 1
     bus.Write(0x2122, 0xFF);
     bus.Write(0x2122, 0x7F);
+}
+
+// A loaded state must put the picture back: VRAM, CGRAM, OAM, the PPU registers
+// and the frame the state belongs to must be identical after a reload.
+void TestStateKeepsPpu() {
+    std::vector<uint8_t> rom, sram;
+    SnesCore core;
+    LoadWhiteTileRom(core, rom, sram);
+    Bus& bus = core.GetBusMutable();
     core.RunFrame();
     core.RunFrame();
 
@@ -506,6 +512,30 @@ void TestStateKeepsPpu() {
     bool same = true;
     for (size_t i = 0; i < before.size() && same; ++i) same = after[i] == before[i];
     CHECK_EQ(same, 1);
+}
+
+// A skipped frame has to keep the picture: the machine runs, the frontend is
+// not asked to redraw, and nothing wipes the buffer.
+void TestSkippedFrameKeepsPicture() {
+    std::vector<uint8_t> rom, sram;
+    SnesCore core;
+    LoadWhiteTileRom(core, rom, sram);
+    core.RunFrame();
+    core.RunFrame();
+
+    const uint32_t* frame = core.GetFramebuffer();
+    std::vector<uint32_t> before(frame, frame + SnesCore::WIDTH * SnesCore::HEIGHT);
+    const uint64_t apuBefore = core.GetApu().spc.instructions;
+    const uint32_t frameBefore = core.GetFrameCounter();
+
+    core.RunFrame(false);
+
+    const uint32_t* after = core.GetFramebuffer();
+    bool same = true;
+    for (size_t i = 0; i < before.size() && same; ++i) same = after[i] == before[i];
+    CHECK_EQ(same, 1);
+    CHECK_EQ(core.GetFrameCounter(), frameBefore + 1);
+    CHECK_EQ(core.GetApu().spc.instructions > apuBefore, 1);  // the machine ran
 }
 
 // A golden hash of the same synthetic frame: any accidental change in the PPU
@@ -678,6 +708,7 @@ int main() {
     TestStateKeepsPpu();
     TestGoldenFrameHash();
     TestRegionDecidesFrameGeometry();
+    TestSkippedFrameKeepsPicture();
     TestHdmaDirect();
     TestHdmaMode2WritesSameRegister();
     TestHdmaIndirect();

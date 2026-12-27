@@ -166,10 +166,16 @@ std::string SramPath() {
 }
 
 double g_displayFps = 0.0;
+int g_skippedFrames = 0;      // skipped in the last FPS window
+int g_skippedSinceFps = 0;
 
 void UpdateTitle() {
-    char fps[32];
-    std::snprintf(fps, sizeof(fps), " - %.1f FPS", g_displayFps);
+    char fps[64];
+    if (g_skippedFrames > 0) {
+        std::snprintf(fps, sizeof(fps), " - %.1f FPS, %d skipped", g_displayFps, g_skippedFrames);
+    } else {
+        std::snprintf(fps, sizeof(fps), " - %.1f FPS", g_displayFps);
+    }
     std::string title = "SimpleNES " EMU_VERSION " \xB7 Aero - Backend: ";
     title += g_video ? g_video->GetName() : "none";
     if (g_rom.IsLoaded()) {
@@ -1185,6 +1191,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
                     ++framesSinceFps;
                 }
             } else if (accumulator >= frameSec) {
+                // More than a whole frame behind (a slow host, a heavy scene):
+                // run the machine without redrawing so the backlog clears
+                // instead of growing. The picture lags a frame or two, which
+                // beats the sound and the input running late.
+                int skipped = 0;
+                while (accumulator >= frameSec * 2.0 && skipped < 3) {
+                    g_snes.RunFrame(false);
+                    accumulator -= frameSec;
+                    ++skipped;
+                    ++framesSinceFps;
+                    ++g_skippedSinceFps;
+                }
+                if (skipped) UpdateTitle();
                 // Run one frame per pass. Running a second frame immediately
                 // after a stall presents two frames in a row and then a long
                 // gap, which looks like irregular FPS; drop the excess backlog
@@ -1229,6 +1248,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             static_cast<double>(fpsNow.QuadPart - fpsTime.QuadPart) / static_cast<double>(freq.QuadPart);
         if (fpsSeconds >= 0.5) {
             g_displayFps = double(framesSinceFps) / fpsSeconds;
+            g_skippedFrames = g_skippedSinceFps;
+            g_skippedSinceFps = 0;
             framesSinceFps = 0;
             fpsTime = fpsNow;
             UpdateTitle();

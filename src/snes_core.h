@@ -384,20 +384,25 @@ public:
     // report through VRAM or the APU ports.
     void RunCpuFrameOnly() { RunCpuFrame(false); }
 
-    void RunFrame() {
+    // A skipped frame (`render` false) still runs the machine but leaves the
+    // last picture on screen, so a frontend that fell behind can catch up
+    // without paying for the render and without a black flash.
+    void RunFrame(bool render = true) {
         if (m_cartridgeAttached) {
-            RunCpuFrame();
-            if (m_ppu.ForcedBlank() && !m_frameDrawn) DrawBlankHint();
-            if (m_debugStrip) DrawDebugStrip();
-        } else {
+            RunCpuFrame(render);
+            if (render && m_ppu.ForcedBlank() && !m_frameDrawn) DrawBlankHint();
+            if (render && m_debugStrip) DrawDebugStrip();
+        } else if (render) {
             for (int y = 0; y < HEIGHT; ++y) {
                 for (int x = 0; x < WIDTH; ++x) {
                     m_framebuffer[y * WIDTH + x] = SamplePattern(x, y);
                 }
             }
         }
-        DrawBanner();
-        DrawMessage();
+        if (render) {
+            DrawBanner();
+            DrawMessage();
+        }
         ++m_frameCounter;
         if (m_messageFrames > 0) --m_messageFrames;
         if (m_bannerFrames > 0) --m_bannerFrames;

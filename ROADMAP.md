@@ -315,10 +315,12 @@ reaches the auto-joypad registers from the configured keys.
       a controller column next to the keyboard column in the input window.
 - [x] Pause, frame advance, fast-forward (2x/4x/8x) and reset, wired into the
       Emulation menu and accelerators (P, F10, Tab, Ctrl+R).
-- [x] A stable 60.0988 Hz / 50.0 Hz (PAL) pacing loop; frame skip is still
-      missing. The region byte picks 262 or 312 scanlines and the frame budget
-      (`0.6.41`).
-- [ ] Region detection from the header plus a manual override.
+- [x] A stable 60.0988 Hz / 50.0 Hz (PAL) pacing loop and frame skip: when the
+      host falls more than a frame behind, the extra frames run without
+      redrawing and the title reports how many were skipped (`0.6.41`,
+      `0.6.43`).
+- [x] Region detection from the header (`0.6.41`); a manual override is still
+      missing.
 
 ## 0.8.0 "Compatibility and quality of life"
 
@@ -383,8 +385,7 @@ reaches the auto-joypad registers from the configured keys.
       late and the handshake spins 5.9 times per byte instead of 5.6. Closing
       it means syncing the APU inside the bus access, which needs the
       instruction's partial cycle position.
-- [ ] Frame skip (the pacing side is done in `0.6.41`; moved
-      from 0.7.0).
+- [x] Frame skip (`0.6.43`, moved from 0.7.0).
 
 ## 1.0.0 "Playable"
 
