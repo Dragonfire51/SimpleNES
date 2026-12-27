@@ -481,7 +481,11 @@ reaches the auto-joypad registers from the configured keys.
       release, and add a `docs/` page per subsystem.
 - [ ] Localisation: the UI is US English only; Spanish is the author's language,
       so a resource-based string table is the prerequisite for translating it.
-- [ ] Packaging: keep both executables and `SHA256SUMS` in every release.
+- [x] Packaging: keep both executables and `SHA256SUMS` in every release.
+      Since `0.6.50` each release carries `SimpleSNES-<version>-win64.exe`,
+      `-win32.exe` and a two-line `SHA256SUMS`, and the rolling `Latest` release
+      carries the same files plus the generic `snes_emu64.exe`/`snes_emu32.exe`
+      names, with its tag moved to the release commit.
 
 ## Suggested order
 
