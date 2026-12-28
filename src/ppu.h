@@ -443,8 +443,10 @@ public:
 
     // One scanline with the registers as they stand now. The frame loop calls
     // this after HDMA and after any IRQ handler that changed the PPU registers.
+    // `y` may be RenderHeight(): the core keeps one row below the picture so
+    // the row that the pre-render line pushes off the top is real pixels.
     void RenderLine(uint32_t* out, int y) {
-        if (y < 0 || y >= RenderHeight()) return;
+        if (y < 0 || y > RenderHeight()) return;
         if (ForcedBlank()) {
             std::fill(out + y * kWidth, out + (y + 1) * kWidth, 0u);
             return;

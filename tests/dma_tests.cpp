@@ -704,7 +704,7 @@ void TestGoldenFrameHash() {
     }
     // Recorded once from a known-good build; a mismatch means the picture
     // changed, which is exactly what this canary is for.
-    const uint64_t golden = 0xce7b13106f2e2583ull;
+    const uint64_t golden = 0x5d9f4d6acb63ec03ull;
     if (hash != golden) std::printf("golden frame hash: %016llx (want %016llx)\n",
                                     (unsigned long long)hash, (unsigned long long)golden);
     CHECK_EQ(hash == golden, 1);

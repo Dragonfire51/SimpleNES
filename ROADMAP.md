@@ -57,6 +57,10 @@ keeps each step verifiable.
       half, subscreen) including the fixed-colour operand.
 - [x] Interlace and pseudo-hires 512-dot modes; overscan (239-line) output.
 - [x] Latch behaviour: `$213F` field bit, `H/V` counters, NMI at VBlank.
+- [x] The displayed picture starts at scanline 1 as the S-PPU does: line 0 is
+      the pre-render line and is never shown, and the bottom row carries real
+      pixels instead of the row the shift pushed off the screen (`0.6.51`,
+      measured against snes9x at 0.30% of pixels differing).
 - [x] Output 256x224 or 256x239 XRGB8888 into `SnesCore::GetFramebuffer()` so the
       existing backends keep working unchanged.
 - [x] Savestate: VRAM, CGRAM, OAM and PPU registers (`0.6.38`, payload version

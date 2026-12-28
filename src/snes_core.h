@@ -55,7 +55,11 @@ private:
     };
     static constexpr int RAMP_ROWS = 16;
 
+    // One row more than the picture: row 0 is hardware line 0, the pre-render
+    // line the S-PPU never shows, so the visible picture starts at row 1.
     std::vector<uint32_t> m_framebuffer;
+    uint32_t* Fb() { return m_framebuffer.data() + WIDTH; }
+    const uint32_t* Fb() const { return m_framebuffer.data() + WIDTH; }
     uint32_t m_frameCounter = 0;
     Bus m_bus;
     Sa1 m_sa1{m_bus};
@@ -141,7 +145,7 @@ private:
                 const int px = x + cx;
                 const int py = y + cy;
                 if (px < 0 || py < 0 || px >= WIDTH || py >= HEIGHT) continue;
-                m_framebuffer[py * WIDTH + px] = color;
+                Fb()[py * WIDTH + px] = color;
             }
         }
     }
@@ -159,7 +163,7 @@ private:
             if (py < 0 || py >= HEIGHT) continue;
             for (int px = x; px < x + w; ++px) {
                 if (px < 0 || px >= WIDTH) continue;
-                m_framebuffer[py * WIDTH + px] = color;
+                Fb()[py * WIDTH + px] = color;
             }
         }
     }
@@ -232,7 +236,8 @@ private:
     // without setting SETINI.
     void RunCpuFrame(bool render = true) {
         if (render) {
-            for (uint32_t& pixel : m_framebuffer) pixel = 0;
+            for (int y = 0; y < HEIGHT; ++y)
+                std::memset(Fb() + y * WIDTH, 0, sizeof(uint32_t) * WIDTH);
             m_frameDrawn = false;
         }
         const int visibleLines = m_ppu.ActiveHeight();
@@ -272,7 +277,7 @@ private:
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
         }
         if (render) {
-            for (int line = visibleLines; line < m_ppu.RenderHeight(); ++line) {
+            for (int line = visibleLines; line <= m_ppu.RenderHeight(); ++line) {
                 m_ppu.SetBeamPosition(0, line);
                 m_ppu.RenderLine(m_framebuffer.data(), line);
             }
@@ -290,7 +295,7 @@ private:
         for (int y = 0; y < HEIGHT; ++y) {
             const uint32_t shade = uint32_t(12 + y / 12);
             for (int x = 0; x < WIDTH; ++x) {
-                m_framebuffer[y * WIDTH + x] = (shade << 16) | (shade << 8) | (shade + 24);
+                Fb()[y * WIDTH + x] = (shade << 16) | (shade << 8) | (shade + 24);
             }
         }
         char flags[9];
@@ -331,7 +336,7 @@ private:
     void DrawFilled(int x, int y, int w, int h, uint32_t color) {
         for (int row = y; row < y + h && row < HEIGHT; ++row) {
             for (int col = x; col < x + w && col < WIDTH; ++col) {
-                if (row >= 0 && col >= 0) m_framebuffer[row * WIDTH + col] = color;
+                if (row >= 0 && col >= 0) Fb()[row * WIDTH + col] = color;
             }
         }
     }
@@ -357,7 +362,7 @@ private:
     }
 
 public:
-    SnesCore() : m_framebuffer(WIDTH * HEIGHT, 0) { m_bus.SetApu(&m_apu); }
+    SnesCore() : m_framebuffer(WIDTH * (HEIGHT + 1), 0) { m_bus.SetApu(&m_apu); }
 
     // One-line diagnostic strip: what the PPU is being told to draw and where the
     // CPU is. Keeps the picture visible while a game misbehaves.
@@ -390,7 +395,7 @@ public:
         } else if (render) {
             for (int y = 0; y < HEIGHT; ++y) {
                 for (int x = 0; x < WIDTH; ++x) {
-                    m_framebuffer[y * WIDTH + x] = SamplePattern(x, y);
+                    Fb()[y * WIDTH + x] = SamplePattern(x, y);
                 }
             }
         }
@@ -712,7 +717,7 @@ public:
         return true;
     }
 
-    const uint32_t* GetFramebuffer() const { return m_framebuffer.data(); }
+    const uint32_t* GetFramebuffer() const { return m_framebuffer.data() + WIDTH; }
     int VisibleHeight() const { return m_ppu.RenderHeight(); }
     uint32_t GetFrameCounter() const { return m_frameCounter; }
     void SetFrameCounter(uint32_t value) { m_frameCounter = value; }
