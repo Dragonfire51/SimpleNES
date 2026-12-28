@@ -135,19 +135,19 @@ Still missing: audio-clock pacing.
       snes9x's 14,420 before the fix and 14,454 after it (ratio 1.0024), the
       same improvement for every instruction mix tried; Super Mario World now
       starts its music at frame 84 against the reference's 85.
-- [ ] The per-instruction cycle model, worth 3.4% (`0.6.55`). In the same
-      57,814 cycles a frame the S-CPU retires 13,944 instructions where snes9x
-      retires 13,504, so an instruction costs 4.137 cycles here against 4.281
-      there: the frame budget is right and the cost of an instruction is low by
-      about 0.14 cycles for Super Mario World's mix. That surplus is what makes
-      the games reach a scene 2-10 frames early (`tools/record.cpp` plus the
-      matching snes9x run, see `0.6.55`), and it is a per-instruction difference,
-      not a per-frame one: WRAM holds the same bytes at frames 40, 80, 120, 200
-      and 260 of Super Mario World apart from six counters. Compare the cycle
-      trace of a single opcode at a time (`OP_TRACE` on both sides) rather than
-      whole frames: DMA and HDMA charging (`SLOW_ONE_CYCLE` per byte plus the
-      per-transfer sync) and interrupt entry are the first suspects, then the
-      direct-page and page-cross penalties of the read-modify-write modes.
+- [ ] The frames of lead, which are not the instruction table (`0.6.56`).
+      `tools/mkcpu.py` measures one instruction per image against an empty-bodied
+      loop: all thirty-eight tested instructions match the 65816 datasheet plus
+      the one third of a cycle per byte that a SlowROM bank costs, and the
+      abs,X page-cross charge fires on exactly the 768 of 1,024 iterations that
+      cross. So the S-CPU's table is not undercharged and the lead lives in the
+      stalls: what the frame gives back for DMA, HDMA, IRQ entry and the refresh.
+      Measure it against snes9x's `dma.cpp` and `S9xDoHEventProcessing` with a
+      per-frame executed-cycle counter that both emulators agree on (the 3.4%
+      of `0.6.55` came from an instruction counter that counted this core's
+      one-cycle returns from `WAI`). Open loose end: the direct-page forms cost
+      2 master clocks more than the datasheet here, `LDA $10` at 4.00 against
+      3.67.
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 
