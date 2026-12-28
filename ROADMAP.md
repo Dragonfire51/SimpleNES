@@ -118,13 +118,18 @@ Still missing: audio-clock pacing.
       version 3: tagged `APU1`/`SPC7`/`DSP1` blocks covering ARAM, the port
       latches, the SPC registers and timers, every DSP voice mid-note and the
       fractional APU/DSP clocks; older payloads are refused, not half-loaded).
-- [ ] Music tempo drift: with the timer map fixed (`0.6.52`) Super Mario
-      World's notes line up with snes9x almost exactly at first (per-frame
-      envelope correlation 0.999 at a 2-frame lag over frames 100-200) and then
-      slide to a 5-11 frame lag by frame 600, i.e. the tempo is 1-2% slow while
-      the DSP register traffic matches within 1%. The SPC's instruction rate
-      and the timer period both measure right, so the driver's own tick
-      accounting is the next place to look.
+- [ ] A few frames of lead in the game, not in the sound (`0.6.53`). With the
+      timer map fixed, the SPC and the S-DSP match snes9x over 700 frames of
+      Super Mario World: 3,088,189 instructions against 3,087,694, 5,679 timer
+      0 overflows against 5,677, and 9,565 DSP writes against 9,475 with the
+      same values in the same order. The audio correlates at 1.000 with the
+      same pitch once a 2,666-sample delay is applied, and that delay is a
+      constant five frames: the music starts at frame 84 here and at 87 in
+      snes9x and the offset never moves afterwards. So the earlier report of a
+      1-2% tempo drift, like the peak gap of 10.8k against 16.5k, was the two
+      emulators sitting at different points of the intro. The game does reach
+      that point a few frames early, which points at the S-CPU side: the cycles
+      a frame hands it, or the cycles DMA takes away.
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 
