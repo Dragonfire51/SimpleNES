@@ -50,6 +50,16 @@ void WriteHalfRes(const uint32_t* fb, FILE* out, std::vector<uint8_t>& row) {
     }
 }
 
+void WriteFrames565(const uint32_t* fb, FILE* out, std::vector<uint16_t>& row) {
+    for (int y = 0; y < 224; ++y) {
+        for (int x = 0; x < 256; ++x) {
+            const uint32_t p = fb[y * 256 + x];
+            row[x] = uint16_t(((p >> 19) & 0x1F) << 11 | ((p >> 10) & 0x3F) << 5 | ((p >> 3) & 0x1F));
+        }
+        std::fwrite(row.data(), 2, row.size(), out);
+    }
+}
+
 void WriteFullRes(const uint32_t* fb, const std::string& path) {
     FILE* out = std::fopen(path.c_str(), "wb");
     if (!out) return;
@@ -88,8 +98,9 @@ int main(int argc, char** argv) {
     FILE* audio = std::fopen((dir + "/audio.raw").c_str(), "wb");
     FILE* marks = std::fopen((dir + "/audio_marks.txt").c_str(), "w");
     FILE* half = std::fopen((dir + "/half.raw").c_str(), "wb");
+    FILE* frames565 = std::fopen((dir + "/frames565.raw").c_str(), "wb");
     FILE* state = std::fopen((dir + "/state.txt").c_str(), "w");
-    if (!audio || !marks || !half || !state) {
+    if (!audio || !marks || !half || !state || !frames565) {
         std::printf("cannot write to %s\n", dir.c_str());
         return 4;
     }
@@ -99,6 +110,7 @@ int main(int argc, char** argv) {
     const int hold = holdText ? std::atoi(holdText) : 2;
     std::vector<int16_t> pcm;
     std::vector<uint8_t> row(128 * 3);
+    std::vector<uint16_t> row565(256);
     std::vector<uint8_t> baseWram;
     uint64_t samples = 0;
 
@@ -142,6 +154,7 @@ int main(int argc, char** argv) {
         }
         const uint32_t* fb = core.GetFramebuffer();
         WriteHalfRes(fb, half, row);
+        WriteFrames565(fb, frames565, row565);
         if (frame >= fullFrom && frame <= fullTo) {
             char name[512];
             std::snprintf(name, sizeof(name), "%s/full/f_%04d.ppm", dir.c_str(), frame);
@@ -151,6 +164,7 @@ int main(int argc, char** argv) {
     std::fclose(audio);
     std::fclose(marks);
     std::fclose(half);
+    std::fclose(frames565);
     std::fclose(state);
     std::printf("frames=%d samples=%llu (%.3f/frame)\n", frames, (unsigned long long)samples,
                 double(samples) / frames);

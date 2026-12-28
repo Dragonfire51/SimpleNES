@@ -148,6 +148,12 @@ Still missing: audio-clock pacing.
       one-cycle returns from `WAI`). Open loose end: the direct-page forms cost
       2 master clocks more than the datasheet here, `LDA $10` at 4.00 against
       3.67.
+- [x] Side by side clips of Mystic Quest, Feda and Super Mario World with
+      sound (`0.6.57`): `tools/record.cpp` keeps full resolution RGB565 frames,
+      the snes9x run uses the same shape through its libretro core, and the
+      reference is trimmed by the measured lead (7, 3 and 10 frames). The
+      recordings do not need to be kept in the repository; they are built from
+      the ROMs in a couple of minutes.
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 
