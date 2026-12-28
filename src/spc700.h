@@ -157,8 +157,8 @@ private:
                 std::fprintf(stderr, "  SPC pc=%04X reads port%c = %02X\n", pc, '0' + (reg - 0xF4), cpuToApu[reg - 0xF4]);
 #endif
                 return cpuToApu[reg - 0xF4];
-            case 0xF8: case 0xF9: case 0xFA: return timerTarget[reg - 0xF8];
-            case 0xFB: case 0xFC: return aram[reg];  // unused registers
+            case 0xF8: case 0xF9: return aram[reg];  // plain RAM, not timer state
+            case 0xFA: case 0xFB: case 0xFC: return 0;  // targets are write-only
             default: {
                 const uint8_t value = timerOut[reg - 0xFD];
                 timerOut[reg - 0xFD] = 0;
@@ -193,7 +193,8 @@ private:
 #endif
                 apuToCpu[reg - 0xF4] = value;
                 break;
-            case 0xF8: case 0xF9: case 0xFA: timerTarget[reg - 0xF8] = value; break;
+            case 0xF8: case 0xF9: aram[reg] = value; break;
+            case 0xFA: case 0xFB: case 0xFC: timerTarget[reg - 0xFA] = value; break;
             default: break;
         }
     }

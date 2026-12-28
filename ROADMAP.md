@@ -95,6 +95,16 @@ S-DSP decodes BRR voices with ADSR/GAIN, noise, echo and the stereo mixer. The
 Still missing: audio-clock pacing.
 
 - [x] `src/spc700.h`: the SPC700 CPU with its own 64 KiB RAM and timers.
+- [x] Timer registers the hardware's way round: the targets of timers 0, 1 and 2
+      live at `$FA`, `$FB` and `$FC`, their output counters at `$FD`, `$FE` and
+      `$FF`, and `$F8`/`$F9` stay plain RAM (`0.6.52`, correcting the
+      `$F8`/`$F9`/`$FA` map of `0.6.49`). Super Mario World's driver writes
+      timer 0's target at `$FA` and polls `$FD`; with the target landing on
+      timer 2 it fired once every 32,768 clocks instead of every 2,048 and the
+      music never keyed a voice on. Against an instrumented snes9x the DSP
+      register writes over 400 frames go from 113 to 4,105 (reference 4,066),
+      the first audible frame from 305 to 84 (reference 87) and the output level
+      from 56% to 96% of the reference's RMS.
 - [x] IPL boot ROM transfer protocol so the game can upload its audio driver.
 - [x] `src/dsp.h`: 8 voices, BRR sample decoding, ADSR, gain, pitch
       modulation, noise, echo buffer, master volume.
@@ -108,6 +118,13 @@ Still missing: audio-clock pacing.
       version 3: tagged `APU1`/`SPC7`/`DSP1` blocks covering ARAM, the port
       latches, the SPC registers and timers, every DSP voice mid-note and the
       fractional APU/DSP clocks; older payloads are refused, not half-loaded).
+- [ ] Music tempo drift: with the timer map fixed (`0.6.52`) Super Mario
+      World's notes line up with snes9x almost exactly at first (per-frame
+      envelope correlation 0.999 at a 2-frame lag over frames 100-200) and then
+      slide to a 5-11 frame lag by frame 600, i.e. the tempo is 1-2% slow while
+      the DSP register traffic matches within 1%. The SPC's instruction rate
+      and the timer period both measure right, so the driver's own tick
+      accounting is the next place to look.
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 
@@ -405,10 +422,11 @@ reaches the auto-joypad registers from the configured keys.
       (plus the two SA-1 ROMs the separate harness runs); the rest draw no text
       console and still need a picture comparison.
       Fixed so far: decimal ADC/SBC (`0.6.46`) and the multiply/divide ALU
-      (`0.6.46`), which turned eight ADC/SBC ROMs and `mul_behavior` green, and
-      the SPC700 timer target registers (`0.6.49`), which turned
-      `test_timer_stop` green, and the SPC700 TEST register (`0.6.50`), which
-      turned `test_timer_speed` and `test_timer_speed2` green.
+      (`0.6.46`), which turned eight ADC/SBC ROMs and `mul_behavior` green, the
+      SPC700 timer target registers (`0.6.49`, moved to the right pair in
+      `0.6.52`), which turned `test_timer_stop` green, and the SPC700 TEST
+      register (`0.6.50`), which turned `test_timer_speed` and
+      `test_timer_speed2` green.
       Still failing: the blargg timer tests (`freezes2`,
       `timer_at_power_reset`, `test_timer_stop2`, `test_write_disable`), `mul_timing`/`div_timing`,
       `div_behavior` #6-#7 (the garbage a mid-flight WRDIVB leaves behind),
@@ -441,6 +459,11 @@ reaches the auto-joypad registers from the configured keys.
       cases: the cases differ only in the byte written to the TEST register
       (`$F0`), so what they exercise is the **wait states the RAM-disable bits
       add to SPC700 memory accesses**.
+      **Corrected in `0.6.52`**: those ROMs measure the clocks between two
+      overflows, not the target value, so the shifted map of `0.6.49` satisfied
+      them while real drivers (Super Mario World sets timer 0's target at `$FA`)
+      were left with a timer that never fired. The targets are at `$FA`-`$FC`
+      and `$F8`/`$F9` are plain RAM.
       **Fixed in `0.6.50`**: bits 4-5 of TEST take the internal RAM out of the
       circuit and bits 6-7 do the same to the I/O registers; an access to the
       disabled side costs `2^n` clocks instead of one (four at a time on the I/O
