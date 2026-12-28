@@ -135,14 +135,19 @@ Still missing: audio-clock pacing.
       snes9x's 14,420 before the fix and 14,454 after it (ratio 1.0024), the
       same improvement for every instruction mix tried; Super Mario World now
       starts its music at frame 84 against the reference's 85.
-- [ ] The last 1.9% of retired opcodes on Super Mario World (`0.6.54`): 14,303
-      per frame against snes9x's 14,042, which is about 1,075 cycles a frame
-      that this core still gives away. Compare per-opcode cost, not per-frame
-      totals: an instruction-level trace only counts opcodes that retired,
-      while a plain `Step()` counter also counts the one-cycle returns of
-      `WAI`, which made the gap look like 3.2% before the refresh was modelled.
-      DMA and HDMA charging is the first suspect (`SLOW_ONE_CYCLE` per byte
-      plus the per-transfer sync), then interrupt entry.
+- [ ] The per-instruction cycle model, worth 3.4% (`0.6.55`). In the same
+      57,814 cycles a frame the S-CPU retires 13,944 instructions where snes9x
+      retires 13,504, so an instruction costs 4.137 cycles here against 4.281
+      there: the frame budget is right and the cost of an instruction is low by
+      about 0.14 cycles for Super Mario World's mix. That surplus is what makes
+      the games reach a scene 2-10 frames early (`tools/record.cpp` plus the
+      matching snes9x run, see `0.6.55`), and it is a per-instruction difference,
+      not a per-frame one: WRAM holds the same bytes at frames 40, 80, 120, 200
+      and 260 of Super Mario World apart from six counters. Compare the cycle
+      trace of a single opcode at a time (`OP_TRACE` on both sides) rather than
+      whole frames: DMA and HDMA charging (`SLOW_ONE_CYCLE` per byte plus the
+      per-transfer sync) and interrupt entry are the first suspects, then the
+      direct-page and page-cross penalties of the read-modify-write modes.
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 
