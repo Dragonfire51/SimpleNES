@@ -765,8 +765,11 @@ void TestRegionDecidesFrameGeometry() {
     CHECK_EQ(palCore.GetPpu().ActiveHeight(), 239);
     const uint64_t before = palCore.GetCpu().TotalCycles();
     palCore.RunFrame();
+    // The frame is 70,928 cycles long, but the PPU takes 40 master clocks of
+    // every scanline for the WRAM refresh, so the CPU only gets the rest.
+    const int palRefresh = palCore.Scanlines() * SnesCore::kRefreshDotsPerLine / 6;
     const int spent = int(palCore.GetCpu().TotalCycles() - before);
-    CHECK_EQ(spent > 70500 && spent < 71500, 1);
+    CHECK_EQ(spent > 70928 - palRefresh - 10 && spent < 70928 - palRefresh + 10, 1);
 
     SnesCore ntscCore;
     ntscCore.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram, false, false);
@@ -775,8 +778,9 @@ void TestRegionDecidesFrameGeometry() {
     CHECK_EQ(ntscCore.GetPpu().ActiveHeight(), 224);
     const uint64_t ntscBefore = ntscCore.GetCpu().TotalCycles();
     ntscCore.RunFrame();
+    const int ntscRefresh = ntscCore.Scanlines() * SnesCore::kRefreshDotsPerLine / 6;
     const int ntscSpent = int(ntscCore.GetCpu().TotalCycles() - ntscBefore);
-    CHECK_EQ(ntscSpent > 59000 && ntscSpent < 60000, 1);
+    CHECK_EQ(ntscSpent > 59561 - ntscRefresh - 10 && ntscSpent < 59561 - ntscRefresh + 10, 1);
 }
 
 void TestBlankStripHiddenWhenFrameWasDrawn() {

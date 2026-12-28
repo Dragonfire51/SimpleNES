@@ -33,6 +33,18 @@ public:
     }
     int CpuCyclesPerLine() const { return CpuCyclesPerFrame() / Scanlines(); }
     int CpuCycleRemainder() const { return CpuCyclesPerFrame() % Scanlines(); }
+
+    // The PPU refreshes WRAM for 40 master clocks on every scanline (snes9x
+    // charges SNES_WRAM_REFRESH_CYCLES at HC=538). The S-CPU loses that time;
+    // the SPC700 keeps its own clock. Without it the S-CPU runs ~2.9% fast,
+    // which is the lead the game built up over snes9x's intro.
+    static constexpr int kRefreshDotsPerLine = 40;
+    int TakeRefreshCycles() {
+        m_refreshDots += kRefreshDotsPerLine;
+        const int cycles = m_refreshDots / 6;
+        m_refreshDots -= cycles * 6;
+        return cycles;
+    }
     bool IsPal() const { return m_pal; }
     bool SramDirty() const { return m_bus.SramDirty(); }
     void ClearSramDirty() { m_bus.ClearSramDirty(); }
@@ -98,6 +110,7 @@ private:
     uint8_t m_last420C = 0;
     bool m_cartridgeAttached = false;
     uint64_t m_apuAcc = 0;
+    int m_refreshDots = 0;
     int m_cpuSliceDebt = 0;
     std::string m_bannerLine1;
     std::string m_bannerLine2;
@@ -251,7 +264,10 @@ private:
             const int vline = visibleLines + line;
             m_bus.SetHvCounters(0, vline);
             m_ppu.SetBeamPosition(0, vline);
-            RunCpuSlice(CpuCyclesPerLine() + (line < CpuCycleRemainder() ? 1 : 0), false, vline);
+            const int refreshCycles = TakeRefreshCycles();
+            if (refreshCycles > 0) AdvanceApu(refreshCycles);
+            RunCpuSlice(CpuCyclesPerLine() + (line < CpuCycleRemainder() ? 1 : 0) - refreshCycles,
+                        false, vline);
         }
         m_bus.SetVblankFlag(false);
 
@@ -272,8 +288,11 @@ private:
                 if (!m_ppu.ForcedBlank()) m_frameDrawn = true;
                 m_ppu.RenderLine(m_framebuffer.data(), line);
             }
+            const int refreshCycles = TakeRefreshCycles();
+            if (refreshCycles > 0) AdvanceApu(refreshCycles);
             RunCpuSlice(CpuCyclesPerLine() +
-                        (frameLine < CpuCycleRemainder() ? 1 : 0) - hdmaCycles, true, line);
+                        (frameLine < CpuCycleRemainder() ? 1 : 0) - hdmaCycles - refreshCycles,
+                        true, line);
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
         }
         if (render) {

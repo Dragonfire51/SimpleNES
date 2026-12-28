@@ -155,7 +155,7 @@ void TestSpriteHighTilePage() {
     ppu.Write(0x212C, 0x10);
     ppu.Write(0x2100, 0x0F);
     ppu.oam[0] = 0;
-    ppu.oam[1] = 0;
+    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
     ppu.oam[2] = 0x00;        // tile low byte
     ppu.oam[3] = 0x01;        // tile bit 8, palette 0
     ppu.vram[0x2000] = 0x0080;  // tile $100, pixel 0, colour 1
@@ -362,7 +362,7 @@ void TestSpriteViaPorts() {
     ppu.Write(0x2100, 0x0F);
     ppu.Write(0x2102, 0x00);
     ppu.Write(0x2104, 0x00);  // sprite 0 X
-    ppu.Write(0x2104, 0x00);  // sprite 0 Y
+    ppu.Write(0x2104, 0x01);  // sprite 0 Y: line 1 is the first visible row
     ppu.Write(0x2104, 0x00);  // tile
     ppu.Write(0x2104, 0x00);  // palette, no flips
     ppu.Write(0x2102, 0x00);
@@ -386,7 +386,7 @@ void TestSpriteFlipOrder() {
     ppu.vram[0x6000] = 0x0080;        // tile 0, leftmost pixel red
     ppu.vram[0x6010] = 0x0100;        // tile 1, rightmost pixel green
     ppu.oam[0] = 0;
-    ppu.oam[1] = 0;
+    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
     ppu.oam[2] = 0;
     ppu.oam[3] = 0x40;                // palette 0, flip X
     ppu.oam[0x200] = 0x02;            // 16x16
@@ -407,7 +407,7 @@ void TestSpriteTileGridWrap() {
     ppu.vram[0x6000] = 0x8000;        // tile 0, left pixel green
     ppu.vram[0x60F0] = 0x0080;        // tile 15, left pixel red
     ppu.oam[0] = 0;
-    ppu.oam[1] = 0;
+    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
     ppu.oam[2] = 0x0F;                // 16x16 starting at tile 15
     ppu.oam[3] = 0;
     ppu.oam[0x200] = 0x02;
@@ -433,7 +433,7 @@ void TestSpriteVerticalFlipBlocks() {
         ppu.vram[0x6300 + row] = 0x00FF;  // tile $30, colour 1
     }
     ppu.oam[0] = 0;
-    ppu.oam[1] = 0;
+    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
     ppu.oam[2] = 0;
     ppu.oam[3] = 0x80;                // vertical flip
     ppu.oam[0x200] = 0x00;            // 16x32
@@ -454,12 +454,55 @@ void TestSpriteNameGap() {
     SetColor(ppu, 0x80 + 1, 0x001F);
     ppu.vram[0x6000] = 0x0080;        // tile $100 at $4000 + $2000
     ppu.oam[0] = 0;
-    ppu.oam[1] = 0;
+    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
     ppu.oam[2] = 0x00;                // low byte
     ppu.oam[3] = 0x01;                // name select 1, tile $100
     ppu.oam[0x200] = 0;
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[256], 0xFF0000u);
+}
+
+void TestSpriteLinesFollowThePicture() {
+    // OBSEL y is a hardware line and the frame keeps line 0 as the pre-render
+    // row the picture hides, so a sprite at y = 1 starts on the first visible
+    // row and one at the bottom of the screen ends on the last visible row.
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 0x80 + 1, 0x001F);
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x2101, 0x00);
+    ppu.Write(0x212C, 0x10);
+    ppu.Write(0x2100, 0x0F);
+    for (int row = 0; row < 8; ++row) ppu.vram[row] = 0x0080;  // tile 0, all rows
+    ppu.oam[0] = 0;
+    ppu.oam[1] = 1;
+    ppu.oam[2] = 0x00;
+    ppu.oam[3] = 0x00;
+    ppu.oam[0x200] = 0x00;
+    const auto top = Frame(ppu);
+    CHECK_EQ(top[1 * 256 + 0], 0xFF0000u);   // first visible row
+    CHECK_EQ(top[8 * 256 + 0], 0xFF0000u);   // last row of the sprite
+    CHECK_EQ(top[9 * 256 + 0], 0x000000u);   // nothing below it
+
+    Ppu bottom;
+    bottom.Reset();
+    SetColor(bottom, 0, 0x0000);
+    SetColor(bottom, 0x80 + 1, 0x001F);
+    bottom.Write(0x2105, 0x00);
+    bottom.Write(0x2101, 0x00);
+    bottom.Write(0x212C, 0x10);
+    bottom.Write(0x2100, 0x0F);
+    for (int row = 0; row < 8; ++row) bottom.vram[row] = 0x0080;
+    bottom.oam[0] = 0;
+    bottom.oam[1] = 217;   // rows 217..224, the last one shown
+    bottom.oam[2] = 0x00;
+    bottom.oam[3] = 0x00;
+    bottom.oam[0x200] = 0x00;
+    const auto tail = Frame(bottom);
+    CHECK_EQ(tail[216 * 256 + 0], 0x000000u);   // one row above the sprite
+    CHECK_EQ(tail[217 * 256 + 0], 0xFF0000u);
+    CHECK_EQ(tail[224 * 256 + 0], 0xFF0000u);   // bottom row of the picture
 }
 
 void Test64x64Tilemap() {
@@ -633,6 +676,7 @@ int main() {
     TestOamHighTableBytes();
     TestOamDmaLayout();
     TestSpriteViaPorts();
+    TestSpriteLinesFollowThePicture();
     TestSpriteFlipOrder();
     TestSpriteTileGridWrap();
     TestSpriteVerticalFlipBlocks();

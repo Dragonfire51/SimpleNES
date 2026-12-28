@@ -584,7 +584,11 @@ private:
             const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
             const int spriteH = kSpriteSizes[sizeCode][big ? 3 : 1];
             const int x0 = int(oam[base]) + xHigh;
-            const int y0 = oam[base + 1] + 1;
+            // Row index equals the hardware line: row 0 is the pre-render
+            // line the picture hides, so a sprite at OAM y covers rows
+            // y..y+height-1. The extra +1 here predated 0.6.51's picture
+            // shift and left every sprite one scanline below its background.
+            const int y0 = oam[base + 1];
             if (x0 >= 256) continue;
             const int tile = oam[base + 2] | ((attr & 1) << 8);
             const int palette = 128 + ((attr & 0x0E) << 3);
