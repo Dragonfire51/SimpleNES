@@ -154,6 +154,16 @@ Still missing: audio-clock pacing.
       reference is trimmed by the measured lead (7, 3 and 10 frames). The
       recordings do not need to be kept in the repository; they are built from
       the ROMs in a couple of minutes.
+- [ ] Sprites missing on Super Mario World's title screen (`0.6.58`). The mode
+      1 BG3-high-priority chain was upside down for BG3 low (1 instead of 2) and
+      OBJ priority 0 (2 instead of 1), which put the brick layer in front of the
+      sky; that part is fixed. What still needs an answer: at frame 400 this
+      core's OAM holds only four visible entries, none of them where Mario
+      stands, so either the upload loses entries or the renderer drops them.
+      Comparing against snes9x's `PPU.OAMData` is the way to tell, and that
+      needs the reference side running again: its libretro core segfaults in
+      `retro_load_game` in this sandbox even from a fresh clone (it worked
+      earlier the same day, so suspect the environment, not the code).
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 

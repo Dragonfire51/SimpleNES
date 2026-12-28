@@ -477,10 +477,14 @@ public:
         } else if (mode == 1) {
             bpp[0] = bpp[1] = 4;
             if (regs[0x05] & 0x08) {
+                // BG3 takes the back and the front of the chain instead of
+                // sitting behind everything: its low tiles go to 2 and its
+                // high ones to 10, so OBJ priority 0 (1) is behind BG3 and
+                // every other layer moves down one place.
                 low[0] = 5; high[0] = 8;
                 low[1] = 4; high[1] = 7;
-                low[2] = 1; high[2] = 10;
-                spr[0] = 2; spr[1] = 3; spr[2] = 6; spr[3] = 9;
+                low[2] = 2; high[2] = 10;
+                spr[0] = 1; spr[1] = 3; spr[2] = 6; spr[3] = 9;
             } else {
                 low[0] = 6; high[0] = 9;
                 low[1] = 5; high[1] = 8;
