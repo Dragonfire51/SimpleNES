@@ -235,6 +235,31 @@ void TestMultiplyDivideAlu() {
     CHECK_EQ(bus.Peek(0x4216), 0x00);
 }
 
+// The shift register is clocked by the master clock, so the cycles an
+// instruction spends without touching the bus (XBA, PLP, the internal cycle of
+// RTS) count too. Mystic Quest divides with two XBA between WRDIVB and RDDIV
+// and read half the quotient before the ALU was stepped by instruction length.
+void TestAluAdvancesOnInstructionCycles() {
+    Bus bus;
+    bus.Write(0x4204, 0x97);            // dividend $0297
+    bus.Write(0x4205, 0x02);
+    bus.Write(0x4206, 0x30);            // divide by $30
+    bus.BeginInstruction();
+    bus.EndInstruction(4);              // STA $4206
+    CHECK_EQ(bus.Peek(0x4214), 0x00);   // four cycles in, still shifting
+    bus.BeginInstruction();
+    bus.EndInstruction(3);              // XBA
+    bus.BeginInstruction();
+    bus.EndInstruction(3);              // XBA
+    bus.BeginInstruction();
+    bus.EndInstruction(4);              // PLP
+    bus.BeginInstruction();
+    bus.EndInstruction(6);              // RTS
+    CHECK_EQ(bus.Peek(0x4214), 0x0D);   // $0297 / $30 = 13
+    CHECK_EQ(bus.Peek(0x4215), 0x00);
+    CHECK_EQ(bus.Peek(0x4216), 0x27);   // remainder $27
+}
+
 }  // namespace
 
 int main() {
@@ -248,6 +273,7 @@ int main() {
     TestSramDirtyFlag();
     TestSerialJoypad();
     TestMultiplyDivideAlu();
+    TestAluAdvancesOnInstructionCycles();
     if (g_failures) {
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return 1;

@@ -101,6 +101,17 @@ public:
     inline static FILE* g_ioTrace = nullptr;  // debug: $2100-$43FF accesses
     static void SetIoTrace(FILE* f) { g_ioTrace = f; }
 
+    // The multiply/divide unit runs off the master clock, so it has to advance
+    // by the instruction's whole length, not just by the cycles spent on the
+    // bus: a game that delays with register-only instructions (XBA, PLP) would
+    // otherwise read a half-finished product.
+    void BeginInstruction() { m_aluStepDots = 0; }
+    void EndInstruction(int cycles) {
+        const int target = cycles * 6;
+        if (m_aluStepDots < target) StepAlu(target - m_aluStepDots);
+        m_aluStepDots = 0;
+    }
+
     // One line per bus access to the IO window, tagged with the scanline and
     // the H counter so a poll loop can be told apart from a one-off write.
     void TraceIo(char dir, uint32_t address, uint8_t value) const {
@@ -362,6 +373,7 @@ private:
     // uint8_t, because a single $420B transfer can block the CPU for 64 KiB.
     // Multiply/divide ALU, measured in master dots like the rest of the bus.
     void StepAlu(int dots) {
+        m_aluStepDots += dots;
         if (!m_mulCtr && !m_divCtr) {
             m_aluDots = 0;
             return;
@@ -389,6 +401,7 @@ private:
 
     int m_lineDots = 0;
     int m_waitDots = 0;
+    int m_aluStepDots = 0;
     int m_dmaDots = 0;
     uint8_t m_openBus = 0;
     uint64_t m_ioWrites = 0;

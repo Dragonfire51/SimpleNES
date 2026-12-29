@@ -85,8 +85,10 @@ public:
         if (m_nmiPending) {
             m_nmiPending = false;
             m_waiting = false;
+            bus.BeginInstruction();
             Interrupt(bus, E ? 0xFFFA : 0xFFEA);
             const int extra = bus.TakeWaitCycles();
+            bus.EndInstruction(8 + extra);
             m_cycles += uint64_t(8 + extra);
             return 8 + extra;
         }
@@ -97,12 +99,15 @@ public:
             m_waiting = false;
         }
         if (m_irqLine && !(P & FlagI)) {
+            bus.BeginInstruction();
             Interrupt(bus, E ? 0xFFFE : 0xFFEE);
             const int extra = bus.TakeWaitCycles();
+            bus.EndInstruction(7 + extra);
             m_cycles += uint64_t(7 + extra);
             return 7 + extra;
         }
 
+        bus.BeginInstruction();
         const uint8_t opcode = Fetch8(bus);
         m_lastOpcode = opcode;
         const uint16_t tracePc = uint16_t(PC - 1);
@@ -617,6 +622,7 @@ public:
         }
 
         cycles += bus.TakeWaitCycles();  // slow-ROM wait states accrued this step
+        bus.EndInstruction(cycles);
         m_cycles += uint64_t(cycles);
         // Debug stream: bank:pc opcode cycles, one line per retired instruction.
         if (bus.g_opTrace)

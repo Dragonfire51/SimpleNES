@@ -588,7 +588,19 @@ reaches the auto-joypad registers from the configured keys.
       instruction, so the echo of a port write is seen up to one instruction
       late and the handshake spins 5.9 times per byte instead of 5.6. Closing
       it means syncing the APU inside the bus access, which needs the
-      instruction's partial cycle position.
+      instruction's partial cycle position. Measured again after `0.6.72`: the
+      intro starts at frame 108 where snes9x starts at 112, the lead stays at
+      three frames for the rest of the recording (it does not grow), and every
+      Mode 7 and WRAM value agrees once the frames are shifted, so this is the
+      last thing between this core and a pixel exact Mystic Quest.
+- [x] **La ALU multiplica y divide con el reloj maestro, no con el bus
+      (0.6.72).** El cristal de la intro de Mystic Quest salía negro porque
+      `StepAlu` sólo avanzaba desde `Read`/`Write` y la matriz de Mode 7 se
+      calcula en `$0C:8AC8` con dos `XBA` y un `PLP` de espera, instrucciones
+      que no tocan el bus: la división se leía a un tercio de su recorrido y la
+      escala salía a la mitad. `Bus::BeginInstruction`/`EndInstruction` la
+      completan con la longitud de cada instrucción; ver la entrada 0.6.72 del
+      changelog para las cifras.
 - [x] **Pila de 16 bits cobrada entera (`0.6.64`).** `PHA/PHX/PHY` y
       `PLA/PLX/PLY` pagaban el acceso extra a la pila pero no el ciclo interno
       (`+1` si `m=0`/`x=0`), dos ciclos por vuelta en el bucle de espera del
