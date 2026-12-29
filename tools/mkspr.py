@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Build small ROMs that exercise one part of the sprite path at a time.
+
+Variants:
+
+  sprites  a grid of sprites with known position, size, flip and priority over
+           a black background. Any difference against the reference emulator
+           is a difference in the sprite renderer: no animation, no HDMA and
+           no per-scanline register writes to confuse the picture.
+  bgprio   sprites of every OBJ priority over a BG1 strip of priority 0 and
+           another of priority 1, so the reference tells us the real order of
+           the mode 1 priority chain instead of us guessing it.
+
+Tile graphics are a colour ramp indexed by tile number and pixel position, so
+a flip, an off-by-one tile or a wrong base changes the picture visibly.
+"""
+
+import struct
+import sys
+
+ROM_BYTES = 0x8000
+
+# attr bits: 0 tile bit 8, 1-3 palette, 4-5 priority, 6 flip X, 7 flip Y
+SPRITES = [
+    (32, 32, 0x00, 0x00, False),   # plain 8x8
+    (48, 32, 0x00, 0x40, False),   # flip X
+    (64, 32, 0x00, 0x80, False),   # flip Y
+    (80, 32, 0x00, 0xC0, False),   # both flips
+    (32, 64, 0x00, 0x00, True),    # plain 16x16
+    (64, 64, 0x00, 0x40, True),    # 16x16 flip X
+    (96, 64, 0x00, 0x80, True),    # 16x16 flip Y
+    (128, 64, 0x00, 0xC0, True),   # 16x16 both
+    (32, 96, 0x05, 0x02, False),   # palette 1
+    (48, 96, 0x20, 0x00, False),   # tile 32 (tile addressing)
+    (224, 96, 0x00, 0x00, False),  # clipped at the right edge
+    (32, 216, 0x00, 0x00, False),  # clipped at the bottom edge
+    (80, 96, 0x00, 0x20, False),   # priority 2, left of the pair
+    (84, 96, 0x00, 0x00, False),   # priority 0, overlaps the one above
+]
+
+# Four OBJ priorities over the two BG1 strips (left priority 0, right 1).
+BG_PRIORITY_SPRITES = [(40, 40 + 32 * p, 0x03, p << 4, False) for p in range(4)] + \
+                      [(160, 40 + 32 * p, 0x03, p << 4, False) for p in range(4)]
+
+BG_TILE = 2
+BG1_MAP_WORD = 0x0400
+BG_BLUE = 0x7C00
+
+
+def colour(index):
+    index &= 0x0F
+    r = (index * 4) & 0x1F
+    g = (index * 8) & 0x1F
+    b = (index * 16) & 0x1F
+    return (b << 10) | (g << 5) | r
+
+
+def tile_word(tile, row):
+    low = high = 0
+    for col in range(8):
+        value = 1 + (tile * 7 + row * 3 + col * 5) % 15
+        low = (low << 1) | (value & 1)
+        high = (high << 1) | ((value >> 1) & 1)
+    return low | (high << 8)
+
+
+def lda(code, value):
+    code.extend([0xA9, value & 0xFF])
+
+
+def sta(code, address):
+    code.extend([0x8D, address & 0xFF, (address >> 8) & 0xFF])
+
+
+def write_word(code, word):
+    lda(code, word & 0xFF); sta(code, 0x2118)
+    lda(code, word >> 8); sta(code, 0x2119)
+
+
+def build(variant='sprites'):
+    rom = bytearray(ROM_BYTES)
+    code = bytearray()
+    bgprio = variant in ('bgprio', 'bg3prio')
+    bg3 = variant == 'bg3prio'
+    sprites = BG_PRIORITY_SPRITES if bgprio else SPRITES
+
+    code.append(0x78)                        # SEI
+    lda(code, 0x8F); sta(code, 0x2100)       # forced blank during setup
+    lda(code, 0x00); sta(code, 0x2101)       # OBJSEL: base 0, 8x8 / 16x16
+    lda(code, 0x09 if bg3 else (0x01 if bgprio else 0x00)); sta(code, 0x2105)
+    if bgprio:
+        if bg3:
+            lda(code, 0x08); sta(code, 0x2109)   # BG3 tilemap at $0800
+            lda(code, 0x00); sta(code, 0x210C)   # BG3 tiles at 0
+            lda(code, 0x14); sta(code, 0x212C)   # TM: BG3 + OBJ
+        else:
+            lda(code, 0x04); sta(code, 0x2107)   # BG1 tilemap at $0400
+            lda(code, 0x00); sta(code, 0x210B)   # BG1 tiles at 0
+            lda(code, 0x11); sta(code, 0x212C)   # TM: BG1 + OBJ
+    else:
+        lda(code, 0x10); sta(code, 0x212C)   # TM: OBJ only
+
+    lda(code, 0x00); sta(code, 0x2121)       # CGRAM 0: backdrop
+    lda(code, 0x00); sta(code, 0x2122); sta(code, 0x2122)
+    lda(code, 0x01); sta(code, 0x2121)       # CGRAM 1-15: BG palette 0
+    for i in range(15):
+        word = colour(i + 1)
+        lda(code, word & 0xFF); sta(code, 0x2122)
+        lda(code, word >> 8); sta(code, 0x2122)
+    lda(code, 0x40); sta(code, 0x2121)       # CGRAM 64: BG palette 4, flat blue
+    for _ in range(16):
+        lda(code, BG_BLUE & 0xFF); sta(code, 0x2122)
+        lda(code, BG_BLUE >> 8); sta(code, 0x2122)
+    lda(code, 0x80); sta(code, 0x2121)       # CGRAM 128: sprite palettes
+    for i in range(32):
+        word = colour(i)
+        lda(code, word & 0xFF); sta(code, 0x2122)
+        lda(code, word >> 8); sta(code, 0x2122)
+
+    lda(code, 0x80); sta(code, 0x2115)       # VMAIN: increment after $2119
+    lda(code, 0x00); sta(code, 0x2116); sta(code, 0x2117)
+    for tile in range(16):
+        for row in range(8):
+            write_word(code, tile_word(tile, row))
+            write_word(code, tile_word(tile, row + 8))
+    if bgprio:
+        map_word = 0x0800 if bg3 else BG1_MAP_WORD
+        lda(code, map_word & 0xFF); sta(code, 0x2116)
+        lda(code, map_word >> 8); sta(code, 0x2117)
+        for _row in range(32):
+            for col in range(32):
+                entry = BG_TILE | (4 << 10) | (0x2000 if col >= 16 else 0)
+                write_word(code, entry)
+
+    lda(code, 0x00); sta(code, 0x2102); sta(code, 0x2103)
+    high = [0] * 32
+    for index, (x, y, tile, attr, big) in enumerate(sprites):
+        if big:
+            high[index >> 2] |= 2 << ((index & 3) * 2)
+    for index in range(128):
+        if index < len(sprites):
+            x, y, tile, attr, big = sprites[index]
+            values = (x & 0xFF, y & 0xFF, tile & 0xFF, attr | ((tile >> 8) & 1))
+        else:
+            values = (0x00, 0xF0, 0x00, 0x00)
+        for value in values:
+            lda(code, value); sta(code, 0x2104)
+    lda(code, 0x00); sta(code, 0x2102)
+    lda(code, 0x01); sta(code, 0x2103)       # high table lives at byte $200
+    for index in range(128):
+        value = high[index >> 2] if (index & 3) == 0 else 0
+        lda(code, value); sta(code, 0x2104)
+
+    lda(code, 0x0F); sta(code, 0x2100)       # screen on
+    loop = 0x8000 + len(code)
+    code.extend([0x4C, loop & 0xFF, (loop >> 8) & 0xFF])
+
+    if len(code) > 0x7FC0:
+        raise SystemExit('code too big: %d bytes' % len(code))
+    rom[0:len(code)] = code
+    rom[0x7FC0:0x7FC0 + 21] = b"SPRITE RENDERER TEST "
+    rom[0x7FD5] = 0x30                       # LoROM, fast
+    rom[0x7FD6] = 0x00
+    rom[0x7FD7] = 0x05                       # 32 KiB
+    rom[0x7FD9] = 0x00
+    rom[0x7FDA] = 0x33
+    for off in (0x7FE4, 0x7FE6, 0x7FE8, 0x7FEA, 0x7FEE, 0x7FF4, 0x7FF6, 0x7FF8,
+                0x7FFA, 0x7FFC, 0x7FFE):
+        struct.pack_into('<H', rom, off, 0x8000)
+    return bytes(rom)
+
+
+if __name__ == '__main__':
+    variant = sys.argv[1] if len(sys.argv) > 1 else 'sprites'
+    out = sys.argv[2] if len(sys.argv) > 2 else '/tmp/spr_%s.sfc' % variant
+    data = build(variant)
+    open(out, 'wb').write(data)
+    print('wrote %s (%d bytes, variant %s)' % (out, len(data), variant))

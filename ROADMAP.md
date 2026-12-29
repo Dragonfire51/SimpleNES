@@ -159,6 +159,16 @@ Still missing: audio-clock pacing.
       owes a +1. Sprite audit: only-matching-at-an-offset patches 5.5% -> 0.1%,
       identical patches 85.6% -> 91.3%. Eleven test assertions carried the old
       convention and were updated.
+- [x] Vertical flip did nothing (`0.6.61`): the source row and the destination
+      row were both mirrored, so they cancelled. Synthetic sprite ROM now
+      matches snes9x pixel for pixel.
+- [x] Mode 1 priority chain measured, not guessed (`0.6.61`): the `bgprio` ROM
+      in tools/mkspr.py puts OBJ 0-3 over BG1 strips of priority 0 and 1 and
+      snes9x agrees with the table the renderer uses.
+- [ ] `mkspr.py` variant `bg3prio` (mode 1 with BG3 in high priority) still
+      disagrees with snes9x, but the ROM itself uses a 2bpp BG3 palette the
+      reference and we resolve differently; fix the ROM's palette setup before
+      reading anything into that difference.
 - [ ] Sprites still differ on Super Mario World's title screen (`0.6.60`).
       Ruled out with measurements: OAM (identical), VRAM and CGRAM (identical
       byte for byte at frame 467/474), the sprite tile base (an alternative

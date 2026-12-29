@@ -613,7 +613,8 @@ private:
             if (onlyY >= 0) {
                 if (onlyY < y0 || onlyY >= y0 + spriteH) continue;
                 const int ty = (onlyY - y0) / 8;
-                const int srcPy = (onlyY - y0) % 8;
+                const int rowInTile = (onlyY - y0) % 8;
+                const int srcPy = flipY ? 7 - rowInTile : rowInTile;
                 const int tileRow = flipY
                     ? (ty / blockRows) * blockRows + (blockRows - 1 - ty % blockRows)
                     : ty;
@@ -666,7 +667,7 @@ private:
                         const int srcPy = flipY ? 7 - py : py;
                         for (int px = 0; px < 8; ++px) {
                             const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
-                            const int sy = y0 + ty * 8 + (flipY ? 7 - py : py);
+                            const int sy = y0 + ty * 8 + py;
                             if (sx < 0 || sx >= kWidth || sy < 0 || sy >= RenderHeight()) continue;
                             if (opaque && opaque[sx]) continue;
                             int color = 0;
