@@ -154,7 +154,21 @@ Still missing: audio-clock pacing.
       reference is trimmed by the measured lead (7, 3 and 10 frames). The
       recordings do not need to be kept in the repository; they are built from
       the ROMs in a couple of minutes.
-- [ ] Sprites missing on Super Mario World's title screen (`0.6.58`). The mode
+- [x] Sprites one scanline too high (`0.6.60`): framebuffer row r is hardware
+      line r+1 and OAM y is the line before the sprite's first, so the renderer
+      owes a +1. Sprite audit: only-matching-at-an-offset patches 5.5% -> 0.1%,
+      identical patches 85.6% -> 91.3%. Eleven test assertions carried the old
+      convention and were updated.
+- [ ] Sprites still differ on Super Mario World's title screen (`0.6.60`).
+      Ruled out with measurements: OAM (identical), VRAM and CGRAM (identical
+      byte for byte at frame 467/474), the sprite tile base (an alternative
+      `(objsel & 7) << 12` is worse: 1.65 vs 1.36 mean error), and the mode 1
+      BG3 priority chain (five tables, no change). Frame rows 0-127 and
+      192-223 are pixel exact; the whole difference sits in the two 16x16
+      sprites at x=140, rows 128-191. Searching all 2048 VRAM tiles against
+      all 16 sprite palettes finds no tile whose decode reproduces those
+      pixels, so the reference is not drawing a plain 4bpp sprite there;
+      next suspect is the BG layer or the colour math under it. The mode
       1 BG3-high-priority chain was upside down for BG3 low (1 instead of 2) and
       OBJ priority 0 (2 instead of 1), which put the brick layer in front of the
       sky; that part is fixed. What still needs an answer: at frame 400 this

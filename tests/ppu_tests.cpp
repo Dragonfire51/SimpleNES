@@ -155,7 +155,7 @@ void TestSpriteHighTilePage() {
     ppu.Write(0x212C, 0x10);
     ppu.Write(0x2100, 0x0F);
     ppu.oam[0] = 0;
-    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
+    ppu.oam[1] = 0;  // OAM y is the line before the first drawn one
     ppu.oam[2] = 0x00;        // tile low byte
     ppu.oam[3] = 0x01;        // tile bit 8, palette 0
     ppu.vram[0x2000] = 0x0080;  // tile $100, pixel 0, colour 1
@@ -386,7 +386,7 @@ void TestSpriteFlipOrder() {
     ppu.vram[0x6000] = 0x0080;        // tile 0, leftmost pixel red
     ppu.vram[0x6010] = 0x0100;        // tile 1, rightmost pixel green
     ppu.oam[0] = 0;
-    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
+    ppu.oam[1] = 0;  // OAM y is the line before the first drawn one
     ppu.oam[2] = 0;
     ppu.oam[3] = 0x40;                // palette 0, flip X
     ppu.oam[0x200] = 0x02;            // 16x16
@@ -407,7 +407,7 @@ void TestSpriteTileGridWrap() {
     ppu.vram[0x6000] = 0x8000;        // tile 0, left pixel green
     ppu.vram[0x60F0] = 0x0080;        // tile 15, left pixel red
     ppu.oam[0] = 0;
-    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
+    ppu.oam[1] = 0;  // OAM y is the line before the first drawn one
     ppu.oam[2] = 0x0F;                // 16x16 starting at tile 15
     ppu.oam[3] = 0;
     ppu.oam[0x200] = 0x02;
@@ -433,7 +433,7 @@ void TestSpriteVerticalFlipBlocks() {
         ppu.vram[0x6300 + row] = 0x00FF;  // tile $30, colour 1
     }
     ppu.oam[0] = 0;
-    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
+    ppu.oam[1] = 0;  // OAM y is the line before the first drawn one
     ppu.oam[2] = 0;
     ppu.oam[3] = 0x80;                // vertical flip
     ppu.oam[0x200] = 0x00;            // 16x32
@@ -454,7 +454,7 @@ void TestSpriteNameGap() {
     SetColor(ppu, 0x80 + 1, 0x001F);
     ppu.vram[0x6000] = 0x0080;        // tile $100 at $4000 + $2000
     ppu.oam[0] = 0;
-    ppu.oam[1] = 1;  // OAM y is a hardware line: row 0 is the pre-render line
+    ppu.oam[1] = 0;  // OAM y is the line before the first drawn one
     ppu.oam[2] = 0x00;                // low byte
     ppu.oam[3] = 0x01;                // name select 1, tile $100
     ppu.oam[0x200] = 0;
@@ -476,7 +476,7 @@ void TestSpriteLinesFollowThePicture() {
     ppu.Write(0x2100, 0x0F);
     for (int row = 0; row < 8; ++row) ppu.vram[row] = 0x0080;  // tile 0, all rows
     ppu.oam[0] = 0;
-    ppu.oam[1] = 1;
+    ppu.oam[1] = 0;
     ppu.oam[2] = 0x00;
     ppu.oam[3] = 0x00;
     ppu.oam[0x200] = 0x00;
@@ -495,7 +495,7 @@ void TestSpriteLinesFollowThePicture() {
     bottom.Write(0x2100, 0x0F);
     for (int row = 0; row < 8; ++row) bottom.vram[row] = 0x0080;
     bottom.oam[0] = 0;
-    bottom.oam[1] = 217;   // rows 217..224, the last one shown
+    bottom.oam[1] = 216;   // rows 217..224, the last one shown
     bottom.oam[2] = 0x00;
     bottom.oam[3] = 0x00;
     bottom.oam[0x200] = 0x00;

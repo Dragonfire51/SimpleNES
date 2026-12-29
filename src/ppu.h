@@ -17,6 +17,11 @@ public:
     static constexpr uint32_t kVramWords = 0x8000;
     static constexpr uint32_t kCgramBytes = 0x200;
     static constexpr uint32_t kOamBytes = 0x220;
+    // Read-only views used by the host tools and tests.
+    const uint8_t* Oam() const { return oam; }
+    const uint16_t* VramData() const { return vram; }
+    const uint8_t* CgramData() const { return cgram; }
+    uint8_t Reg(int offset) const { return regs[offset & 0xFF]; }
 
     uint8_t regs[0x40] = {};
     bool m_pal = false;
@@ -588,11 +593,12 @@ private:
             const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
             const int spriteH = kSpriteSizes[sizeCode][big ? 3 : 1];
             const int x0 = int(oam[base]) + xHigh;
-            // Row index equals the hardware line: row 0 is the pre-render
-            // line the picture hides, so a sprite at OAM y covers rows
-            // y..y+height-1. The extra +1 here predated 0.6.51's picture
-            // shift and left every sprite one scanline below its background.
-            const int y0 = oam[base + 1];
+            // Framebuffer row r is hardware line r+1 (line 0 is the
+            // pre-render line the picture hides) and OAM y is the line before
+            // the sprite's first one, so a sprite with OAM y covers rows
+            // y+1..y+height. Measured on 600 frames of Super Mario World:
+            // 550 sprites matched the reference one row lower.
+            const int y0 = oam[base + 1] + 1;
             if (x0 >= 256) continue;
             const int tile = oam[base + 2] | ((attr & 1) << 8);
             const int palette = 128 + ((attr & 0x0E) << 3);
