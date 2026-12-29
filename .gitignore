@@ -24,6 +24,7 @@ simple_snes.ini
 
 # Host test binaries built by tests/run_tests.sh.
 tests/cpu_tests
+tests/version_tests
 tests/ppu_tests
 tests/apu_tests
 tests/dma_tests

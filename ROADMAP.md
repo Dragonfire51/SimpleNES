@@ -510,6 +510,11 @@ reaches the auto-joypad registers from the configured keys.
       late and the handshake spins 5.9 times per byte instead of 5.6. Closing
       it means syncing the APU inside the bus access, which needs the
       instruction's partial cycle position.
+- [x] **Pila de 16 bits cobrada entera (`0.6.64`).** `PHA/PHX/PHY` y
+      `PLA/PLX/PLY` pagaban el acceso extra a la pila pero no el ciclo interno
+      (`+1` si `m=0`/`x=0`), dos ciclos por vuelta en el bucle de espera del
+      arranque de Feda; ver la sección de Feda para las cifras y
+      `tools/mktiming.py` para el instrumento.
 - [x] Frame skip (`0.6.43`, moved from 0.7.0).
 
 ## 1.0.0 "Playable"
@@ -613,6 +618,14 @@ reaches the auto-joypad registers from the configured keys.
       `-win32.exe` and a two-line `SHA256SUMS`, and the rolling `Latest` release
       carries the same files plus the generic `snes_emu64.exe`/`snes_emu32.exe`
       names, with its tag moved to the release commit.
+- [x] **El `.exe` dice la versión que es (0.6.65).** `src/snes.rc` se quedó en
+      `0.6.25` durante treinta y nueve versiones, así que Explorer, las
+      propiedades del archivo y cualquier lector de recursos PE describían un
+      binario 0.6.64 como 0.6.25. Ahora la lleva al día y `tests/version_tests.cpp`
+      falla si el recurso no coincide con `EMU_VERSION` (cuádruple y cadenas) o
+      si la entrada más nueva del changelog no es la versión actual. Los
+      binarios de cada release se construyen en CI, se comprueban contra
+      `EMU_VERSION` y se guardan versionados en `dist/`.
 
 ## Suggested order
 
