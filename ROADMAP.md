@@ -462,6 +462,34 @@ sigue detenido en el handshake de `$3002`.
       que vuelven a depender del tiempo del SPC; la siguiente pista es comparar
       el PC del SPC700 en ambos núcleos, no sólo el del S-CPU.
 
+### Doraemon: el salto indirecto y el descompresor
+
+- [x] **Cerrado (0.6.69).** `JMP (abs)` leía su puntero del banco de programa.
+      El despachador de estados del juego, en `$80:8068`, es un `JMP ($08)` que
+      corre desde el banco de ROM `$C0`: el puntero vive en la página directa,
+      en `$00:0008`, y este core formaba la dirección del puntero con `PB`, así
+      que leía `$C0:0008`, que es ROM. Todos los despachos caían en el mismo
+      byte de ROM, el juego se iba a la rutina de `BRK` y se quedaba en un
+      `DEY`/`BNE` en `$C0:85C8` el resto de la partida: 150 frames en negro
+      contra la intro de snes9x, que ya está en pantalla en el frame 11.
+      `Mode::Ind` hace ahora lo que `AbsoluteIndirect` de snes9x,
+      `S9xGetWord(addr)` sin banco en la dirección, y deja `PB` intacto para el
+      destino, que es como lo ejecuta el 65816. Los otros seis juegos de la
+      comparación no se mueven (Mega Man X 150/150 exactos, Super Mario World
+      149, Super Famista 5 135, Aerobiz 120, Mystic Quest 117, Super Mario RPG
+      100) y `TestJumpIndirectBankZero` fija el caso que fallaba: un
+      `JMP ($0020)` con `PB = $80` y el puntero en WRAM del banco cero, que con
+      el código viejo dejaba `PC` en `$EAEA`.
+- [ ] **Abierto (0.6.69).** El fade-in de Doraemon levanta una pantalla vacía.
+      El descompresor de ficheros de `$C0:8B74` sale en la primera vuelta: la
+      cabecera que lee en `$C6:6491` le da un contador de `$955EBFC7` bytes y el
+      `BPL` de `$C0:8C17` ve el bit 15, así que no escribe ni un byte, y las
+      tablas de decodificación que consulta en `$7E:2000-$3FFF` no se construyen
+      nunca (el contador de escrituras en esa zona da cero en los primeros 12
+      frames, donde snes9x tiene 4096 bytes por bloque). La DMA de `$C0:2600`
+      copia entonces 8 KiB de ceros a VRAM. La pista siguiente es localizar qué
+      rutina construye esas tablas en snes9x y por qué aquí no se llega a ella.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and

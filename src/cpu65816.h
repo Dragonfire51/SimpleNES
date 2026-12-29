@@ -220,8 +220,11 @@ public:
             }
             case Mode::Ind: {
                 const uint16_t pointer = Fetch16(bus);
-                // JMP (abs) reads its pointer from the program bank, not DB.
-                ea = Read16(bus, (uint32_t(PB) << 16) | pointer);
+                // JMP (abs) reads its pointer from bank zero, not from PB or DB
+                // (snes9x: S9xGetWord(addr) with no bank). Doraemon keeps its
+                // jump table pointer in the direct page and crashed into BRK
+                // when the read went to the ROM instead.
+                ea = Read16(bus, pointer);
                 break;
             }
             case Mode::IndX: {

@@ -346,6 +346,18 @@ void TestIndirect() {
     g.rom[0x21] = 0x90;
     g.Run(1);
     CHECK_EQ(g.cpu.PC, 0x9000);
+
+    // JMP (abs) takes its pointer from bank zero, not from the program bank:
+    // Doraemon dispatches its state machine through a direct-page pointer
+    // while running from the $C0 ROM bank.
+    Fixture h;
+    h.cpu.PB = 0x80;
+    h.bus.Wram()[0x20] = 0x00;
+    h.bus.Wram()[0x21] = 0x90;
+    h.Load({0x6C, 0x20, 0x00});  // JMP ($0020)
+    h.Run(1);
+    CHECK_EQ(h.cpu.PC, 0x9000);
+    CHECK_EQ(h.cpu.PB, 0x80);
 }
 
 void TestDirectPageIndirectUsesDataBank() {
