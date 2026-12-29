@@ -37,8 +37,8 @@ void TestAutoJoypadRegisters() {
 
 // The S-CPU's per-access cost follows bsnes' CPU::read tree, which is the same
 // table snes9x uses in memory_speed(): ROM/SRAM 8 dots (6 for FastROM in banks
-// $80-$FF), WRAM and its low mirrors 8, the PPU/APU ports and the internal CPU
-// registers 6, and only the joypad ports $4016/$4017 pay 12.
+// $80-$FF once MEMSEL is set), WRAM and its low mirrors 8, the PPU/APU ports and
+// the internal CPU registers 6, and only the joypad ports $4016/$4017 pay 12.
 void TestAccessDots() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
@@ -49,7 +49,9 @@ void TestAccessDots() {
 
     CHECK_EQ(slow.AccessDots(0x008000), 8);   // ROM, slow cart
     CHECK_EQ(fast.AccessDots(0x008000), 8);   // bank $00 keeps 8 even on FastROM
-    CHECK_EQ(fast.AccessDots(0x808000), 6);   // FastROM window
+    CHECK_EQ(fast.AccessDots(0x808000), 8);   // FastROM window, MEMSEL still clear
+    fast.Write(0x00420D, 0x01);               // MEMSEL
+    CHECK_EQ(fast.AccessDots(0x808000), 6);   // FastROM window, MEMSEL set
     CHECK_EQ(slow.AccessDots(0x808000), 8);   // slow cart, same window
     CHECK_EQ(slow.AccessDots(0x000000), 8);   // WRAM mirror
     CHECK_EQ(slow.AccessDots(0x7E0000), 8);   // WRAM

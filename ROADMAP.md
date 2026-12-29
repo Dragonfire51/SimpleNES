@@ -399,14 +399,30 @@ sigue detenido en el handshake de `$3002`.
       a píxel (diferencia 0.00) y todos los anteriores al frame 200 son exactos.
       El arnés queda en el repo: `tools/refrec.cpp`, `tools/refcmp.py` y
       `tools/refrun.sh`, con la comparación leyendo por memoria mapeada.
-- [ ] **Abierto (0.6.63).** El fade de la intro arranca 21 frames antes aquí:
-      el contador del juego en WRAM `$2F` y el INIDISP espejado en `$147` van
-      cinco frames por delante desde el frame 15, así que los frames 200-299
-      muestran la misma imagen con otro nivel de brillo. Es una diferencia de
-      fase del arranque, no de renderizado: la VRAM, la CGRAM y el OAM son
-      idénticos. Siguiente paso: buscar el bucle de espera del arranque que
-      termina antes (`$4212`, `$4210` o el handshake del SPC700) comparando
-      el PC y el contador de ciclos de ambos núcleos frame a frame.
+- [x] **Cerrado (0.6.64).** El fade arrancaba antes porque el bucle de espera del
+      arranque terminaba 15 frames antes. El juego sube el driver al SPC desde
+      `$C5:0390` y entre trozo y trozo se mete en un retardo de 65.536 vueltas en
+      `$C5:053B`: seis pares `PHX`/`PLX`, `DEX` y `BNE`, con los índices a 16
+      bits. Este core cobraba un ciclo de menos a cada `PHA`/`PHX`/`PHY` y a cada
+      `PLA`/`PLX`/`PLY` de 16 bits: el ciclo interno que el push y el pull
+      necesitan no sale gratis del acceso extra a la pila, que es lo que dice la
+      hoja del 65816 con su «add 1 cycle if m=0». Con el ciclo puesto la subida
+      empieza en el frame 105 contra 106 de snes9x (antes 91) y, de 0 a 400
+      frames, Feda pasa de 297 a 325 frames idénticos a píxel (74.2% a 81.2%,
+      error medio 0.97 a 0.24, peor frame 5.67 a 2.14), con los 200 primeros
+      exactos. El instrumento queda en `tools/mktiming.py`: una LoROM por prueba
+      que cuenta iteraciones en WRAM, con el par `PHX`/`PLX` de 16 bits medido a
+      8.67 ciclos aquí y 8.92 en snes9x.
+- [x] **Cerrado (0.6.64).** La otra mitad del adelanto era la velocidad de la
+      ROM. El bit FastROM de la cabecera sólo dice que la ROM *puede* ir a 6
+      puntos por acceso; la consola arranca lenta y es `$420D` (MEMSEL) lo que
+      conmuta los bancos `$80-$FF`. Tratar ese bit como la velocidad dejaba el
+      borrado de WRAM del arranque un 25% rápido, cuatro frames por delante.
+- [ ] **Abierto (0.6.64).** Queda una diferencia de fase de uno a dos frames en
+      los frames 271-299 y 400-449, donde el mejor emparejamiento es el frame
+      vecino (error 2.14 en el peor, 0.26 de media en 600 frames). Son fases
+      que vuelven a depender del tiempo del SPC; la siguiente pista es comparar
+      el PC del SPC700 en ambos núcleos, no sólo el del S-CPU.
 
 ## 0.7.0 "Input and timing"
 

@@ -670,6 +670,53 @@ void TestStackRelativeIndirectIndexed() {
     CHECK_EQ(h.bus.Wram()[0x2111], 0x12);
 }
 
+// A 16-bit push or pull pays the internal cycle the transfer needs on top of
+// the extra stack access, so PHA/PHX are 3 cycles with an 8-bit register and 5
+// with a 16-bit one, PLA/PLX 4 and 6 (65816 datasheet, "add 1 cycle if m=0").
+// Feda's boot delay loop is six PHX/PLX pairs of 16 bits, which is where a
+// missing cycle here showed up as the intro running fifteen frames ahead.
+void TestPushPullWidthCycles() {
+    Fixture pha8;
+    pha8.Load({0x48});
+    pha8.cpu.P |= Cpu65816::FlagM;
+    CHECK_EQ(pha8.StepClean(), 3);
+
+    Fixture pha16;
+    pha16.Load({0x48});
+    pha16.cpu.P &= uint8_t(~Cpu65816::FlagM);
+    CHECK_EQ(pha16.StepClean(), 5);
+
+    Fixture phx8;
+    phx8.Load({0xDA});
+    phx8.cpu.P |= Cpu65816::FlagX;
+    CHECK_EQ(phx8.StepClean(), 3);
+
+    Fixture phx16;
+    phx16.Load({0xDA});
+    phx16.cpu.P &= uint8_t(~Cpu65816::FlagX);
+    CHECK_EQ(phx16.StepClean(), 5);
+
+    Fixture pla8;
+    pla8.Load({0x68});
+    pla8.cpu.P |= Cpu65816::FlagM;
+    CHECK_EQ(pla8.StepClean(), 4);
+
+    Fixture pla16;
+    pla16.Load({0x68});
+    pla16.cpu.P &= uint8_t(~Cpu65816::FlagM);
+    CHECK_EQ(pla16.StepClean(), 6);
+
+    Fixture plx8;
+    plx8.Load({0xFA});
+    plx8.cpu.P |= Cpu65816::FlagX;
+    CHECK_EQ(plx8.StepClean(), 4);
+
+    Fixture plx16;
+    plx16.Load({0xFA});
+    plx16.cpu.P &= uint8_t(~Cpu65816::FlagX);
+    CHECK_EQ(plx16.StepClean(), 6);
+}
+
 }  // namespace
 
 int main() {
@@ -680,6 +727,7 @@ int main() {
     TestDirectPageIndexedUsesWideIndex();
     TestAbsoluteUsesDataBank();
     TestIndexedReadPageCrossCycles();
+    TestPushPullWidthCycles();
     TestAdcSubFlags();
     TestLogicAndCompare();
     TestEightBitCompareUsesLowByte();

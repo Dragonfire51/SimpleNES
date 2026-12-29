@@ -11,13 +11,16 @@ cd "$(dirname "$0")/.."
 ROM="$1"
 TAG="${2:-cmp}"
 FRAMES="${3:-3600}"
-CORE="${4:-/tmp/snes9x/libretro/snes9x_libretro.so}"
+CORE="${4:-${SNES9X_CORE:-/tmp/snes9x/libretro/snes9x_libretro.so}}"
 
-[ -x /tmp/record ] || g++ -std=c++17 -O2 -I src tools/record.cpp -o /tmp/record
-[ -x /tmp/refrec ] || g++ -std=c++17 -O2 tools/refrec.cpp -o /tmp/refrec -ldl
+# Binaries live outside the tree so a wiped /tmp costs only the recordings.
+BIN="${REFBIN:-/tmp}"
+mkdir -p "$BIN"
+[ -x "$BIN/record" ] || g++ -std=c++17 -O2 -I src tools/record.cpp -o "$BIN/record"
+[ -x "$BIN/refrec" ] || g++ -std=c++17 -O2 tools/refrec.cpp -o "$BIN/refrec" -ldl
 
 mkdir -p "/tmp/${TAG}_our" "/tmp/${TAG}_ref"
 rm -f "/tmp/${TAG}_our"/* "/tmp/${TAG}_ref"/*
-FRAMES_FROM=0 FRAMES_TO="$FRAMES" /tmp/record "$ROM" "/tmp/${TAG}_our" "$FRAMES"
-FRAMES_FROM=0 FRAMES_TO="$FRAMES" /tmp/refrec "$CORE" "$ROM" "/tmp/${TAG}_ref" "$FRAMES"
+FRAMES_FROM=0 FRAMES_TO="$FRAMES" "$BIN/record" "$ROM" "/tmp/${TAG}_our" "$FRAMES"
+FRAMES_FROM=0 FRAMES_TO="$FRAMES" "$BIN/refrec" "$CORE" "$ROM" "/tmp/${TAG}_ref" "$FRAMES"
 python3 tools/refcmp.py "/tmp/${TAG}_our" "/tmp/${TAG}_ref"

@@ -444,22 +444,28 @@ public:
                 PC = Read16(bus, vector);
                 break;
             }
-            case Op::PHA: PushW(bus, A, wideA); break;
-            case Op::PHX: PushW(bus, X, wideXY); break;
-            case Op::PHY: PushW(bus, Y, wideXY); break;
+            // A 16-bit register costs one more cycle on top of the extra stack
+            // access ("add one cycle if m=0" in the 65816 datasheet): the
+            // internal cycle the push or pull needs is not free.
+            case Op::PHA: PushW(bus, A, wideA); cycles += wideA; break;
+            case Op::PHX: PushW(bus, X, wideXY); cycles += wideXY; break;
+            case Op::PHY: PushW(bus, Y, wideXY); cycles += wideXY; break;
             case Op::PLA: {
                 const uint16_t value = PullW(bus, wideA);
                 A = wideA ? value : KeepB(value);
                 SetNZ(A, wideA);
+                cycles += wideA;
                 break;
             }
             case Op::PLX:
                 X = PullW(bus, wideXY);
                 SetNZ(X, wideXY);
+                cycles += wideXY;
                 break;
             case Op::PLY:
                 Y = PullW(bus, wideXY);
                 SetNZ(Y, wideXY);
+                cycles += wideXY;
                 break;
             case Op::PHP: Push8(bus, P); break;
             case Op::PLP:

@@ -8,7 +8,7 @@
 // FRAMES_FROM / FRAMES_TO limit frames565.raw, REG_FRAME dumps VRAM, CGRAM,
 // OAM, WRAM and FillRAM, RAW_FRAME dumps one raw buffer.
 //
-// The core has to export five debug hooks, which stock snes9x does not; append
+// The core has to export seven debug hooks, which stock snes9x does not; append
 // them to ppu.cpp and add their names to the global list in libretro/link.T:
 //
 //   extern "C" const unsigned char *snes_dbg_vram()    { return (const unsigned char *) Memory.VRAM; }
@@ -16,6 +16,11 @@
 //   extern "C" const unsigned char *snes_dbg_oam()     { return (const unsigned char *) PPU.OAMData; }
 //   extern "C" const unsigned char *snes_dbg_fillram() { return (const unsigned char *) Memory.FillRAM; }
 //   extern "C" const unsigned char *snes_dbg_wram()    { return (const unsigned char *) Memory.RAM; }
+//   extern "C" unsigned int snes_dbg_pc() { return Registers.PC.xPBPC; }
+//   extern "C" unsigned int snes_dbg_sp() { return Registers.S.W; }
+//
+// marks.txt holds one line per frame: frame, INIDISP, PB:PC and S. The PC is
+// what tells a boot-phase difference apart from a rendering one.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -56,6 +61,8 @@ const unsigned char* (*snes_dbg_cgram)() = nullptr;
 const unsigned char* (*snes_dbg_oam)() = nullptr;
 const unsigned char* (*snes_dbg_fillram)() = nullptr;
 const unsigned char* (*snes_dbg_wram)() = nullptr;
+unsigned int (*snes_dbg_pc)() = nullptr;
+unsigned int (*snes_dbg_sp)() = nullptr;
 
 uint16_t To565(uint32_t p) {
     unsigned r, g, b;
@@ -217,6 +224,8 @@ int main(int argc, char** argv) {
     snes_dbg_oam = reinterpret_cast<const unsigned char* (*)()>(dlsym(handle, "snes_dbg_oam"));
     snes_dbg_fillram = reinterpret_cast<const unsigned char* (*)()>(dlsym(handle, "snes_dbg_fillram"));
     snes_dbg_wram = reinterpret_cast<const unsigned char* (*)()>(dlsym(handle, "snes_dbg_wram"));
+    snes_dbg_pc = reinterpret_cast<unsigned int (*)()>(dlsym(handle, "snes_dbg_pc"));
+    snes_dbg_sp = reinterpret_cast<unsigned int (*)()>(dlsym(handle, "snes_dbg_sp"));
 
     auto setEnvironment = reinterpret_cast<void (*)(EnvFn)>(dlsym(handle, "retro_set_environment"));
     auto setVideo = reinterpret_cast<void (*)(VideoFn)>(dlsym(handle, "retro_set_video_refresh"));
@@ -268,7 +277,8 @@ int main(int argc, char** argv) {
             if (frame >= press.first && frame < press.first + gHold) gButtons |= uint16_t(press.second);
         run();
         const unsigned char* fill = snes_dbg_fillram ? snes_dbg_fillram() : nullptr;
-        std::fprintf(gMarks, "%d %02X\n", frame, fill ? fill[0x2100] : 0);
+        std::fprintf(gMarks, "%d %02X %06X %04X\n", frame, fill ? fill[0x2100] : 0,
+                     snes_dbg_pc ? snes_dbg_pc() : 0, snes_dbg_sp ? snes_dbg_sp() : 0);
     }
     std::fclose(gFrames);
     std::fclose(gHalf);

@@ -35,6 +35,7 @@ public:
         m_romBytes = rom ? romBytes : 0;
         m_sram = sram;
         m_slowRom = slowRom;
+        m_memSel = false;
         m_sramDirty = false;
         m_mapping = Mapping::HiRom;
         if (mapping.find("LoROM") != std::string::npos) m_mapping = Mapping::LoRom;
@@ -54,13 +55,18 @@ public:
 
     // Master-clock dots charged per 8-bit bus access, following bsnes' CPU::read
     // timing (byte for byte the same tree snes9x uses in memory_speed()):
-    // ROM/SRAM windows are slow (8) unless the cart sets the FastROM bit, WRAM
-    // and its low mirrors are always 8, the PPU/APU ports and the internal CPU
+    // ROM/SRAM windows are slow (8) until the game writes $420D bit 0, WRAM and
+    // its low mirrors are always 8, the PPU/APU ports and the internal CPU
     // registers are 6, and the joypad ports $4016/$4017 cost 12.
+    //
+    // The cartridge header's FastROM bit only says the ROM can run at 6 dots;
+    // the hardware powers up slow and MEMSEL is what switches banks $80-$FF
+    // over. Treating the header bit as the speed made this core 25% fast on
+    // Feda's WRAM clear, which finished four frames ahead of snes9x.
     int AccessDots(uint32_t address) const {
         address &= 0xFFFFFF;
         if (address & 0x408000) {
-            if ((address & 0x800000) && !m_slowRom) return 6;
+            if ((address & 0x800000) && m_memSel && !m_slowRom) return 6;
             return 8;
         }
         if ((address + 0x6000) & 0x4000) return 8;
@@ -116,6 +122,7 @@ public:
         m_vCounter = 0;
         m_nmiLatch = false;
         m_sa1Irq = false;
+        m_memSel = false;
         m_waitDots = 0;
         m_mulCtr = 0;
         m_divCtr = 0;
@@ -337,6 +344,7 @@ private:
     size_t m_sramMask = 0;
     Mapping m_mapping = Mapping::LoRom;
     bool m_slowRom = false;
+    bool m_memSel = false;
     // Slow-access wait states owed to the S-CPU, in master-clock dots. int, not
     // uint8_t, because a single $420B transfer can block the CPU for 64 KiB.
     // Multiply/divide ALU, measured in master dots like the rest of the bus.
@@ -544,7 +552,9 @@ private:
             m_wramPort &= (kWramBytes - 1);
             return;
         }
-        if (io == 0x4202) {
+        if (io == 0x420D) {  // MEMSEL: bit 0 moves banks $80-$FF to 6 dots
+            m_memSel = (value & 0x01) != 0;
+        } else if (io == 0x4202) {
             m_mulA = value;
         } else if (io == 0x4203) {
             // The product is shifted into RDMPY over eight cycles, and RDDIV

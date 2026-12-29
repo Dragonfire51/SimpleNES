@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Build LoROMs whose loop counts iterations into WRAM, so two cores can be
+compared on the same frame: the bigger counter ran faster.
+
+    tools/mktiming.py <outdir>
+
+Each image runs `<body>` / `INC $10` / `BRA`, with the index and accumulator
+widths set by the test, so the counter is the only thing the images share and a
+difference in the ratio points at the body. Run both sides for the same frames
+and read the counter out of WRAM:
+
+    RAM_DUMP_FRAME=4 FRAMES_TO=5 tools/record  rom.sfc out 5
+    REG_FRAME=4      FRAMES_TO=5 tools/refrec  core rom.sfc out 5
+
+`INC $10` is a direct-page write and this core charges it two master clocks more
+than the datasheet (see ROADMAP), so compare a body against `nop` inside the
+same core rather than across cores: the ratio of ratios is the body's cost.
+tools/mkcpu.py measures the same thing against the datasheet with the op trace.
+"""
+import os
+import struct
+import sys
+
+# name: (index 16-bit?, accumulator 16-bit?, body)
+TESTS = {
+    "nop":    (True,  True,  bytes([0xEA])),
+    "phx8":   (False, True,  bytes([0xDA, 0xFA])),                # PHX; PLX
+    "phx16":  (True,  True,  bytes([0xDA, 0xFA])),                # PHX; PLX
+    "pha8":   (True,  False, bytes([0x48, 0x68])),                # PHA; PLA
+    "pha16":  (True,  True,  bytes([0x48, 0x68])),                # PHA; PLA
+    "php":    (True,  True,  bytes([0x08, 0x28])),                # PHP; PLP
+    "wram":   (True,  True,  bytes([0x8F, 0x00, 0x10, 0x7E])),    # STA $7E1000
+    "ppu":    (True,  True,  bytes([0x8D, 0x18, 0x21])),          # STA $2118
+    "rom":    (True,  True,  bytes([0xAD, 0x00, 0x90])),          # LDA $9000
+}
+
+
+def build(index16, acc16, body):
+    rom = bytearray(0xEA for _ in range(0x8000))
+    code = bytearray()
+    code += bytes([0x18, 0xFB])                          # CLC; XCE
+    code += bytes([0xE2, 0x30])                          # SEP #$30
+    code += bytes([0xA9, 0x80, 0x8D, 0x00, 0x21])        # LDA #$80; STA $2100
+    code += bytes([0xA2, 0xFF, 0x9A])                    # LDX #$FF; TXS
+    code += bytes([0xA9, 0x00, 0x85, 0x10, 0x85, 0x11])  # zero the counter
+    if index16:
+        code += bytes([0xC2, 0x10])                      # REP #$10
+    if acc16:
+        code += bytes([0xC2, 0x20])                      # REP #$20
+    loop_at = 0x8000 + len(code)
+    code += body
+    code += bytes([0xE6, 0x10])                          # INC $10
+    here = 0x8000 + len(code)
+    code += bytes([0x80, (loop_at - (here + 2)) & 0xFF])  # BRA loop
+    rom[0:len(code)] = code
+    rom[0x7FC0:0x7FC0 + 21] = b"TIMING PROBE ROM     "
+    rom[0x7FD5] = 0x30                                   # LoROM, fast capable
+    rom[0x7FD7] = 0x05                                   # 32 KiB
+    rom[0x7FDA] = 0x33
+    for off in (0x7FE4, 0x7FE6, 0x7FE8, 0x7FEA, 0x7FEE, 0x7FF4, 0x7FF6, 0x7FF8, 0x7FFA, 0x7FFC, 0x7FFE):
+        struct.pack_into("<H", rom, off, 0x8000)
+    return bytes(rom)
+
+
+out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/timing"
+os.makedirs(out, exist_ok=True)
+for name, (index16, acc16, body) in TESTS.items():
+    open(os.path.join(out, name + ".sfc"), "wb").write(build(index16, acc16, body))
+print("wrote", len(TESTS), "roms to", out)
