@@ -99,8 +99,10 @@ int main(int argc, char** argv) {
     FILE* marks = std::fopen((dir + "/audio_marks.txt").c_str(), "w");
     FILE* half = std::fopen((dir + "/half.raw").c_str(), "wb");
     FILE* frames565 = std::fopen((dir + "/frames565.raw").c_str(), "wb");
+    FILE* oamDump = std::fopen((dir + "/oam.bin").c_str(), "wb");
+    FILE* cgramDump = std::fopen((dir + "/cgram.bin").c_str(), "wb");
     FILE* state = std::fopen((dir + "/state.txt").c_str(), "w");
-    if (!audio || !marks || !half || !state || !frames565) {
+    if (!audio || !marks || !half || !state || !frames565 || !oamDump) {
         std::printf("cannot write to %s\n", dir.c_str());
         return 4;
     }
@@ -108,6 +110,10 @@ int main(int argc, char** argv) {
     const auto script = ParseScript();
     const char* holdText = std::getenv("INPUT_HOLD");
     const int hold = holdText ? std::atoi(holdText) : 2;
+    const char* fromText = std::getenv("FRAMES_FROM");
+    const char* toText = std::getenv("FRAMES_TO");
+    const int framesFrom = fromText ? std::atoi(fromText) : 0;
+    const int framesTo = toText ? std::atoi(toText) : 1 << 30;
     std::vector<int16_t> pcm;
     std::vector<uint8_t> row(128 * 3);
     std::vector<uint16_t> row565(256);
@@ -154,7 +160,14 @@ int main(int argc, char** argv) {
         }
         const uint32_t* fb = core.GetFramebuffer();
         WriteHalfRes(fb, half, row);
-        WriteFrames565(fb, frames565, row565);
+        // OAM plus the four registers the sprite path depends on, one record
+        // per frame, so a recording can be audited sprite by sprite.
+        const Ppu& ppu = core.GetPpu();
+        std::fwrite(ppu.Oam(), 1, 0x220, oamDump);
+        const uint8_t spriteRegs[4] = {ppu.Reg(0x01), ppu.Reg(0x05), ppu.Reg(0x2C), ppu.Reg(0x03)};
+        std::fwrite(spriteRegs, 1, 4, oamDump);
+        std::fwrite(ppu.CgramData(), 1, 0x200, cgramDump);
+        if (frame >= framesFrom && frame < framesTo) WriteFrames565(fb, frames565, row565);
         if (frame >= fullFrom && frame <= fullTo) {
             char name[512];
             std::snprintf(name, sizeof(name), "%s/full/f_%04d.ppm", dir.c_str(), frame);
@@ -165,6 +178,8 @@ int main(int argc, char** argv) {
     std::fclose(marks);
     std::fclose(half);
     std::fclose(frames565);
+    std::fclose(oamDump);
+    std::fclose(cgramDump);
     std::fclose(state);
     std::printf("frames=%d samples=%llu (%.3f/frame)\n", frames, (unsigned long long)samples,
                 double(samples) / frames);

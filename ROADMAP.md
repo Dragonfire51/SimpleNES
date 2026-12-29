@@ -387,6 +387,26 @@ registros y los accesos a `$7E/$7F` y `$4212` de 0.6.19 eran incorrectos. Se
 mantiene el registro CIWP (`$222A`) y su prueba de regresión. Super Mario RPG
 sigue detenido en el handshake de `$3002`.
 
+### Feda: el fondo se pinta opaco donde la referencia deja ver el color de fondo
+
+- [ ] **Abierto (0.6.62).** En la pantalla de texto de la intro, este core y
+      snes9x tienen VRAM (64 KiB) y CGRAM (512 B) idénticas byte a byte y los
+      mismos registros (INIDISP `$0F`, TM `$01`, CGWSEL `$30`, CGADSUB `$00`,
+      COLDATA `$E0`, BGMODE `$01`), pero la imagen no coincide: snes9x deja
+      28.672 píxeles en CGRAM[0] (negro, el fondo) donde este core pinta
+      CGRAM[1] (24,56,24), y los colores de los glifos (índices 3, 4, 5, 12 y
+      14) coinciden en valor y en número. Es decir, el índice 0 del tile se
+      está dibujando opaco en vez de transparente. Siguiente paso: volcar la
+      imagen de índices (antes de la paleta) en ambos lados y compararla, para
+      separar el decodificado del tile del mapeo a color.
+- [x] **Arnés (0.6.62).** `tools/record.cpp` escribe `oam.bin` (tabla de 544 B
+      más `$2101`, `$2105`, `$212C` y `$2103`) y `cgram.bin` por frame, y el
+      lado snes9x lo mismo por sus ganchos. Dos trampas corregidas: el
+      grabador de referencia reducía a media resolución tomando un píxel de
+      cada dos en vez de promediar 2x2 como `WriteHalfRes`, y sin
+      `retro_set_environment` antes de `retro_init` el core de referencia
+      revienta dentro de `retro_load_game`.
+
 ## 0.7.0 "Input and timing"
 
 **Hecho parcial en 0.5.6.** The Emulation menu pauses, advances one frame and
