@@ -153,6 +153,7 @@ void TestDirectPageIndexedUsesWideIndex() {
             0xB5, 0xF0});           // LDA $F0,X
     f.cpu.D = 0x1000;
     f.bus.Wram()[0x11F0] = 0x42;
+    f.bus.Wram()[0x11F1] = 0x00;
     f.bus.Wram()[0x10F0] = 0x99;
     f.Run(5);
     CHECK_EQ(f.cpu.A, 0x42);
@@ -527,9 +528,10 @@ void TestBusMapping() {
     lo.Write(0x001000, 0x5A);
     CHECK_EQ(lo.Peek(0x001000), 0x5A);
     CHECK_EQ(lo.Peek(0x7E1000), 0x5A);
+    lo.Write(0x7E4000, 0x33);
     lo.Write(0x7F4000, 0x77);
     CHECK_EQ(lo.Peek(0x7F4000), 0x77);
-    CHECK_EQ(lo.Peek(0x7E4000), 0x00);
+    CHECK_EQ(lo.Peek(0x7E4000), 0x33);
 
     lo.Write(0x700000, 0x12);
     CHECK_EQ(lo.Peek(0x700000), 0x12);

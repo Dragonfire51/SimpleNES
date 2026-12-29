@@ -21,6 +21,13 @@
 //
 // marks.txt holds one line per frame: frame, INIDISP, PB:PC and S. The PC is
 // what tells a boot-phase difference apart from a rendering one.
+//
+// snes9x misdetects some carts: Doraemon scores as HiROM because its header
+// carries an $E5 region byte and a $00 map mode, and the core then deinterleaves
+// the image, so every read in banks $C1-$CF comes from another ROM offset and
+// the recording is of a game this core is not running. Set FORCE_LOROM=1 in the
+// environment and patch retro_load_game to honour it (Settings.ForceLoROM before
+// Memory.LoadROM) when the cart is a LoROM and the reference comes out wrong.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>

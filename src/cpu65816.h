@@ -620,7 +620,9 @@ public:
         m_cycles += uint64_t(cycles);
         // Debug stream: bank:pc opcode cycles, one line per retired instruction.
         if (bus.g_opTrace)
-            std::fprintf(bus.g_opTrace, "%02X:%04X %02X %d\n", PB, tracePc, opcode, cycles);
+            std::fprintf(bus.g_opTrace,
+                         "%02X:%04X %02X A=%04X X=%04X Y=%04X D=%04X P=%04X S=%04X\n", PB,
+                         tracePc, opcode, A, X, Y, D, P, S);
         return cycles;
     }
 

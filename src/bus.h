@@ -111,7 +111,10 @@ public:
     }
 
     void Reset() {
-        std::memset(m_wram, 0, sizeof(m_wram));
+        // Power-on WRAM content is undefined on real hardware; snes9x fills it
+        // with $55 and carts such as Doraemon read it before writing, so keep
+        // the same fill to stay frame-identical with the reference.
+        std::memset(m_wram, 0x55, sizeof(m_wram));
         std::memset(m_io, 0, sizeof(m_io));
         m_openBus = 0;
         m_ioWrites = 0;

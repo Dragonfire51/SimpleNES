@@ -480,15 +480,28 @@ sigue detenido en el handshake de `$3002`.
       100) y `TestJumpIndirectBankZero` fija el caso que fallaba: un
       `JMP ($0020)` con `PB = $80` y el puntero en WRAM del banco cero, que con
       el código viejo dejaba `PC` en `$EAEA`.
-- [ ] **Abierto (0.6.69).** El fade-in de Doraemon levanta una pantalla vacía.
-      El descompresor de ficheros de `$C0:8B74` sale en la primera vuelta: la
-      cabecera que lee en `$C6:6491` le da un contador de `$955EBFC7` bytes y el
-      `BPL` de `$C0:8C17` ve el bit 15, así que no escribe ni un byte, y las
-      tablas de decodificación que consulta en `$7E:2000-$3FFF` no se construyen
-      nunca (el contador de escrituras en esa zona da cero en los primeros 12
-      frames, donde snes9x tiene 4096 bytes por bloque). La DMA de `$C0:2600`
-      copia entonces 8 KiB de ceros a VRAM. La pista siguiente es localizar qué
-      rutina construye esas tablas en snes9x y por qué aquí no se llega a ella.
+- [x] **Cerrado (0.6.70).** El fade-in levanta la pantalla del juego. La causa
+      no era el descompresor sino el contenido de la WRAM al encender: el juego
+      lee WRAM sin escribir antes (`$C0:8152` busca su firma de arranque en frío
+      `"SAS"` en `$00:0428`) y la ruta de carga hace DMA a VRAM de los 8 KiB de
+      `$7E:8000` que ninguna rutina ha llenado todavía, así que con la WRAM a
+      cero los tiles eran ceros, todo salía transparente y el fade-in subía a
+      blanco liso donde la referencia dibuja su anillo. `S9xReset` de snes9x
+      hace `memset(Memory.RAM, 0x55, ...)` (cpu.cpp:101) y deja la VRAM a cero:
+      `Bus::Reset` llena ahora la WRAM con `$55`. Doraemon pasa de 11 a 150
+      frames exactos de 150 (media 23.78 -> 0.00) y los otros diez juegos de la
+      comparación no se mueven ni un frame.
+- [x] **Cerrado (0.6.70).** La referencia de este cartucho estaba mal grabada.
+      snes9x puntúa la ROM como HiROM (su cabecera lleva `$E5` de región y `$00`
+      de map mode, así que `ScoreLoROM` pierde) y además desentrelaza la imagen,
+      con lo que toda lectura de los bancos `$C1-$CF` sale de otro offset. Hay
+      que grabar la referencia con `Settings.ForceLoROM` puesto antes de
+      `retro_load_game` (`FORCE_LOROM=1`, documentado en `tools/refrec.cpp`).
+      Con eso, los dos núcleos coinciden instrucción a instrucción: en 45 frames
+      sólo difiere el bucle de espera de `$C0:826B` (7.143 vueltas más aquí) y
+      que el cargador de paleta entra un frame antes. La teoría del descompresor
+      de 0.6.69 queda descartada: `$C0:8B74` corre igual en ambos y el
+      `$955EBFC7` de `$C6:6491` es el recuento de bytes del propio fichero.
 
 ## 0.7.0 "Input and timing"
 
