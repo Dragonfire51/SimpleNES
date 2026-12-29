@@ -174,17 +174,22 @@ Still missing: audio-clock pacing.
       `0x3188`). 150 frames of six games: Aerobiz 95 -> 106 pixel exact frames,
       mean 11.24 -> 1.37, worst 54.70 -> 8.79; the other five unchanged.
       `TestSubscreenMathUsesSubscreenPixel` pins it.
-- [ ] Aerobiz's faded frames are still one step of the 5-bit ramp off. This
-      core sums in 8 bits and applies INIDISP afterwards; snes9x scales the
-      palette through `mul_brightness` first and sums in 5 bits, so the two
-      round differently (`0x31A9` against `0x3188`). Matching it means moving
-      the brightness into the palette lookup, which touches every pixel.
-- [ ] The fade itself starts one frame early: the frame loop renders the
-      visible lines after the NMI of the same frame, so a write made in the
-      handler shows up in that frame instead of the next one. Aerobiz frame 95
-      is black in the reference and already lit here. Reordering the loop
-      (visible lines, then vblank) would fix it and would shift every existing
-      recording by one frame.
+- [x] INIDISP dims the palette, not the finished pixel (`0.6.67`): snes9x
+      scales each 5-bit channel through its `mul_brightness` table when it
+      builds the colour and sums those values, this core summed at full
+      brightness and scaled afterwards, so dimmed frames rounded elsewhere.
+      4 Nin Shogi 122 -> 150 exact frames (mean 0.13 -> 0.00), Aerobiz
+      106 -> 120, six game average 2.08 -> 2.05.
+- [ ] Aerobiz's fade steps land two frames early: each of its 30 remaining
+      frames is pixel-identical to a reference frame two later, so the values
+      are right and only the phase is off. Famista's scrolling field goes the
+      other way, one frame late, so this is per game and not a recorder
+      offset.
+- [ ] The frame loop was measured on that and left alone: rendering the
+      visible lines before vblank (so an NMI handler sets up the next frame,
+      as on the console) makes Shogi lose 15 exact frames and Aerobiz 15 more,
+      because the recording shifts a frame and the games drop lag frames. The
+      vblank-first order stays.
 - [ ] `mkspr.py` variant `bg3prio` (mode 1 with BG3 in high priority) still
       disagrees with snes9x, but the ROM itself uses a 2bpp BG3 palette the
       reference and we resolve differently; fix the ROM's palette setup before

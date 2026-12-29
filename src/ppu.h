@@ -6,6 +6,46 @@
 
 #include "serialize.h"
 
+// INIDISP ($2100) dims each 5-bit channel through this ramp. It is not a
+// multiply: snes9x's mul_brightness table (its IPPU.XB) is the measured curve,
+// and applying it when the colour is built -- rather than scaling the finished
+// pixel -- is what keeps colour math on dimmed frames rounding like the
+// reference. Row 15 is the identity.
+inline constexpr uint8_t kBrightnessRamp[16][32] = {
+        {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+         0, 0, 0, 0},  //  0
+        {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2,
+         2, 2, 2, 2},  //  1
+        {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4,
+         4, 4, 4, 4},  //  2
+        {0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+         6, 6, 6, 6},  //  3
+        {0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7,
+         7, 8, 8, 8},  //  4
+        {0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9,
+         9, 10, 10, 10},  //  5
+        {0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4, 5, 5, 6, 6, 6, 7, 7, 8, 8, 8, 9, 9, 10, 10, 10,
+         11, 11, 12, 12, 12},  //  6
+        {0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12,
+         12, 13, 13, 14, 14, 14},  //  7
+        {0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+         13, 14, 14, 15, 15, 16, 17},  //  8
+        {0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 7, 7, 8, 8, 9, 10, 10, 11, 11, 12, 13, 13, 14, 14,
+         15, 16, 16, 17, 17, 18, 19},  //  9
+        {0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7, 8, 9, 9, 10, 11, 11, 12, 13, 13, 14, 15, 15,
+         16, 17, 17, 18, 19, 19, 20, 21},  // 10
+        {0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 10, 11, 12, 12, 13, 14, 15, 15, 16, 17,
+         18, 18, 19, 20, 21, 21, 22, 23},  // 11
+        {0, 1, 2, 2, 3, 4, 5, 6, 6, 7, 8, 9, 10, 10, 11, 12, 13, 14, 14, 15, 16, 17, 18, 18,
+         19, 20, 21, 22, 22, 23, 24, 25},  // 12
+        {0, 1, 2, 3, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 12, 13, 14, 15, 16, 16, 17, 18, 19,
+         20, 21, 22, 23, 23, 24, 25, 26, 27},  // 13
+        {0, 1, 2, 3, 4, 5, 6, 7, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+         21, 22, 23, 24, 25, 26, 27, 28, 29},  // 14
+        {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+         23, 24, 25, 26, 27, 28, 29, 30, 31},  // 15
+};
+
 // S-PPU: registers, VRAM/CGRAM/OAM and a scanline renderer. First slice of
 // 0.4.0: BG modes 0 and 1 with 4bpp/2bpp tiles, backdrop colour, forced blank.
 // Sprites, modes 2-7 and windows come next. No Windows headers: testable.
@@ -402,18 +442,30 @@ public:
     }
 
     uint32_t ColorFromBgr(uint16_t bgr) const {
-        // 5 bits per channel expand to 8 with (v << 3) | (v >> 2), like the DAC.
-        const uint32_t r5 = bgr & 0x1F, g5 = (bgr >> 5) & 0x1F, b5 = (bgr >> 10) & 0x1F;
-        const uint32_t r = (r5 << 3) | (r5 >> 2);
-        const uint32_t g = (g5 << 3) | (g5 >> 2);
-        const uint32_t b = (b5 << 3) | (b5 >> 2);
+        const uint8_t* ramp = kBrightnessRamp[Brightness()];
+        const uint32_t r = Expand(ramp[bgr & 0x1F]);
+        const uint32_t g = Expand(ramp[(bgr >> 5) & 0x1F]);
+        const uint32_t b = Expand(ramp[(bgr >> 10) & 0x1F]);
         return (r << 16) | (g << 8) | b;
     }
 
+    // 5 bits per channel expand to 8 with (v << 3) | (v >> 2), like the DAC.
+    static uint32_t Expand(uint32_t v5) { return (v5 << 3) | (v5 >> 2); }
+
+    // Colour as the DAC shows it, i.e. after the INIDISP ramp.
     uint32_t Color(int index) const {
         const uint16_t bgr = uint16_t(cgram[(index << 1) & 0x1FF] |
                                       (uint16_t(cgram[((index << 1) | 1) & 0x1FF]) << 8));
         return ColorFromBgr(bgr);
+    }
+
+    // The same word without the ramp: what CGRAM holds, which is what the
+    // tests about the 5-bit packing and about CGDATA transfers want.
+    uint32_t CgramColor(int index) const {
+        const uint16_t bgr = uint16_t(cgram[(index << 1) & 0x1FF] |
+                                      (uint16_t(cgram[((index << 1) | 1) & 0x1FF]) << 8));
+        const uint32_t r = Expand(bgr & 0x1F), g = Expand((bgr >> 5) & 0x1F), b = Expand((bgr >> 10) & 0x1F);
+        return (r << 16) | (g << 8) | b;
     }
 
     // $2130 bit 0: modes 3/4/7 take the low bit of each channel from the
@@ -436,17 +488,6 @@ public:
     void Render(uint32_t* out) {
         for (int y = 0; y < RenderHeight(); ++y) RenderLine(out, y);
         ++frames;
-    }
-
-    // $2100 low nibble dims the final DAC output; bit 7 blanks the screen
-    // entirely (the backdrop is not shown while forced blank is active).
-    uint32_t ApplyBrightness(uint32_t color) const {
-        const int level = Brightness();
-        if (level == 15) return color;
-        const uint32_t r = ((color >> 16) & 0xFF) * level / 15;
-        const uint32_t g = ((color >> 8) & 0xFF) * level / 15;
-        const uint32_t b = (color & 0xFF) * level / 15;
-        return (r << 16) | (g << 8) | b;
     }
 
     // One scanline with the registers as they stand now. The frame loop calls
@@ -530,7 +571,6 @@ public:
             }
         }
         RenderSubscreen(out, y, backdrop, mode);
-        for (int x = 0; x < kWidth; ++x) out[y * kWidth + x] = ApplyBrightness(out[y * kWidth + x]);
     }
 
     // Tilemap entry for a screen position, honouring the 32x32/64x32 layout bits.
@@ -722,9 +762,10 @@ private:
     }
 
     uint32_t FixedColor() const {
-        const uint32_t r = (fixedColor[0] << 3) | (fixedColor[0] >> 2);
-        const uint32_t g = (fixedColor[1] << 3) | (fixedColor[1] >> 2);
-        const uint32_t b = (fixedColor[2] << 3) | (fixedColor[2] >> 2);
+        const uint8_t* ramp = kBrightnessRamp[Brightness()];
+        const uint32_t r = Expand(ramp[fixedColor[0]]);
+        const uint32_t g = Expand(ramp[fixedColor[1]]);
+        const uint32_t b = Expand(ramp[fixedColor[2]]);
         return (r << 16) | (g << 8) | b;
     }
 

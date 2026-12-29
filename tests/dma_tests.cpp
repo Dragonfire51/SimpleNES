@@ -93,7 +93,7 @@ void TestCgramUpload() {
     bus.Write(0x4306, 0x00);
     bus.Write(0x420B, 0x01);
     core.RunDma();
-    CHECK_EQ(core.GetPpu().Color(1), 0xFF0000u);
+    CHECK_EQ(core.GetPpu().CgramColor(1), 0xFF0000u);
 }
 void TestPairMode() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
@@ -498,7 +498,7 @@ void TestMachineReset() {
     core.ResetMachine();
     CHECK_EQ(core.GetFrameCounter(), 0);
     CHECK_EQ(core.GetPpu().BgMode(), 0);
-    CHECK_EQ(core.GetPpu().Color(1), 0);
+    CHECK_EQ(core.GetPpu().CgramColor(1), 0);
     CHECK_EQ(bus.IoByte(0x4200), 0);
     CHECK_EQ(core.HasCartridge(), 1);
     CHECK_EQ(sram[0], 0x5A);

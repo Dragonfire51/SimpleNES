@@ -33,9 +33,9 @@ void TestCgramColor() {
     Ppu ppu;
     ppu.Reset();
     SetColor(ppu, 1, 0x001F);  // pure red, 5 bits per channel
-    CHECK_EQ(ppu.Color(1), 0xFF0000u);
+    CHECK_EQ(ppu.CgramColor(1), 0xFF0000u);
     SetColor(ppu, 2, 0x7FFF);
-    CHECK_EQ(ppu.Color(2), 0xFFFFFFu);
+    CHECK_EQ(ppu.CgramColor(2), 0xFFFFFFu);
 }
 
 void TestVramAddressing() {
@@ -223,7 +223,8 @@ void TestBrightness() {
     SetColor(ppu, 0, 0x7FFF);
     ppu.Write(0x2100, 0x08);  // brightness 8/15
     const auto half = Frame(ppu);
-    CHECK_EQ(half[0], 0x888888u);
+    // Not 8/15 of 31: the ramp is snes9x's measured table, which puts 31 at 17.
+    CHECK_EQ(half[0], 0x8C8C8Cu);
     ppu.Write(0x2100, 0x00);  // brightness 0 -> black
     const auto black = Frame(ppu);
     CHECK_EQ(black[0], 0x000000u);
