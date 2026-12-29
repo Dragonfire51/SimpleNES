@@ -54,7 +54,8 @@ keeps each step verifiable.
 - [x] Mode 7 (affine transform) with the matrix registers.
 - [x] Sprites: 128 sprites, sizes, palettes, priority, per-line sprite limit.
 - [x] Windowing (window 1/2, logic masks) and colour math (add/subtract,
-      half, subscreen) including the fixed-colour operand.
+      half, subscreen) including both operands: the fixed colour of `$2132`,
+      and since `0.6.66` the subscreen pixel itself when `$2130` bit 1 is set.
 - [x] Interlace and pseudo-hires 512-dot modes; overscan (239-line) output.
 - [x] Latch behaviour: `$213F` field bit, `H/V` counters, NMI at VBlank.
 - [x] Sprites sit on the lines their OAM addresses name (`0.6.54`). The
@@ -165,6 +166,25 @@ Still missing: audio-clock pacing.
 - [x] Mode 1 priority chain measured, not guessed (`0.6.61`): the `bgprio` ROM
       in tools/mkspr.py puts OBJ 0-3 over BG1 strips of priority 0 and 1 and
       snes9x agrees with the table the renderer uses.
+- [x] Colour math with the subscreen as the operand (`0.6.66`): `$2130` bit 1
+      was ignored, so every opaque pixel was summed with the fixed colour and
+      halved instead of with the subscreen pixel. Found on Aerobiz, which dims
+      the map with a full screen sprite and `main + sub, halved`, and came out
+      at half brightness in all 54,354 pixels of the frame (`0x18C4` against
+      `0x3188`). 150 frames of six games: Aerobiz 95 -> 106 pixel exact frames,
+      mean 11.24 -> 1.37, worst 54.70 -> 8.79; the other five unchanged.
+      `TestSubscreenMathUsesSubscreenPixel` pins it.
+- [ ] Aerobiz's faded frames are still one step of the 5-bit ramp off. This
+      core sums in 8 bits and applies INIDISP afterwards; snes9x scales the
+      palette through `mul_brightness` first and sums in 5 bits, so the two
+      round differently (`0x31A9` against `0x3188`). Matching it means moving
+      the brightness into the palette lookup, which touches every pixel.
+- [ ] The fade itself starts one frame early: the frame loop renders the
+      visible lines after the NMI of the same frame, so a write made in the
+      handler shows up in that frame instead of the next one. Aerobiz frame 95
+      is black in the reference and already lit here. Reordering the loop
+      (visible lines, then vblank) would fix it and would shift every existing
+      recording by one frame.
 - [ ] `mkspr.py` variant `bg3prio` (mode 1 with BG3 in high priority) still
       disagrees with snes9x, but the ROM itself uses a 2bpp BG3 palette the
       reference and we resolve differently; fix the ROM's palette setup before

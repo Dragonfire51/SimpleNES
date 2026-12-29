@@ -539,6 +539,28 @@ void TestColorMathHalving() {
     CHECK_EQ(pixels[0], 0x7F7F7Fu);
 }
 
+// $2130 bit 1 makes the subscreen pixel the operand of the sum. A layer that
+// is opaque on both screens must therefore come back unchanged under
+// "add, halve", not halved: the two operands cancel.
+void TestSubscreenMathUsesSubscreenPixel() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 1, 0x7FFF);
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x01);            // BG1 on the main screen
+    ppu.Write(0x212D, 0x01);            // and on the sub screen
+    ppu.Write(0x2100, 0x0F);
+    for (int row = 0; row < 8; ++row) ppu.vram[row * 2] = 0xFF;
+    ppu.Write(0x2130, 0x02);            // CGWSEL: subscreen math
+    ppu.Write(0x2131, 0x40 | 0x01);     // CGADSUB: halve, BG1
+    ppu.Write(0x2107, 0x04);
+    ppu.vram[0x0400] = 0x00;
+    ppu.vram[0x0401] = 0x00;
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0xFFFFFFu);
+}
+
 void TestFixedColorHalveAddsBeforeHalving() {
     Ppu ppu;
     ppu.Reset();
@@ -683,6 +705,7 @@ int main() {
     TestSpriteNameGap();
     Test64x64Tilemap();
     TestColorMathHalving();
+    TestSubscreenMathUsesSubscreenPixel();
     TestFixedColorHalveAddsBeforeHalving();
     TestFixedColorAccumulates();
     TestWindowMask();

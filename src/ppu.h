@@ -45,6 +45,7 @@ public:
     uint16_t oamAddress = 0;  // 10-bit byte address; bit 9 selects the high table
     uint8_t oamLatch = 0;     // first byte of the low-table pair
     uint8_t fixedColor[3] = {};  // COLDATA red/green/blue, 5 bits each
+    int8_t mathLayer[kWidth] = {};  // layer that won each column of the line
     uint8_t latch = 0;          // $2139/$213A style low/high latch
     uint8_t m7Latch = 0;
     int beamH = 0;
@@ -460,14 +461,11 @@ public:
         }
         const uint32_t backdrop = Color(0);
         const bool backdropMath = (regs[0x31] & 0x20) != 0;
-        const bool subscreenMath = (regs[0x30] & 0x02) != 0;
         for (int x = 0; x < kWidth; ++x) {
             uint32_t color = backdrop;
-            if (backdropMath && ColorWindowAllows(x)) {
-                color = subscreenMath ? ApplySubMath(5, backdrop, FixedColor())
-                                      : ApplyMath(5, backdrop);
-            }
+            if (backdropMath && ColorWindowAllows(x)) color = ApplyMath(5, backdrop);
             out[y * kWidth + x] = color;
+            mathLayer[x] = -1;  // backdrop
         }
         bool opaque[kWidth] = {};
         const int mode = BgMode();
@@ -531,7 +529,7 @@ public:
                 if (spriteAtPriority) RenderSprites(out, y, opaque, p, spr);
             }
         }
-        RenderSubscreen(out, opaque, y, backdrop, mode);
+        RenderSubscreen(out, y, backdrop, mode);
         for (int x = 0; x < kWidth; ++x) out[y * kWidth + x] = ApplyBrightness(out[y * kWidth + x]);
     }
 
@@ -643,6 +641,7 @@ private:
                         }
                         if (color == 0) continue;
                         out[onlyY * kWidth + sx] = ApplyMath(-1, Color(palette + color));
+                        mathLayer[sx] = 4;
                         if (opaque) opaque[sx] = true;
                     }
                 }
@@ -682,6 +681,7 @@ private:
                             }
                             if (color == 0) continue;
                             out[sy * kWidth + sx] = ApplyMath(-1, Color(palette + color));
+                            mathLayer[sx] = 4;
                             if (opaque) opaque[sx] = true;
                         }
                     }
@@ -735,6 +735,9 @@ private:
         const uint8_t adsub = regs[0x31];
         const int bit = (layer < 0) ? 4 : layer;
         if (((adsub >> bit) & 1) == 0) return color;
+        // $2130 bit 1 makes the subscreen pixel the operand, so the sum needs
+        // that pixel: the line is finished in RenderSubscreen once it exists.
+        if ((regs[0x30] & 0x02) != 0) return color;
         const bool subtract = (adsub & 0x80) != 0;
         const bool halve = (adsub & 0x40) != 0;
         int r = int((color >> 16) & 0xFF);
@@ -792,8 +795,11 @@ private:
         return mode == 2 ? !allowed : allowed;
     }
 
-    void RenderSubscreen(uint32_t* out, const bool* opaque, int y, uint32_t backdrop, int mode) {
-        if ((regs[0x30] & 0x02) == 0 || (regs[0x31] & 0x20) == 0) return;
+    // $2130 bit 1 ("add subscreen") makes every math-enabled pixel a sum of
+    // the main pixel and the subscreen pixel at that column, backdrop
+    // included, so the line can only be finished once the sub screen exists.
+    void RenderSubscreen(uint32_t* out, int y, uint32_t backdrop, int mode) {
+        if ((regs[0x30] & 0x02) == 0) return;
         uint32_t sub[kWidth];
         for (int x = 0; x < kWidth; ++x) sub[x] = 0xFFFFFFFF;
         const uint8_t ts = regs[0x2D];
@@ -820,9 +826,10 @@ private:
             if (ts & 0x01) RenderBgLine(sub, 0, 4, y, nullptr, true);
         }
         for (int x = 0; x < kWidth; ++x) {
-            if (opaque[x] || !ColorWindowAllows(x)) continue;
+            if (!ColorWindowAllows(x)) continue;
+            const int layer = mathLayer[x] < 0 ? 5 : mathLayer[x];
             const uint32_t operand = sub[x] == 0xFFFFFFFF ? FixedColor() : sub[x];
-            out[y * kWidth + x] = ApplySubMath(5, backdrop, operand);
+            out[y * kWidth + x] = ApplySubMath(layer, out[y * kWidth + x], operand);
         }
     }
 
@@ -893,6 +900,7 @@ private:
                 if (!WindowAllows(0, x)) continue;
                 const uint32_t pixel = (regs[0x30] & 0x01) ? DirectColor(color, 0) : Color(color);
                 out[y * kWidth + x] = ApplyMath(0, pixel);
+                mathLayer[x] = 0;
                 if (opaque) opaque[x] = true;
             }
         }
@@ -971,6 +979,7 @@ private:
             if ((regs[0x30] & 0x01) && (bgMode == 3 || bgMode == 4 || bgMode == 7))
                 pixel = DirectColor(palette * (1 << bpp) + color, entry);
             row[x] = sub ? pixel : ApplyMath(layer, pixel);
+            if (!sub) mathLayer[x] = int8_t(layer);
             if (opaque) opaque[x] = true;
         }
     }
