@@ -5,7 +5,7 @@
 //   record <rom> <outdir> <frames> [fullFrom fullTo]
 //
 // INPUT_SCRIPT="frame:mask;frame:mask" presses the given joypad bits (the
-// 16-bit auto-joypad order, so bit 3 is Start) for INPUT_HOLD frames (2).
+// 16-bit auto-joypad order, so bit 12 is Start) for INPUT_HOLD frames (2).
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -107,6 +107,7 @@ int main(int argc, char** argv) {
         return 4;
     }
 
+    core.SetOverlays(false);
     const auto script = ParseScript();
     const char* holdText = std::getenv("INPUT_HOLD");
     const int hold = holdText ? std::atoi(holdText) : 2;
@@ -147,8 +148,9 @@ int main(int argc, char** argv) {
             hash *= 1099511628211ull;
         }
         const Cpu65816& cpu = core.GetCpu();
-        std::fprintf(state, "%016llX %02X:%04X %04X %02X %llu\n", (unsigned long long)hash, cpu.PB,
-                     cpu.PC, cpu.S, wram[0x13], (unsigned long long)cpu.TotalCycles());
+        std::fprintf(state, "%016llX %02X:%04X %04X %02X %llu %02X\n", (unsigned long long)hash,
+                     cpu.PB, cpu.PC, cpu.S, wram[0x13],
+                     (unsigned long long)cpu.TotalCycles(), core.GetPpu().Reg(0x00));
 
         const char* dumpAt = std::getenv("RAM_DUMP_FRAME");
         if (dumpAt && frame == std::atoi(dumpAt)) {
@@ -156,6 +158,19 @@ int main(int argc, char** argv) {
             if (dump) {
                 std::fwrite(wram, 1, 0x20000, dump);
                 std::fclose(dump);
+            }
+        }
+        const char* vramAt = std::getenv("VRAM_DUMP_FRAME");
+        if (vramAt && frame == std::atoi(vramAt)) {
+            FILE* dump = std::fopen((dir + "/vram.bin").c_str(), "wb");
+            if (dump) {
+                std::fwrite(core.GetPpu().VramBytes(), 1, 0x10000, dump);
+                std::fclose(dump);
+            }
+            FILE* regsDump = std::fopen((dir + "/ppu.bin").c_str(), "wb");
+            if (regsDump) {
+                for (int i = 0; i < 0x40; ++i) std::fputc(core.GetPpu().Reg(i), regsDump);
+                std::fclose(regsDump);
             }
         }
         const uint32_t* fb = core.GetFramebuffer();

@@ -118,6 +118,9 @@ private:
     int m_messageFrames = 0;
     int m_bannerFrames = 0;
     bool m_debugStrip = false;
+    // The blank/banner/message overlays are a frontend courtesy; recordings that
+    // are diffed against a reference core turn them off to see the real picture.
+    bool m_overlays = true;
     bool m_frameDrawn = false;
 
     uint32_t SamplePattern(int x, int y) const {
@@ -409,7 +412,7 @@ public:
     void RunFrame(bool render = true) {
         if (m_cartridgeAttached) {
             RunCpuFrame(render);
-            if (render && m_ppu.ForcedBlank() && !m_frameDrawn) DrawBlankHint();
+            if (render && m_overlays && m_ppu.ForcedBlank() && !m_frameDrawn) DrawBlankHint();
             if (render && m_debugStrip) DrawDebugStrip();
         } else if (render) {
             for (int y = 0; y < HEIGHT; ++y) {
@@ -418,7 +421,7 @@ public:
                 }
             }
         }
-        if (render) {
+        if (render && m_overlays) {
             DrawBanner();
             DrawMessage();
         }
@@ -747,6 +750,7 @@ public:
         m_bannerFrames = MESSAGE_FRAMES;
     }
 
+    void SetOverlays(bool on) { m_overlays = on; }
     void SetDebugStrip(bool on) { m_debugStrip = on; }
     void ToggleDebugStrip() { m_debugStrip = !m_debugStrip; }
     bool DebugStrip() const { return m_debugStrip; }

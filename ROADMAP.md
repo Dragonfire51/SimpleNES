@@ -387,25 +387,26 @@ registros y los accesos a `$7E/$7F` y `$4212` de 0.6.19 eran incorrectos. Se
 mantiene el registro CIWP (`$222A`) y su prueba de regresión. Super Mario RPG
 sigue detenido en el handshake de `$3002`.
 
-### Feda: el fondo se pinta opaco donde la referencia deja ver el color de fondo
+### Feda: el fondo se pintaba opaco por culpa del arnés, no del PPU
 
-- [ ] **Abierto (0.6.62).** En la pantalla de texto de la intro, este core y
-      snes9x tienen VRAM (64 KiB) y CGRAM (512 B) idénticas byte a byte y los
-      mismos registros (INIDISP `$0F`, TM `$01`, CGWSEL `$30`, CGADSUB `$00`,
-      COLDATA `$E0`, BGMODE `$01`), pero la imagen no coincide: snes9x deja
-      28.672 píxeles en CGRAM[0] (negro, el fondo) donde este core pinta
-      CGRAM[1] (24,56,24), y los colores de los glifos (índices 3, 4, 5, 12 y
-      14) coinciden en valor y en número. Es decir, el índice 0 del tile se
-      está dibujando opaco en vez de transparente. Siguiente paso: volcar la
-      imagen de índices (antes de la paleta) en ambos lados y compararla, para
-      separar el decodificado del tile del mapeo a color.
-- [x] **Arnés (0.6.62).** `tools/record.cpp` escribe `oam.bin` (tabla de 544 B
-      más `$2101`, `$2105`, `$212C` y `$2103`) y `cgram.bin` por frame, y el
-      lado snes9x lo mismo por sus ganchos. Dos trampas corregidas: el
-      grabador de referencia reducía a media resolución tomando un píxel de
-      cada dos en vez de promediar 2x2 como `WriteHalfRes`, y sin
-      `retro_set_environment` antes de `retro_init` el core de referencia
-      revienta dentro de `retro_load_game`.
+- [x] **Cerrado (0.6.63).** Lo que 0.6.62 midió como «snes9x deja 28.672
+      píxeles en CGRAM[0] donde este core pinta CGRAM[1]» era el grabador de
+      referencia leyendo RGB565 como píxeles de 32 bits sobre filas de 512
+      píxeles: se quedaba con las columnas pares y tiraba el resto. Con el paso
+      de fila correcto (`stride/2` en palabras de 16 bits) y sin el aviso
+      SCREEN FORCED BLANK que este core pinta encima de los frames en blanco
+      forzado, 243 de los 320 frames de la intro de Feda salen idénticos píxel
+      a píxel (diferencia 0.00) y todos los anteriores al frame 200 son exactos.
+      El arnés queda en el repo: `tools/refrec.cpp`, `tools/refcmp.py` y
+      `tools/refrun.sh`, con la comparación leyendo por memoria mapeada.
+- [ ] **Abierto (0.6.63).** El fade de la intro arranca 21 frames antes aquí:
+      el contador del juego en WRAM `$2F` y el INIDISP espejado en `$147` van
+      cinco frames por delante desde el frame 15, así que los frames 200-299
+      muestran la misma imagen con otro nivel de brillo. Es una diferencia de
+      fase del arranque, no de renderizado: la VRAM, la CGRAM y el OAM son
+      idénticos. Siguiente paso: buscar el bucle de espera del arranque que
+      termina antes (`$4212`, `$4210` o el handshake del SPC700) comparando
+      el PC y el contador de ciclos de ambos núcleos frame a frame.
 
 ## 0.7.0 "Input and timing"
 

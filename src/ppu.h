@@ -19,6 +19,8 @@ public:
     static constexpr uint32_t kOamBytes = 0x220;
     // Read-only views used by the host tools and tests.
     const uint8_t* Oam() const { return oam; }
+    // Raw VRAM bytes, so a recording can be audited against a reference core.
+    const uint8_t* VramBytes() const { return reinterpret_cast<const uint8_t*>(vram); }
     const uint16_t* VramData() const { return vram; }
     const uint8_t* CgramData() const { return cgram; }
     uint8_t Reg(int offset) const { return regs[offset & 0xFF]; }
