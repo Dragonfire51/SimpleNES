@@ -190,6 +190,19 @@ Still missing: audio-clock pacing.
       as on the console) makes Shogi lose 15 exact frames and Aerobiz 15 more,
       because the recording shifts a frame and the games drop lag frames. The
       vblank-first order stays.
+- [x] Mega Man X boots (`0.6.68`): its H-IRQ never fired because the HTIME
+      crossing was only tested once per instruction while the beam also moves
+      on every bus access, so the 88 -> 97 -> 99 step of one 6-cycle
+      instruction walked over HTIME 96. Its $80:84A1 handler, which clears the
+      $0BA0 handshake, then never ran, the NMI handler skipped its init block
+      every frame and CGRAM stayed empty until frame 574. 12 -> 150 exact
+      frames, mean 3.72 -> 0.00, six game average 2.05 -> 1.44. Over 600
+      frames it holds up: 576 pixel exact and the 24 that differ are one green
+      level (31 against 30) on a few dozen pixels of a fade.
+- [ ] IRQs are only checked on visible lines: `RunCpuSlice(..., false, vline)`
+      in the vblank loop means a VTIME that points into vblank never fires.
+      No test ROM exercises it yet, and changing it would move every
+      recording, so it stays as it is until something needs it.
 - [ ] `mkspr.py` variant `bg3prio` (mode 1 with BG3 in high priority) still
       disagrees with snes9x, but the ROM itself uses a 2bpp BG3 palette the
       reference and we resolve differently; fix the ROM's palette setup before

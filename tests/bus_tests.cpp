@@ -123,6 +123,38 @@ void TestIrqFlagLatchesAfterDisable() {
     CHECK_EQ(bus.IrqAsserted(), 0);
 }
 
+// An instruction moves the beam on every bus access as well as at its end, and
+// the IRQ condition is only checked once per instruction, so an HTIME crossing
+// can fall between two checks. Mega Man X sets HTIME 96 and one 6-cycle
+// instruction stepped 88 -> 99: the crossing was lost, its H-IRQ handler (the
+// one that clears the $0BA0 handshake) never ran, and the boot sat in its idle
+// loop with CGRAM empty until frame 574 while snes9x had the logo up by 20.
+void TestIrqSeesHTimeCrossedBetweenChecks() {
+    Bus bus;
+    bus.Write(0x4200, 0x10);  // H-IRQ only
+    bus.Write(0x4207, 96);
+    bus.Write(0x4208, 0x00);
+    bus.SetHvCounters(0, 96);
+    bus.SetHCounterDots(88 * 4);  // h = 88, below the target
+    bus.CheckIrq();
+    CHECK_EQ(bus.IrqAsserted(), 0);
+    bus.AdvanceCounters(9 * 4);   // a bus access inside the instruction: h = 97
+    bus.AdvanceCounters(2 * 4);   // the instruction's own tail: h = 99
+    bus.CheckIrq();
+    CHECK_EQ(bus.IrqAsserted(), 1);
+
+    // The latch belongs to the line it happened on.
+    Bus next;
+    next.Write(0x4200, 0x10);
+    next.Write(0x4207, 96);
+    next.SetHvCounters(0, 96);
+    next.SetHCounterDots(97 * 4);  // crossing recorded on this line...
+    next.SetHvCounters(0, 97);     // ...must not survive into the next one
+    next.SetHCounterDots(4 * 4);
+    next.CheckIrq();
+    CHECK_EQ(next.IrqAsserted(), 0);
+}
+
 // The frontend writes a battery save only when the game changed it, so a write
 // has to leave a mark and writing the file has to clear it.
 void TestSramDirtyFlag() {
@@ -212,6 +244,7 @@ int main() {
     TestPpuCounterRead();
     TestLoRomBanksAbove2Mb();
     TestIrqFlagLatchesAfterDisable();
+    TestIrqSeesHTimeCrossedBetweenChecks();
     TestSramDirtyFlag();
     TestSerialJoypad();
     TestMultiplyDivideAlu();

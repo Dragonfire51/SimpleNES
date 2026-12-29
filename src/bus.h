@@ -261,6 +261,7 @@ public:
         m_prevHCounter = h;
         m_vCounter = v;
         m_lineDots = h * 4;
+        m_hCrossed = false;
     }
     void SetHCounter(int h) {
         m_prevHCounter = m_hCounter;
@@ -278,6 +279,14 @@ public:
         if (h == m_hCounter) return;
         m_prevHCounter = m_hCounter;
         m_hCounter = h > 340 ? 340 : h;
+        // The IRQ check runs once per instruction, but the beam moves on every
+        // bus access too, so an instruction that touches memory can step over
+        // HTIME between two checks. Latch the crossing here or it is lost: Mega
+        // Man X sets HTIME 96 and the $96/$99 jump of a 6-cycle instruction was
+        // skipping it, which left its H-IRQ handler (the one that clears the
+        // $0BA0 handshake) running zero times a frame and the boot stalled.
+        const int target = IoByte(0x4207) | (IoByte(0x4208) << 8);
+        if (m_prevHCounter < target && target <= m_hCounter) m_hCrossed = true;
     }
 
     // The instruction's own take also moves the beam: a WAI stall touches no
@@ -298,7 +307,7 @@ public:
         if (!hIrq && !vIrq) return false;
         const int hTarget = IoByte(0x4207) | (IoByte(0x4208) << 8);
         const int vTarget = IoByte(0x4209) | (IoByte(0x420A) << 8);
-        const bool hMatch = (m_hCounter == hTarget ||
+        const bool hMatch = (m_hCounter == hTarget || m_hCrossed ||
                              (m_prevHCounter < hTarget && hTarget <= m_hCounter));
         return (!vIrq || m_vCounter == vTarget) && (!hIrq || hMatch);
     }
@@ -306,6 +315,7 @@ public:
         const bool met = IrqConditionMet();
         if (met && !m_prevIrqCondition) m_irqFlag = true;  // rising edge
         m_prevIrqCondition = met;
+        m_hCrossed = false;  // the crossing belongs to the line it happened on
     }
     bool IrqAsserted() const {
         // The flag latches until $4211 is read or $4200 disables both IRQ
@@ -382,6 +392,7 @@ private:
     bool m_vblank = false;
     mutable bool m_irqFlag = false;
     bool m_prevIrqCondition = false;
+    bool m_hCrossed = false;
     int m_hCounter = 0;
     int m_prevHCounter = 0;
     int m_vCounter = 0;
