@@ -146,6 +146,28 @@ void TestRateControlClampsTrim() {
     CHECK_EQ(control.Trim(), trim);
 }
 
+// A timeline jump (state load, the burst a fast-forward frame hands over)
+// throws the queued samples away; the resampler must not keep the frame it was
+// holding from the old timeline, or the next Push splices two moments and
+// clicks. Reset is what DropQueued uses, so pin that it clears the pending
+// sample and the phase.
+void TestResetDropsPendingSamples() {
+    AudioResampler r;
+    r.Reset(AudioResampler::kSourceRate);
+    const auto before = Ramp(50, 20000);
+    std::vector<int16_t> out;
+    r.Push(before.data(), 50, out);
+    CHECK_EQ(out.size() / 2, 49);  // the last frame of the old timeline is pending
+
+    r.Reset(AudioResampler::kSourceRate);
+    out.clear();
+    const auto after = Ramp(50, 0);
+    r.Push(after.data(), 50, out);
+    CHECK_EQ(out.size() / 2, 49);
+    CHECK_EQ(out[0], 0);  // no sample of the old timeline survives the Reset
+    CHECK_EQ(out[2], 1);
+}
+
 void TestVolume() {
     AudioResampler r;
     r.Reset(AudioResampler::kSourceRate);
@@ -175,6 +197,7 @@ int main() {
     TestRateControlHoldsSteadyTrim();
     TestRateControlBufferStepIsSmall();
     TestRateControlClampsTrim();
+    TestResetDropsPendingSamples();
     TestVolume();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

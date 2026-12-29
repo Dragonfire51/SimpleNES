@@ -241,6 +241,23 @@ public:
         return queued;
     }
 
+    // The queued samples belong to a timeline that no longer exists (a state
+    // load, the burst a fast-forward frame hands over, another cartridge).
+    // Playing them splices two moments together and the overflow path drops
+    // samples mid-waveform, which is the click; throwing them away and
+    // restarting the resampler makes the sound begin again from silence.
+    void DropQueued() {
+        if (!m_active) return;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_ringRead = m_ringWrite = m_ringCount = 0;
+        m_resampler.Reset(m_rate);
+        m_rateControl.Reset(m_bufferFrames, double(m_rate));
+        m_writtenFrames = 0;
+        m_playedBytes = 0;
+        m_lastPosition = 0;
+        m_playedValid = false;
+    }
+
     void RefreshPlayedLocked() {
         MMTIME time{};
         time.wType = TIME_BYTES;

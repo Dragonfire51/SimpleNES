@@ -143,6 +143,23 @@ void PushAudio() {
     if (count) g_audio.Push(frames, count);
 }
 
+// Pops the samples the APU has produced and throws them away. Fast forward
+// hands over several frames in one pass, so feeding them to the card would
+// overflow the ring and drop samples mid-waveform.
+void DrainAudio() {
+    int16_t left = 0, right = 0;
+    while (g_snes.GetApuMutable().PopSample(left, right)) {
+    }
+}
+
+// A timeline jump (fast forward, state load, reset, another cartridge) leaves
+// samples queued for a moment that no longer exists: drop both queues so the
+// sound starts again from silence instead of clicking through stale data.
+void DiscardAudio() {
+    DrainAudio();
+    g_audio.DropQueued();
+}
+
 int SlotFromStateId(UINT_PTR id) {
     if (id >= ID_STATE_LOAD_FIRST && id < ID_STATE_LOAD_FIRST + SaveState::kSlotCount) {
         return static_cast<int>(id - ID_STATE_LOAD_FIRST);
@@ -255,6 +272,7 @@ void LoadRomPath(const std::string& path, bool showErrors) {
     LoadSram();
     g_snes.AttachCartridge(g_rom.Data().data(), g_rom.Data().size(), g_rom.Mapping(),
                            &g_rom.Sram(), g_rom.IsSlowRom(), g_rom.IsPal());
+    DiscardAudio();
     RefreshBanner();
     UpdateTitle();
     g_snes.ShowMessage("Loaded: " + g_rom.Title());
@@ -301,6 +319,7 @@ void LoadStateFromSlot(int slot) {
         MessageBoxA(g_hwnd, error.c_str(), "Load State", MB_ICONERROR | MB_OK);
         return;
     }
+    DiscardAudio();
     g_snes.ShowMessage("State " + std::to_string(slot + 1) + " loaded");
 }
 
@@ -798,6 +817,7 @@ void StepFrame() {
 void ResetMachine() {
     if (!g_rom.IsLoaded()) return;
     g_snes.ResetMachine();
+    DiscardAudio();
     g_paused = false;
     g_frameStep = false;
     RefreshEmulationMenu();
@@ -1159,6 +1179,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     LARGE_INTEGER fpsTime{};
     QueryPerformanceCounter(&fpsTime);
     int framesSinceFps = 0;
+    bool ffWas = false;
 
     MSG msg{};
     bool running = true;
@@ -1176,6 +1197,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         // Tab can lose its WM_KEYUP when the window is deactivated; polling the
         // key state keeps a stuck fast-forward from running the game at 2x.
         if (g_fastForward && !(GetAsyncKeyState(VK_TAB) & 0x8000)) g_fastForward = false;
+        if (g_fastForward != ffWas) {
+            ffWas = g_fastForward;
+            DiscardAudio();
+        }
 
         QueryPerformanceCounter(&now);
         double elapsed =
@@ -1262,7 +1287,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         }
 
         if (drew) {
-            PushAudio();
+            if (g_fastForward)
+                DrainAudio();
+            else
+                PushAudio();
             if (g_video) {
                 g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, g_snes.VisibleHeight());
             }
