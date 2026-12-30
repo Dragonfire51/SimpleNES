@@ -49,6 +49,7 @@ int gHold = 2;
 uint16_t gButtons = 0;
 FILE* gFrames = nullptr;
 FILE* gHalf = nullptr;
+FILE* gOamFrames = nullptr;  // OAM_FRAMES=1: 544 bytes of OAM per recorded frame
 FILE* gAudio = nullptr;
 FILE* gMarks = nullptr;
 int gFrom = 0;
@@ -137,6 +138,7 @@ void video(const void* data, unsigned w, unsigned h, size_t stride) {
             std::fwrite(line.data(), 2, w, gFrames);
         }
     }
+    if (gOamFrames && snes_dbg_oam) std::fwrite(snes_dbg_oam(), 1, 0x220, gOamFrames);
     if (gHalf) {
         for (unsigned y = 0; y + 1 < h; y += 2) {
             gRow.clear();
@@ -271,6 +273,7 @@ int main(int argc, char** argv) {
 
     gFrames = std::fopen((gDir + "/frames565.raw").c_str(), "wb");
     gHalf = std::fopen((gDir + "/half.raw").c_str(), "wb");
+    if (std::getenv("OAM_FRAMES")) gOamFrames = std::fopen((gDir + "/oam_frames.bin").c_str(), "wb");
     gAudio = std::fopen((gDir + "/audio.raw").c_str(), "wb");
     gMarks = std::fopen((gDir + "/marks.txt").c_str(), "w");
     if (!gFrames || !gHalf || !gAudio || !gMarks) {
@@ -289,6 +292,7 @@ int main(int argc, char** argv) {
     }
     std::fclose(gFrames);
     std::fclose(gHalf);
+    if (gOamFrames) std::fclose(gOamFrames);
     std::fclose(gAudio);
     std::fclose(gMarks);
     std::printf("frames=%d %dx%d\n", gFrameNo, gW, gH);

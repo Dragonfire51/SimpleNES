@@ -207,25 +207,19 @@ Still missing: audio-clock pacing.
       disagrees with snes9x, but the ROM itself uses a 2bpp BG3 palette the
       reference and we resolve differently; fix the ROM's palette setup before
       reading anything into that difference.
-- [ ] Sprites still differ on Super Mario World's title screen (`0.6.60`).
-      Ruled out with measurements: OAM (identical), VRAM and CGRAM (identical
-      byte for byte at frame 467/474), the sprite tile base (an alternative
-      `(objsel & 7) << 12` is worse: 1.65 vs 1.36 mean error), and the mode 1
-      BG3 priority chain (five tables, no change). Frame rows 0-127 and
-      192-223 are pixel exact; the whole difference sits in the two 16x16
-      sprites at x=140, rows 128-191. Searching all 2048 VRAM tiles against
-      all 16 sprite palettes finds no tile whose decode reproduces those
-      pixels, so the reference is not drawing a plain 4bpp sprite there;
-      next suspect is the BG layer or the colour math under it. The mode
-      1 BG3-high-priority chain was upside down for BG3 low (1 instead of 2) and
-      OBJ priority 0 (2 instead of 1), which put the brick layer in front of the
-      sky; that part is fixed. What still needs an answer: at frame 400 this
-      core's OAM holds only four visible entries, none of them where Mario
-      stands, so either the upload loses entries or the renderer drops them.
-      Comparing against snes9x's `PPU.OAMData` is the way to tell, and that
-      needs the reference side running again: its libretro core segfaults in
-      `retro_load_game` in this sandbox even from a fresh clone (it worked
-      earlier the same day, so suspect the environment, not the code).
+- [x] Sprites above slot 63 were dropped on Super Mario World's title screen
+      (`0.6.73`). The open question was whether the upload lost entries or the
+      renderer dropped them; it was the renderer. `RenderSprites` kept the OAM
+      entry offset in a `uint8_t`, so sprite 68 read slot 4's bytes at offset
+      16 and every slot from 64 to 127 read the slot 64 below it. Mario's
+      entries sit in the high half, which is why only four of the title
+      screen's sprites came out and none of them where he stands. The
+      comparisons that ruled everything else out still stand: OAM, VRAM and
+      CGRAM were identical to the reference byte for byte, so no tile search
+      or OBSEL theory could have found it. At the best frame offset, the
+      intro frames 300 to 600 go from a mean difference of 0.607 to 0.069,
+      and the sprite block at frame 486 matches the reference pixel for
+      pixel. `TestSpriteHighOamIndex` in `tests/ppu_tests.cpp` pins it.
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 

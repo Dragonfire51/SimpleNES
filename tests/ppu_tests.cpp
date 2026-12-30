@@ -375,6 +375,32 @@ void TestSpriteViaPorts() {
     CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
 }
 
+void TestSpriteHighOamIndex() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2101, 0x03);    // OBSEL: size 8/16, OBJ tiles at $6000
+    ppu.Write(0x2105, 0x00);    // mode 0
+    ppu.Write(0x212C, 0x10);    // OBJ on
+    ppu.Write(0x2100, 0x0F);
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 128 + 15, 0x7FFF);
+    for (int i = 0; i < 0x200; ++i) ppu.vram[0x6000 + i] = 0xFFFF;
+    // Sprites 64 and up index the table at 256 bytes and beyond, which is why
+    // the entry offset must not be an 8-bit value. Sprite 4 is hidden, so a
+    // sprite that reads its entry by mistake draws nothing at all.
+    ppu.oam[4 * 4 + 1] = 240;
+    ppu.oam[68 * 4 + 0] = 40;
+    ppu.oam[68 * 4 + 1] = 0;  // line 1 is the first visible row
+    ppu.oam[100 * 4 + 0] = 80;
+    ppu.oam[100 * 4 + 1] = 0;
+    ppu.oam[0x200 + (68 >> 2)] = 0;   // both 8x8
+    ppu.oam[0x200 + (100 >> 2)] = 0;
+
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[1 * 256 + 40], 0xFFFFFFu);
+    CHECK_EQ(pixels[1 * 256 + 80], 0xFFFFFFu);
+}
+
 void TestSpriteFlipOrder() {
     Ppu ppu;
     ppu.Reset();
@@ -686,6 +712,7 @@ int main() {
     TestTilemapEntry();
     TestSpriteSizeBit();
     TestSpriteHighTilePage();
+    TestSpriteHighOamIndex();
     TestBgCharBaseNibble();
     TestMode0Render();
     TestTransparencyAndBlank();

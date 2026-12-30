@@ -621,7 +621,7 @@ private:
         const int first = (regs[0x03] & 0x80) ? ((oamAddress >> 2) & 127) : 0;
         for (int i = 0; i < 128; ++i) {
             const int sprite = (first + i) & 127;
-            const uint8_t base = uint8_t(sprite * 4);
+            const int base = sprite * 4;  // 0..0x1FC: an 8-bit index wraps at sprite 64
             const uint8_t attr = oam[base + 3];
             const int priority = (attr >> 4) & 0x03;
             const int globalPriority = priorityTable ? priorityTable[priority] : priority;
