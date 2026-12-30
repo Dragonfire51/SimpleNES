@@ -509,9 +509,9 @@ HMENU CreateMainMenu() {
     HMENU saveMenu = CreatePopupMenu();
     for (int slot = 0; slot < SaveState::kSlotCount; ++slot) {
         char label[64];
-        std::snprintf(label, sizeof(label), "Slot %d\tShift+F%d", slot + 1, slot + 1);
+        std::snprintf(label, sizeof(label), "Slot %d\tF%d", slot + 1, slot + 1);
         AddAeroItem(loadMenu, ID_STATE_LOAD_FIRST + static_cast<UINT_PTR>(slot), label);
-        std::snprintf(label, sizeof(label), "Slot %d\tCtrl+F%d", slot + 1, slot + 1);
+        std::snprintf(label, sizeof(label), "Slot %d\tShift+F%d", slot + 1, slot + 1);
         AddAeroItem(saveMenu, ID_STATE_SAVE_FIRST + static_cast<UINT_PTR>(slot), label);
     }
     AddAeroPopup(fileMenu, loadMenu, "&Load State");
@@ -521,7 +521,7 @@ HMENU CreateMainMenu() {
 
     HMENU emulationMenu = CreatePopupMenu();
     AddAeroItem(emulationMenu, ID_EMU_PAUSE, "&Pause\tP");
-    AddAeroItem(emulationMenu, ID_EMU_FRAME_ADVANCE, "Frame &Advance\tF10");
+    AddAeroItem(emulationMenu, ID_EMU_FRAME_ADVANCE, "Frame &Advance\tN");
     AddAeroSeparator(emulationMenu);
     AddAeroItem(emulationMenu, ID_EMU_RESET, "&Reset\tCtrl+R");
     AddAeroItem(emulationMenu, ID_EMU_DEBUG, "&Debug Overlay\tF12");
@@ -740,15 +740,15 @@ HACCEL CreateAccelerators() {
     int count = 0;
     entries[count++] = {static_cast<BYTE>(FVIRTKEY | FCONTROL), 'O', ID_FILE_OPEN};
     entries[count++] = {static_cast<BYTE>(FVIRTKEY), 'P', ID_EMU_PAUSE};
-    entries[count++] = {static_cast<BYTE>(FVIRTKEY), VK_F10, ID_EMU_FRAME_ADVANCE};
+    entries[count++] = {static_cast<BYTE>(FVIRTKEY), 'N', ID_EMU_FRAME_ADVANCE};
     entries[count++] = {static_cast<BYTE>(FVIRTKEY | FCONTROL), 'R', ID_EMU_RESET};
     for (int slot = 0; slot < SaveState::kSlotCount; ++slot) {
-        entries[count++] = {static_cast<BYTE>(FVIRTKEY | FSHIFT),
+        entries[count++] = {static_cast<BYTE>(FVIRTKEY),
                             static_cast<WORD>(VK_F1 + slot),
                             static_cast<WORD>(ID_STATE_LOAD_FIRST + slot)};
     }
     for (int slot = 0; slot < SaveState::kSlotCount; ++slot) {
-        entries[count++] = {static_cast<BYTE>(FVIRTKEY | FCONTROL),
+        entries[count++] = {static_cast<BYTE>(FVIRTKEY | FSHIFT),
                             static_cast<WORD>(VK_F1 + slot),
                             static_cast<WORD>(ID_STATE_SAVE_FIRST + slot)};
     }
@@ -1158,8 +1158,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
                         "  snes_emu64.exe --version     print the version\n"
                         "  snes_emu64.exe --help        this text\n\n"
                         "Keys: arrows move, Z A, X B, A Y, S X, Q L, W R, Enter Start,\n"
-                        "Right Shift Select, P pause, F10 step, Tab fast forward,\n"
-                        "F5/F8 save and load state, Ctrl+R reset.",
+                        "Right Shift Select, P pause, N step, Tab fast forward,\n"
+                        "F1..F10 load state, Shift+F1..F10 save state, Ctrl+R reset.",
                         "SimpleNES", MB_ICONINFORMATION | MB_OK);
             return 0;
         }

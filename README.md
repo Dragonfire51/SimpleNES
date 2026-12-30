@@ -91,7 +91,7 @@ entries for the released version in `src/version.h`.
   images and ROMs stored inside `.zip` archives. You can also pass a ROM on the
   command line (`snes_emu64.exe game.zip`) or drop one on the window.
 - `File > Save State` / `File > Load State` offer ten slots per ROM.
-  `Ctrl+F1`..`Ctrl+F10` save, `Shift+F1`..`Shift+F10` load.
+  `Shift+F1`..`Shift+F10` save, `F1`..`F10` load.
 - `Audio > Sample Rate` selects 8 kHz to 48 kHz and reopens `waveOut` at that
   rate. `Audio > Volume` selects 0% to 200% in 50% steps. Both apply at once;
   `Help > About` says whether the sound device opened.
