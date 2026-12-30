@@ -47,7 +47,13 @@ struct Fixture {
         Write(uint8_t((voice << 4) + 7), level);  // GAIN: direct
     }
 
-    void KeyOn(int voice) { Write(0x4C, uint8_t(1u << voice)); }
+    // The KON latch, the five samples the voice spends loading its buffer and
+    // the first two envelope steps, which leaves the note ready to play. The
+    // latch lands on every other sample, so callers keep the count even.
+    void KeyOn(int voice) {
+        Write(0x4C, uint8_t(1u << voice));
+        Run(8);
+    }
 
     void Run(int samples, int16_t* lastLeft = nullptr, int16_t* lastRight = nullptr) {
         for (int i = 0; i < samples; ++i) {
@@ -87,11 +93,12 @@ void TestDirectGainAndRelease() {
     f.Write(0x1C, 0x7F);
     f.DirectGain(0, 0x7F);
     f.KeyOn(0);
-    f.Run(5);
     CHECK_EQ(f.dsp.EnvLevel(0), 0x7F0);
     CHECK_EQ(f.dsp.EnvelopeMode(0), Dsp::kAttack);
     f.Write(0x5C, 0x01);  // KOFF
-    f.Run(3);
+    f.Run(2);             // the latch and the first release step land together
+    CHECK_EQ(f.dsp.EnvLevel(0), 0x7F0 - 8);
+    f.Run(2);
     CHECK_EQ(f.dsp.EnvLevel(0), 0x7F0 - 3 * 8);
     f.Run(300);
     CHECK_EQ(f.dsp.EnvLevel(0), 0);
@@ -104,10 +111,9 @@ void TestGainIncrease() {
     f.Write(0x05, 0x00);  // ADSR1: GAIN mode
     f.Write(0x07, 0xC0 | 31);  // mode 6 (linear increase), rate 31 = every sample
     f.KeyOn(0);
+    CHECK_EQ(f.dsp.EnvLevel(0), 0x40);
     f.Run(5);
-    CHECK_EQ(f.dsp.EnvLevel(0), 0x20);
-    f.Run(5);
-    CHECK_EQ(f.dsp.EnvLevel(0), 0xC0);
+    CHECK_EQ(f.dsp.EnvLevel(0), 0xE0);
 }
 
 void TestAdsrAttack() {
@@ -115,11 +121,14 @@ void TestAdsrAttack() {
     f.Write(0x6C, 0x00);
     f.Write(0x05, 0x80 | 0x0F);  // ADSR, attack rate 31 (step 0x400)
     f.Write(0x06, 0x00);         // sustain level 0, sustain rate 0
-    f.KeyOn(0);
-    f.Run(5);
+    f.Write(0x4C, 0x01);
+    f.Run(6);  // latch and key-on delay: the envelope has not run yet
+    CHECK_EQ(f.dsp.EnvLevel(0), 0);
+    CHECK_EQ(f.dsp.EnvelopeMode(0), Dsp::kAttack);
+    f.Run(1);  // first attack step
     CHECK_EQ(f.dsp.EnvLevel(0), 0x400);
-    f.Run(2);
-    CHECK_EQ(f.dsp.EnvLevel(0), 0x7FF);  // clipped, moved on to Decay
+    f.Run(2);  // 0x400 + 2 * 0x400 clips, so the voice moves on to Decay
+    CHECK_EQ(f.dsp.EnvLevel(0), 0x7FF);
     CHECK_EQ(f.dsp.EnvelopeMode(0), Dsp::kDecay);
 }
 
@@ -372,6 +381,64 @@ void TestApuGeneratesSamples() {
     }
     CHECK(peak > 1000);
 }
+
+// $4C is read by the DSP once every other sample, so a key-on reaches the voice
+// a sample or two after the write and no sooner. Writing straight through used
+// to start the note on the same sample the driver wrote the register.
+void TestKeyOnWaitsForTheLatch() {
+    Fixture f;
+    f.Write(0x6C, 0x00);
+    f.SetupVoice(0, 0x0500, 0x0500);
+    FillConstantBlock(&f.aram[0x0500]);
+    f.DirectGain(0, 0x7F);
+    f.Write(0x4C, 0x01);
+    CHECK_EQ(f.dsp.EnvelopeMode(0), Dsp::kRelease);
+    f.Run(1);  // nothing is latched on the first sample after the write
+    CHECK_EQ(f.dsp.EnvelopeMode(0), Dsp::kRelease);
+    f.Run(1);  // the latch lands here and voice 0 is clocked after it
+    CHECK_EQ(f.dsp.EnvelopeMode(0), Dsp::kAttack);
+}
+
+// V3c tests the header of the block the voice is on now, so an end block with
+// the mute bit silences the voice on the sample it reaches it. Keeping the
+// header of the last decode instead left the voice muted for six samples after
+// a loop back to a clean block, which is what made notes drop out.
+void TestEndMuteHeaderSilencesTheVoice() {
+    Fixture muted;
+    muted.Write(0x6C, 0x00);
+    muted.Write(0x0C, 0x7F);
+    muted.Write(0x1C, 0x7F);
+    muted.SetupVoice(0, 0x0500, 0x0500);
+    muted.aram[0x0500] = 0x01;  // end block, mute
+    std::memset(&muted.aram[0x0501], 0x77, 8);
+    muted.DirectGain(0, 0x7F);
+    muted.KeyOn(0);
+    int16_t l = 0, r = 0;
+    int peak = 0;
+    for (int i = 0; i < 20; ++i) {
+        muted.Run(1, &l, &r);
+        if (l > peak) peak = l;
+        if (l < -peak) peak = -l;
+    }
+    CHECK_EQ(peak, 0);
+    CHECK_EQ(muted.dsp.EnvLevel(0), 0);
+
+    Fixture clean;
+    clean.Write(0x6C, 0x00);
+    clean.Write(0x0C, 0x7F);
+    clean.Write(0x1C, 0x7F);
+    clean.SetupVoice(0, 0x0500, 0x0500);
+    FillConstantBlock(&clean.aram[0x0500]);
+    clean.DirectGain(0, 0x7F);
+    clean.KeyOn(0);
+    peak = 0;
+    for (int i = 0; i < 20; ++i) {
+        clean.Run(1, &l, &r);
+        if (l > peak) peak = l;
+        if (l < -peak) peak = -l;
+    }
+    CHECK(peak > 1000);
+}
 }  // namespace
 
 int main() {
@@ -382,6 +449,8 @@ int main() {
     TestPlaybackAndEndx();
     TestPanAndMute();
     TestPitchModulation();
+    TestKeyOnWaitsForTheLatch();
+    TestEndMuteHeaderSilencesTheVoice();
     TestNoise();
     TestEchoRouting();
     TestMasterVolume();

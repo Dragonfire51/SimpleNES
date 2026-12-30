@@ -24,9 +24,17 @@ public:
         regs[0x6C] = 0xE0;  // muted, echo writes off, noise stopped
         for (int i = 0; i < kVoiceCount; ++i) voices[i] = Voice{};
         endx = 0;
-        noise = -0x4000;
+        noise = 0x4000;
         counter = 0;
         echoOffset = 0;
+        echoLength = 0;
+        echoBase = 0;
+        newKon = 0;
+        kon = 0;
+        konPrev = 0;
+        latchedKoff = 0;
+        koffPrev = 0;
+        everyOtherSample = true;
         for (int i = 0; i < 8; ++i) {
             echoHistL[i] = 0;
             echoHistR[i] = 0;
@@ -72,8 +80,19 @@ public:
         in.Bytes(regs, sizeof regs);
         endx = in.U8();
         noise = in.I16();
+        newKon = 0;
+        kon = 0;
+        konPrev = 0;
+        latchedKoff = 0;
+        koffPrev = 0;
+        latchedNow = false;
+        pendMainL = pendMainR = pendEchoL = pendEchoR = 0;
         counter = in.I32();
         echoOffset = in.U16();
+        // The echo latches are not in the payload; rebuild them from the
+        // registers so a load resumes on the buffer the driver configured.
+        echoBase = regs[0x6D];
+        echoLength = uint16_t((regs[0x7D] & 0x0F) * 0x800);
         for (int i = 0; i < 8; ++i) {
             echoHistL[i] = in.I16();
             echoHistR[i] = in.I16();
@@ -101,15 +120,9 @@ public:
     void Write(uint8_t address, uint8_t value) {
         address &= 0x7F;
         switch (address) {
-            case 0x4C:  // KON
+            case 0x4C:  // KON: latched two samples later, see Sample()
                 regs[address] = value;
-                for (int i = 0; i < kVoiceCount; ++i)
-                    if (value & (1u << i)) KeyOn(i);
-                break;
-            case 0x5C:  // KOFF
-                regs[address] = value;
-                for (int i = 0; i < kVoiceCount; ++i)
-                    if (value & (1u << i)) voices[i].envMode = kRelease;
+                newKon = value;
                 break;
             case 0x6C:  // FLG
                 regs[address] = value;
@@ -148,20 +161,45 @@ public:
         if (--counter < 0) counter = kCounterRange - 1;
         UpdateNoise();
 
-        int32_t mainL = 0, mainR = 0;
-        int32_t echoL = 0, echoR = 0;
+        // $4C and $5C are latched once every other sample (DSP clocks 29 and
+        // 30). Voices 1..7 are clocked before that and keep the previous
+        // latch; voice 0 is clocked at 30 and already sees the new one.
+        konPrev = kon;
+        koffPrev = latchedKoff;
+        const bool konApplyPrev = everyOtherSample;
+        everyOtherSample = !everyOtherSample;
+        latchedNow = false;
+        if (everyOtherSample) {
+            newKon &= uint8_t(~kon);
+            kon = newKon;
+            latchedKoff = regs[0x5C];
+            latchedNow = true;
+        }
+
+        // Voice 0 is clocked last (phase 30) and its contribution lands in the
+        // next sample's mix, so it is carried over instead of added here.
+        int32_t mainL = pendMainL, mainR = pendMainR;
+        int32_t echoL = pendEchoL, echoR = pendEchoR;
+        pendMainL = pendMainR = pendEchoL = pendEchoR = 0;
         for (int i = 0; i < kVoiceCount; ++i) {
             Voice& v = voices[i];
             const int base = i << 4;
+            // V1/V2: the directory entry is re-read every sample, and the
+            // loop pointer only applies while the voice is running.
+            const int entry = ((int(regs[0x5D]) << 8) + int(regs[base + 4]) * 4) & 0xFFFF;
+            v.startAddr = uint16_t(aram[entry] | (aram[(entry + 1) & 0xFFFF] << 8));
+            v.loopAddr =
+                uint16_t(aram[(entry + 2) & 0xFFFF] | (aram[(entry + 3) & 0xFFFF] << 8));
+            v.brrNextAddr = v.konDelay ? v.startAddr : v.loopAddr;
+            v.brrHeader = aram[v.brrAddr];
+
             int pitch = 0;
             if (v.konDelay) {
                 if (v.konDelay == 5) {
-                    v.brrAddr = v.startAddr;
-                    v.brrNextAddr = v.loopAddr;
+                    v.brrAddr = v.brrNextAddr;
                     v.brrOffset = 1;
-                    v.brrHeader = 0;
                     v.bufPos = 0;
-                    std::memset(v.buf, 0, sizeof v.buf);
+                    v.brrHeader = 0;  // the header of this sample is ignored
                 }
                 v.env = 0;
                 v.hiddenEnv = 0;
@@ -169,6 +207,10 @@ public:
                 if (--v.konDelay & 3) v.interpPos = 0x4000;
             } else {
                 pitch = int(regs[base + 2]) | ((regs[base + 3] & 0x3F) << 8);
+                // PMON ($2D): voice n's pitch counter is scaled by the output
+                // sample of voice n-1, which this loop has already produced.
+                if (i > 0 && (regs[0x2D] & (1u << i)))
+                    pitch += ((voices[i - 1].out >> 5) * pitch) >> 10;
             }
 
             int out = Interpolate(v);
@@ -180,39 +222,50 @@ public:
                 v.envMode = kRelease;
                 v.env = 0;
             }
+            const bool applyKon = (i == 0) ? latchedNow : konApplyPrev;
+            const uint8_t konMask = (i == 0) ? kon : konPrev;
+            const uint8_t koffMask = (i == 0) ? latchedKoff : koffPrev;
+            if (applyKon) {
+                if (koffMask & (1u << i)) v.envMode = kRelease;
+                if (konMask & (1u << i)) KeyOn(i);
+            }
             if (!v.konDelay) RunEnvelope(v);
 
             int32_t ampL = (v.out * int8_t(regs[base])) >> 7;
             int32_t ampR = (v.out * int8_t(regs[base + 1])) >> 7;
-            mainL = Clamp16(mainL + ampL);
-            mainR = Clamp16(mainR + ampR);
-            if (regs[0x4D] & (1u << i)) {
-                echoL = Clamp16(echoL + ampL);
-                echoR = Clamp16(echoR + ampR);
+            if (i == 0) {
+                pendMainL = ampL;
+                pendMainR = ampR;
+                if (regs[0x4D] & 1u) {
+                    pendEchoL = ampL;
+                    pendEchoR = ampR;
+                }
+            } else {
+                mainL = Clamp16(mainL + ampL);
+                mainR = Clamp16(mainR + ampR);
+                if (regs[0x4D] & (1u << i)) {
+                    echoL = Clamp16(echoL + ampL);
+                    echoR = Clamp16(echoR + ampR);
+                }
             }
 
-            if (!v.konDelay) {
-                if (v.interpPos >= 0x4000) {
-                    DecodeBrr(aram, v);
-                    v.brrOffset = uint8_t(v.brrOffset + 2);
-                    if (v.brrOffset >= 9) {
-                        v.brrAddr = uint16_t((v.brrAddr + 9) & 0xFFFF);
-                        // Header bit 0 marks End+Mute (1) and End+Loop (3).
-                        if (v.brrHeader & 1) {
-                            v.brrAddr = v.brrNextAddr;
-                            endx |= uint8_t(1u << i);
-                        }
-                        v.brrOffset = 1;
+            // The decoder keeps running through the key-on delay: the last
+            // three samples of it prime the interpolation buffer.
+            if (v.interpPos >= 0x4000) {
+                DecodeBrr(aram, v);
+                v.brrOffset = uint8_t(v.brrOffset + 2);
+                if (v.brrOffset >= 9) {
+                    v.brrAddr = uint16_t((v.brrAddr + 9) & 0xFFFF);
+                    // Header bit 0 marks End+Mute (1) and End+Loop (3).
+                    if (v.brrHeader & 1) {
+                        v.brrAddr = v.brrNextAddr;
+                        endx |= uint8_t(1u << i);
                     }
+                    v.brrOffset = 1;
                 }
-                // PMON ($2D): voice n's pitch counter is scaled by the output
-                // sample of voice n-1, which this loop has already produced.
-                int step = pitch;
-                if (i > 0 && (regs[0x2D] & (1u << i)))
-                    step = (pitch * (voices[i - 1].out + 0x8000)) >> 15;
-                v.interpPos = uint16_t((v.interpPos & 0x3FFF) + step);
-                if (v.interpPos > 0x7FFF) v.interpPos = 0x7FFF;
             }
+            v.interpPos = uint16_t((v.interpPos & 0x3FFF) + pitch);
+            if (v.interpPos > 0x7FFF) v.interpPos = 0x7FFF;
         }
         MixEcho(aram, mainL, mainR, echoL, echoR, left, right);
     }
@@ -285,9 +338,19 @@ private:
 
     Voice voices[kVoiceCount];
     uint8_t endx = 0;
-    int16_t noise = -0x4000;
+    uint8_t newKon = 0;
+    uint8_t kon = 0;
+    uint8_t konPrev = 0;
+    uint8_t latchedKoff = 0;
+    uint8_t koffPrev = 0;
+    bool everyOtherSample = true;
+    bool latchedNow = false;
+    int32_t pendMainL = 0, pendMainR = 0, pendEchoL = 0, pendEchoR = 0;
+    int16_t noise = 0x4000;
     int counter = 0;
     uint16_t echoOffset = 0;
+    uint16_t echoLength = 0;
+    uint8_t echoBase = 0;
     int16_t echoHistL[8] = {};
     int16_t echoHistR[8] = {};
 
@@ -341,14 +404,11 @@ private:
         Voice& v = voices[voice];
         v.index = voice;
         v.envMode = kAttack;
+        // The start address and the zeroed interpolation buffer are set up by
+        // the first sample of the delay, not here, so a key-on written between
+        // two samples behaves like the hardware.
         v.konDelay = 5;
-        v.interpPos = 0;
         endx &= uint8_t(~(1u << voice));
-        const int entry = ((int(regs[0x5D]) << 8) + int(regs[(voice << 4) + 4]) * 4) & 0xFFFF;
-        // The APU fills these before the voice starts decoding.
-        v.startAddr = uint16_t(aramPtr[entry] | (aramPtr[(entry + 1) & 0xFFFF] << 8));
-        v.loopAddr = uint16_t(aramPtr[(entry + 2) & 0xFFFF] | (aramPtr[(entry + 3) & 0xFFFF] << 8));
-        v.brrNextAddr = v.startAddr;
     }
 
     uint8_t* aramPtr = nullptr;
@@ -443,7 +503,9 @@ private:
 
     void MixEcho(uint8_t* aram, int32_t mainL, int32_t mainR, int32_t echoL,
                  int32_t echoR, int16_t& left, int16_t& right) {
-        const uint16_t base = uint16_t(regs[0x6D]) << 8;
+        // ESA and EDL are latched at the end of the previous sample, so the
+        // first sample after a reset still reads from address 0.
+        const uint16_t base = uint16_t(echoBase) << 8;
         const int ptr = (base + echoOffset) & 0xFFFF;
         const int16_t echoReadL = int16_t(aram[ptr] | (aram[(ptr + 1) & 0xFFFF] << 8));
         const int16_t echoReadR = int16_t(aram[(ptr + 2) & 0xFFFF] | (aram[(ptr + 3) & 0xFFFF] << 8));
@@ -454,19 +516,32 @@ private:
         echoHistL[0] = int16_t(echoReadL >> 1);
         echoHistR[0] = int16_t(echoReadR >> 1);
 
-        int32_t firL = 0, firR = 0;
+        // Each tap is shifted on its own and the partial sum is dropped to 16
+        // bits after the seventh, because the echo loop feeds this back: a
+        // rounding difference of half an LSB circulates and grows.
+        int32_t accL = 0, accR = 0;
         for (int i = 0; i < 8; ++i) {
             const int tap = int8_t(regs[0x0F + (i << 4)]);
-            firL += echoHistL[7 - i] * tap;
-            firR += echoHistR[7 - i] * tap;
+            const int32_t tapL = (echoHistL[7 - i] * tap) >> 6;
+            const int32_t tapR = (echoHistR[7 - i] * tap) >> 6;
+            if (i == 6) {
+                accL = int16_t(accL + tapL);
+                accR = int16_t(accR + tapR);
+            } else if (i == 7) {
+                accL += int16_t(tapL);
+                accR += int16_t(tapR);
+            } else {
+                accL += tapL;
+                accR += tapR;
+            }
         }
-        firL = Clamp16(firL >> 6);
-        firR = Clamp16(firR >> 6);
+        const int32_t firL = Clamp16(accL) & ~1;
+        const int32_t firR = Clamp16(accR) & ~1;
 
-        int32_t l = (mainL * int8_t(regs[0x0C])) >> 7;
-        int32_t r = (mainR * int8_t(regs[0x1C])) >> 7;
-        l += (firL * int8_t(regs[0x2C])) >> 7;
-        r += (firR * int8_t(regs[0x3C])) >> 7;
+        int32_t l = int16_t((mainL * int8_t(regs[0x0C])) >> 7) +
+                    int16_t((firL * int8_t(regs[0x2C])) >> 7);
+        int32_t r = int16_t((mainR * int8_t(regs[0x1C])) >> 7) +
+                    int16_t((firR * int8_t(regs[0x3C])) >> 7);
         l = Clamp16(l);
         r = Clamp16(r);
         if (regs[0x6C] & 0x40) {
@@ -477,8 +552,8 @@ private:
             right = int16_t(r);
         }
 
-        int32_t fbL = echoL + ((firL * int8_t(regs[0x0D])) >> 7);
-        int32_t fbR = echoR + ((firR * int8_t(regs[0x0D])) >> 7);
+        int32_t fbL = echoL + int16_t((firL * int8_t(regs[0x0D])) >> 7);
+        int32_t fbR = echoR + int16_t((firR * int8_t(regs[0x0D])) >> 7);
         fbL = Clamp16(fbL) & ~1;
         fbR = Clamp16(fbR) & ~1;
         if (!(regs[0x6C] & 0x20)) {
@@ -487,8 +562,11 @@ private:
             aram[(ptr + 2) & 0xFFFF] = uint8_t(fbR);
             aram[(ptr + 3) & 0xFFFF] = uint8_t(fbR >> 8);
         }
-        const int length = (regs[0x7D] & 0x0F) * 0x800;
+        // The length is only re-read while the pointer sits at the start of the
+        // buffer, so changing EDL mid-buffer takes effect at the next wrap.
+        if (!echoOffset) echoLength = uint16_t((regs[0x7D] & 0x0F) * 0x800);
         echoOffset = uint16_t(echoOffset + 4);
-        if (echoOffset >= (length ? length : 4)) echoOffset = 0;
+        if (echoOffset >= echoLength) echoOffset = 0;
+        echoBase = regs[0x6D];
     }
 };

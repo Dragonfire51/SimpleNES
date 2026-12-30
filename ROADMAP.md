@@ -118,7 +118,19 @@ Still missing: audio-clock pacing.
 - [x] Mixer resampling from the 32 kHz DSP rate to the configured output rate
       (8 kHz through 48 kHz, linear interpolation in `AudioResampler`).
 - [x] Pitch modulation (`PMON`): voice n's pitch counter is scaled by voice
-      n-1's output sample (`0.6.40`).
+      n-1's output sample (`0.6.40`, corrected in `0.6.75` to
+      `((prev >> 5) * pitch) >> 10`).
+- [x] Sample-exact against the reference DSP (`0.6.75`). `tools/dspcmp.cpp`
+      links `src/dsp.h` and snes9x's `SPC_DSP` into one binary and runs both on
+      the same ARAM and register writes: the fixed program (eight keyed-on
+      voices, noise, PMON, echo) matches all 6,000 samples, and of the random
+      programs two of twenty-four seeds match and the rest differ on a handful
+      of samples (seed 1: 156 of 6,000, worst 95). What it took: `$4C`/`$5C`
+      latched at clocks 29/30 with voice 0 clocked after the latch, the BRR
+      decoder running through the key-on delay, the directory entry re-read
+      every sample, and voice 0's contribution carried into the next sample
+      because the pipeline adds it at phase 0. Still open there: the random
+      programs, which push PMON, noise and echo at the same time.
 - [x] `src/audio_out.h`: `waveOut` ring buffer (no external libraries) with the
       0-200% volume applied, replacing the settings-only Audio menu.
 - [x] Savestate: APU RAM, SPC700 registers, DSP registers (`0.6.37`, payload
