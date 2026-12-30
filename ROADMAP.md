@@ -232,6 +232,27 @@ Still missing: audio-clock pacing.
       intro frames 300 to 600 go from a mean difference of 0.607 to 0.069,
       and the sprite block at frame 486 matches the reference pixel for
       pixel. `TestSpriteHighOamIndex` in `tests/ppu_tests.cpp` pins it.
+- [x] Sprite per-line limits (`0.6.76`): a line evaluates 32 sprites and 34
+      tile columns, drops the rest and reports both in `$213E` bits 6 and 7,
+      which read as a flat zero before. The list is built once per line in OAM
+      order (rotating start from `$2103` bit 7) and `RenderSprites` walks it
+      instead of all 128 entries. Games that cycle OAM on those flags had
+      nothing to cycle on, so a crowded line drew more sprites than the chip
+      and the extra ones covered what should have been in front.
+      `TestSpriteRangeOver` and `TestSpriteTileBudget` pin the limits.
+- [x] Sprite x is nine bits (`0.6.76`): 256..511 hang off the left edge and
+      their visible columns still show, and a raw 256 folds back to 0 the way
+      snes9x does it. Reading eight bits put a sprite at -4 on the right of
+      the screen. `TestSpriteLeftEdge` pins it.
+- [x] Renderer per line, not per priority (`0.6.76`): CGRAM plus INIDISP are
+      resolved once per line into a 256 entry table, each BG layer is decoded
+      once per line into colour plus priority band and composited through the
+      columns it painted, and the tile walk hoists the tile work out of the
+      pixel loop. Random VRAM, 240 line frames: BG1 only 0.87 -> 0.60 ms,
+      BG1..BG3 1.26 -> 1.05, mode 0 four layers 1.81 -> 1.42, mode 7 + sprites
+      0.73 -> 0.50, main + subscreen math 3.27 -> 2.19, sprites alone
+      0.22 -> 0.20. The frame loop is still what decides whether the machine
+      keeps up, so this buys headroom, not a diagnosis.
 - [ ] Latency and drift handling: audio clock as the master clock, frame
       pacing derived from it, silence when the buffer underruns.
 

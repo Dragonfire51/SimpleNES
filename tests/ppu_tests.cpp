@@ -375,6 +375,11 @@ void TestSpriteViaPorts() {
     CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
 }
 
+// Park every sprite below the picture so a test only sees the ones it places.
+void HideAllSprites(Ppu& ppu) {
+    for (int i = 0; i < 128; ++i) ppu.oam[i * 4 + 1] = 240;
+}
+
 void TestSpriteHighOamIndex() {
     Ppu ppu;
     ppu.Reset();
@@ -388,6 +393,7 @@ void TestSpriteHighOamIndex() {
     // Sprites 64 and up index the table at 256 bytes and beyond, which is why
     // the entry offset must not be an 8-bit value. Sprite 4 is hidden, so a
     // sprite that reads its entry by mistake draws nothing at all.
+    HideAllSprites(ppu);
     ppu.oam[4 * 4 + 1] = 240;
     ppu.oam[68 * 4 + 0] = 40;
     ppu.oam[68 * 4 + 1] = 0;  // line 1 is the first visible row
@@ -399,6 +405,90 @@ void TestSpriteHighOamIndex() {
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[1 * 256 + 40], 0xFFFFFFu);
     CHECK_EQ(pixels[1 * 256 + 80], 0xFFFFFFu);
+}
+
+// The PPU evaluates 32 sprites per line; the rest are dropped and $213E bit 6
+// reports it. Games that cycle OAM on that flag need it to behave.
+void TestSpriteRangeOver() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2101, 0x03);  // OBSEL: size 8/16, OBJ tiles at $6000
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x10);
+    ppu.Write(0x2100, 0x0F);
+    SetColor(ppu, 128 + 15, 0x7FFF);
+    for (int i = 0; i < 0x200; ++i) ppu.vram[0x6000 + i] = 0xFFFF;
+    HideAllSprites(ppu);
+    for (int i = 0; i < 33; ++i) {
+        ppu.oam[i * 4 + 0] = i < 32 ? 0 : 100;  // the 33rd sits on its own
+        ppu.oam[i * 4 + 1] = 0;                 // first row is line 1
+    }
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFFFFFFu);
+    CHECK_EQ(pixels[1 * 256 + 100], 0x000000u);  // 33rd sprite dropped
+    CHECK_EQ(ppu.Read(0x213E) & 0x40, 0x40u);
+    CHECK_EQ(ppu.Read(0x213E) & 0x80, 0x00u);
+}
+
+// 34 tile columns per line, counted left to right. Sprites past the budget
+// never fetch, so they are simply not there.
+void TestSpriteTileBudget() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2101, 0x00);  // OBSEL: small 8x8, large 16x16, tiles at $0000
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x10);
+    ppu.Write(0x2100, 0x0F);
+    SetColor(ppu, 128 + 15, 0x7FFF);
+    for (int i = 0; i < 0x10; ++i) ppu.vram[i] = 0xFFFF;  // tile 0 is solid
+    HideAllSprites(ppu);
+    // Sixteen 16x16 sprites with a transparent tile eat 32 of the 34 columns.
+    for (int i = 0; i < 16; ++i) {
+        ppu.oam[i * 4 + 0] = uint8_t(i * 16);
+        ppu.oam[i * 4 + 1] = 0;
+        ppu.oam[i * 4 + 2] = 4;  // tile 4: transparent
+        ppu.oam[0x200 + (i >> 2)] |= uint8_t(0x02 << ((i & 3) * 2));
+    }
+    // Two 8x8 sprites fill the budget and the third is dropped.
+    const int xs[3] = {100, 120, 140};
+    for (int k = 0; k < 2; ++k) {
+        ppu.oam[(16 + k) * 4 + 0] = uint8_t(xs[k]);
+        ppu.oam[(16 + k) * 4 + 1] = 0;
+        ppu.oam[(16 + k) * 4 + 2] = 0;
+    }
+    auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[1 * 256 + xs[0]], 0xFFFFFFu);
+    CHECK_EQ(pixels[1 * 256 + xs[1]], 0xFFFFFFu);
+    CHECK_EQ(ppu.Read(0x213E) & 0x80, 0x00u);  // 34 columns still fit
+
+    ppu.oam[18 * 4 + 0] = uint8_t(xs[2]);
+    ppu.oam[18 * 4 + 1] = 0;
+    ppu.oam[18 * 4 + 2] = 0;
+    pixels = Frame(ppu);
+    CHECK_EQ(pixels[1 * 256 + xs[0]], 0xFFFFFFu);
+    CHECK_EQ(pixels[1 * 256 + xs[2]], 0x000000u);  // past 34 columns
+    CHECK_EQ(ppu.Read(0x213E) & 0x80, 0x80u);
+}
+
+// OAM x is nine bits signed, so 256..511 hang off the left edge and still show
+// their visible columns instead of vanishing.
+void TestSpriteLeftEdge() {
+    Ppu ppu;
+    ppu.Reset();
+    ppu.Write(0x2101, 0x03);
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x10);
+    ppu.Write(0x2100, 0x0F);
+    SetColor(ppu, 128 + 15, 0x7FFF);
+    for (int i = 0; i < 0x200; ++i) ppu.vram[0x6000 + i] = 0xFFFF;
+    HideAllSprites(ppu);
+    ppu.oam[0 * 4 + 0] = 0xFC;  // -4
+    ppu.oam[0 * 4 + 1] = 0;
+    ppu.oam[0x200 + 0] = 0x01;  // X high bit set: x = 256 - 4
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFFFFFFu);
+    CHECK_EQ(pixels[1 * 256 + 3], 0xFFFFFFu);
+    CHECK_EQ(pixels[1 * 256 + 4], 0x000000u);
 }
 
 void TestSpriteFlipOrder() {
@@ -713,6 +803,9 @@ int main() {
     TestSpriteSizeBit();
     TestSpriteHighTilePage();
     TestSpriteHighOamIndex();
+    TestSpriteRangeOver();
+    TestSpriteTileBudget();
+    TestSpriteLeftEdge();
     TestBgCharBaseNibble();
     TestMode0Render();
     TestTransparencyAndBlank();

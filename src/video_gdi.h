@@ -13,6 +13,7 @@ class VideoGDI final : public IVideoBackend {
     HGDIOBJ m_oldBitmap = nullptr;
     int m_memW = 0;
     int m_memH = 0;
+    HBRUSH m_black = nullptr;
 
     bool EnsureBuffer(int width, int height) {
         if (m_memDc && m_memW == width && m_memH == height) return true;
@@ -71,10 +72,11 @@ public:
         const RECT target = aero::ComputeVideoRect(m_clientW, m_clientH, texWidth, texHeight);
         if (!EnsureBuffer(m_clientW, m_clientH)) return;
 
-        HBRUSH black = CreateSolidBrush(RGB(0, 0, 0));
+        // The brush lives as long as the window: creating and deleting one per
+        // frame is GDI churn for nothing.
+        if (!m_black) m_black = CreateSolidBrush(RGB(0, 0, 0));
         RECT full{0, 0, m_clientW, m_clientH};
-        FillRect(m_memDc, &full, black);
-        DeleteObject(black);
+        FillRect(m_memDc, &full, m_black);
 
         // COLORONCOLOR drops pixels instead of averaging them, so the upscale
         // stays as blocky as the GL_NEAREST path in the OpenGL backend.
@@ -105,6 +107,10 @@ public:
             if (m_oldBitmap) SelectObject(m_memDc, m_oldBitmap);
             if (m_memBitmap) DeleteObject(m_memBitmap);
             DeleteDC(m_memDc);
+        }
+        if (m_black) {
+            DeleteObject(m_black);
+            m_black = nullptr;
         }
         m_memDc = nullptr;
         m_memBitmap = nullptr;

@@ -260,6 +260,7 @@ private:
         const int vblankLines = Scanlines() - visibleLines;
         m_hdma.StartFrame(m_bus);
         m_bus.SetVblankFlag(true);
+        m_ppu.BeginVBlank();
         m_ppu.SetBeamPosition(0, visibleLines);
         if (m_bus.IoByte(0x4200) & 0x80) m_cpu.TriggerNmi();  // NMITIMEN bit 7
 

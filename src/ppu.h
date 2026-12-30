@@ -52,6 +52,9 @@ inline constexpr uint8_t kBrightnessRamp[16][32] = {
 class Ppu {
 public:
     static constexpr int kWidth = 256;
+    // Per-line OBJ limits: 32 sprites and 34 tile columns.
+    static constexpr int kSpritesPerLine = 32;
+    static constexpr int kSpriteTilesPerLine = 34;
     static constexpr int kHeight = 239;  // full NTSC frame, including overscan
     static constexpr int kVisibleHeight = 224;
     static constexpr uint32_t kVramWords = 0x8000;
@@ -86,6 +89,31 @@ public:
     uint8_t oamLatch = 0;     // first byte of the low-table pair
     uint8_t fixedColor[3] = {};  // COLDATA red/green/blue, 5 bits each
     int8_t mathLayer[kWidth] = {};  // layer that won each column of the line
+    // $213E bits 6 (range over) and 7 (time over), set while a line drops
+    // sprites past the 32-sprite or 34-tile limit, cleared at vblank.
+    uint8_t stat77 = 0;
+    // Decoded BG layers for the line being rendered: bgPix is the colour the
+    // palette gives, bgPrio is 0 for transparent and 1/2 for the low and high
+    // priority band of the tile.
+    // CGRAM plus INIDISP resolved once per line instead of per pixel. The key
+    // changes whenever CGRAM is written (HDMA colour cycling writes it every
+    // line) or the brightness moves.
+    uint32_t linePal[kWidth] = {};
+    // Decoded BG layers for the line being rendered: the palette colour and the
+    // priority band (0 transparent, 1 low, 2 high) of every column.
+    uint32_t bgPix[4 * kWidth] = {};
+    uint8_t bgPrio[4 * kWidth] = {};
+    // Columns each layer actually painted, per band, so the priority chain
+    // walks those instead of scanning the whole line again.
+    uint8_t bgCols[4][2][kWidth] = {};
+    uint16_t bgColsN[4][2] = {};
+    uint8_t bgDecoded = 0;  // layers already decoded for this line
+    uint32_t linePalKey = 0xFFFFFFFFu;
+    uint32_t cgramSerial = 0;
+    uint8_t sprIndex[kSpritesPerLine] = {};
+    uint8_t sprTiles[kSpritesPerLine] = {};  // tile columns the budget leaves
+    int sprLineCount = 0;
+    int sprLineY = -1;
     uint8_t latch = 0;          // $2139/$213A style low/high latch
     uint8_t m7Latch = 0;
     int beamH = 0;
@@ -143,6 +171,16 @@ public:
         hFlip = vFlip = fieldFlag = false;
         mdr = 0;
         frames = 0;
+        stat77 = 0;
+        sprLineCount = 0;
+        sprLineY = -1;
+    }
+
+    // $213E reports the range/time over flags of the frame that just ended;
+    // the PPU clears them when vblank starts.
+    void BeginVBlank() {
+        stat77 = 0;
+        sprLineY = -1;
     }
 
     // Savestate block: VRAM, CGRAM, OAM, the forty registers and the internal
@@ -240,6 +278,10 @@ public:
         bgofsPPU2 = in.U8();
         m7byte = in.U8();
         frames = in.U64();
+        // CGRAM, OAM and the registers just changed behind the caches' backs.
+        linePalKey = 0xFFFFFFFFu;
+        sprLineY = -1;
+        stat77 = 0;
         return in.Ok() && in.U32() == kFieldCount;
     }
 
@@ -297,7 +339,9 @@ public:
                     mdr = uint8_t((latchedV >> 8) | (mdr & 0xFE));
                 }
                 return mdr;
-            case 0x3E: return 0;  // STAT77
+            case 0x3E:  // STAT77: range/time over, plus the PPU1 version
+                mdr = uint8_t((mdr & 0x10) | stat77 | 0x01);
+                return mdr;
             case 0x3F: {          // STAT78: field, region and the latch flag
                 // Bit 6 reports a latch since the last read here, and stays set
                 // while $4201 bit 7 is clear (bsnes STAT78).
@@ -365,6 +409,7 @@ public:
                 } else {
                     cgram[((cgramAddress << 1) | 1) & 0x1FF] = value;
                     cgramAddress = uint16_t((cgramAddress + 1) & 0xFF);
+                    ++cgramSerial;
                 }
                 cgramLow = !cgramLow;
                 break;
@@ -500,7 +545,12 @@ public:
             std::fill(out + y * kWidth, out + (y + 1) * kWidth, 0u);
             return;
         }
-        const uint32_t backdrop = Color(0);
+        const uint32_t palKey = (cgramSerial << 4) | uint32_t(regs[0x00] & 0x0F);
+        if (palKey != linePalKey) {
+            linePalKey = palKey;
+            for (int i = 0; i < 256; ++i) linePal[i] = Color(i);
+        }
+        const uint32_t backdrop = linePal[0];
         const bool backdropMath = (regs[0x31] & 0x20) != 0;
         for (int x = 0; x < kWidth; ++x) {
             uint32_t color = backdrop;
@@ -551,8 +601,16 @@ public:
             spr[0] = 1; spr[1] = 3; spr[2] = 4; spr[3] = 6;
             maxPriority = 6;
         }
+        bool layerUsed[4] = {low[0] || high[0], low[1] || high[1],
+                             low[2] || high[2], low[3] || high[3]};
+        bgDecoded = 0;
+        // With the subscreen in the math the whole layer is needed, not just
+        // the columns the main screen still had room for.
+        const bool subOn = (regs[0x30] & 0x02) != 0;
         // Draw from the front-most priority down so the first opaque pixel
-        // wins, matching the PPU's fixed priority chain.
+        // wins, matching the PPU's fixed priority chain. A layer is decoded the
+        // first time one of its bands comes up, skipping the columns the front
+        // layers already claimed, and its other band then reuses the decode.
         if (mode == 7) {
             const int sprMode7[4] = {1, 3, 4, 5};
             for (int p = 5; p >= 3; --p) RenderSprites(out, y, opaque, p, sprMode7);
@@ -561,16 +619,154 @@ public:
         } else {
             for (int p = maxPriority; p >= 1; --p) {
                 for (int layer = 0; layer < 4; ++layer) {
-                    if (low[layer] == 0 && high[layer] == 0) continue;
-                    if (low[layer] != p && high[layer] != p) continue;
-                    RenderBg(out, layer, bpp[layer], y, opaque, p, low[layer], high[layer]);
+                    if (!layerUsed[layer] || !BgEnabled(layer)) continue;
+                    const bool wantHigh = high[layer] == p;
+                    if (!wantHigh && low[layer] != p) continue;
+                    if (!(bgDecoded & (1u << layer))) {
+                        DecodeBgLine(layer, bpp[layer], y, subOn ? nullptr : opaque);
+                        bgDecoded |= uint8_t(1u << layer);
+                    }
+                    CompositeBgBand(out, layer, y, wantHigh, opaque);
                 }
                 bool spriteAtPriority = false;
                 for (int q = 0; q < 4; ++q) spriteAtPriority |= (spr[q] == p);
                 if (spriteAtPriority) RenderSprites(out, y, opaque, p, spr);
             }
         }
-        RenderSubscreen(out, y, backdrop, mode);
+        RenderSubscreen(out, y, backdrop, mode, bpp, layerUsed);
+    }
+
+    // Walks one BG layer along a scanline and hands each run of identical
+    // pixels to `emit`. Everything that only depends on the tile is hoisted
+    // out of the pixel loop and the tilemap entry is re-read only when the
+    // source crosses a tile, so there is no division per pixel. `opaque`, when
+    // given, skips runs the front layers already covered before decoding them.
+    void DecodeBgLine(int layer, int bpp, int y, const bool* opaque) {
+        bgColsN[layer][0] = 0;
+        bgColsN[layer][1] = 0;
+        const uint8_t charReg = layer < 2 ? 0x0B : 0x0C;
+        const int nibble = (layer & 1) ? 4 : 0;
+        // $210B/$210C give the character base in 4 KiB units, which is also the
+        // VRAM word address here.
+        const uint32_t charBase = uint32_t((regs[charReg] >> nibble) & 0x0F) << 12;
+        const int mosaic = ((regs[0x06] >> (layer + 4)) & 1) ? ((regs[0x06] & 0x0F) + 1) : 1;
+        const int tileSize = ((regs[0x05] >> (4 + layer)) & 1) ? 16 : 8;
+        const int tileShift = tileSize == 16 ? 4 : 3;
+        const int scrollH = bgH[layer] & 0x3FF;
+        const int syBase = (mosaic > 1 ? y - (y % mosaic) : y) + (bgV[layer] & 0x3FF);
+        const int tileY = syBase / tileSize;
+        const int fineY = syBase - tileY * tileSize;
+        const int bgMode = BgMode();
+        const bool direct = (regs[0x30] & 0x01) &&
+                            (bgMode == 3 || bgMode == 4 || bgMode == 7);
+        uint32_t* rowPix = bgPix + layer * kWidth;
+        uint8_t* rowPrio = bgPrio + layer * kWidth;
+        int cachedCell = -1;
+        int cachedGroup = -1;
+        uint16_t entry = 0;
+        int tileAddress = 0;
+        int tilePixels = 0;
+        bool tileHigh = false;
+        int px = 0;
+        int step = 0;
+        auto enterTile = [&](int srcX) {
+            const int cell = srcX >> tileShift;
+            if (cell != cachedCell) {
+                cachedCell = cell;
+                entry = TilemapEntry(layer, srcX, syBase, tileSize);
+            }
+            const int fineX = srcX & (tileSize - 1);
+            const bool flipX = (entry & 0x4000) != 0;
+            const bool flipY = (entry & 0x8000) != 0;
+            const int fineYFlip = flipY ? tileSize - 1 - fineY : fineY;
+            const int fx = flipX ? tileSize - 1 - fineX : fineX;
+            int tile = entry & 0x03FF;
+            if (tileSize == 16) tile = (tile + (fineYFlip >> 3) * 16 + (fx >> 3)) & 0x03FF;
+            px = fx & 7;
+            step = flipX ? -1 : 1;
+            tileAddress = int(charBase + uint32_t(tile) * uint32_t(bpp * 4)) +
+                          (fineYFlip & 7);
+            tilePixels = int((entry >> 10) & 0x07) * (1 << bpp);
+            tileHigh = (entry & 0x2000) != 0;
+        };
+        auto decodePixel = [&](int x, int run) {
+            const uint32_t word0 = vram[uint32_t(tileAddress) & 0x7FFF];
+            int color = int(((word0 >> (7 - px)) & 1) | (((word0 >> (15 - px)) & 1) << 1));
+            for (int bit = 2; bit < bpp; bit += 2) {
+                const uint32_t word = vram[uint32_t(tileAddress + (bit / 2) * 8) & 0x7FFF];
+                color |= int(((word >> (7 - px)) & 1) << bit);
+                color |= int(((word >> (15 - px)) & 1) << (bit + 1));
+            }
+            if (color == 0) {
+                for (int i = 0; i < run; ++i) rowPrio[x + i] = 0;  // lower layers show
+                return;
+            }
+            const int index = tilePixels + color;
+            const uint32_t pixel = direct ? DirectColor(index, entry) : linePal[index & 0xFF];
+            const int band = tileHigh ? 1 : 0;
+            uint8_t* cols = bgCols[layer][band];
+            int count = bgColsN[layer][band];
+            for (int i = 0; i < run; ++i) {
+                rowPix[x + i] = pixel;
+                rowPrio[x + i] = uint8_t(band + 1);
+                cols[count++] = uint8_t(x + i);
+            }
+            bgColsN[layer][band] = uint16_t(count);
+        };
+        if (mosaic == 1) {
+            // Common case: one source column per screen pixel.
+            for (int x = 0; x < kWidth; ++x) {
+                if (opaque && opaque[x]) continue;
+                const int srcX = x + scrollH;
+                const int group = srcX >> 3;  // one character tile is 8 wide
+                if (group != cachedGroup) {
+                    cachedGroup = group;
+                    enterTile(srcX);
+                }
+                decodePixel(x, 1);
+                px += step;
+            }
+            return;
+        }
+        int x = 0;
+        int srcX = scrollH;
+        while (x < kWidth) {
+            const int run = std::min(mosaic, kWidth - x);
+            if (opaque) {
+                bool anyOpen = false;
+                for (int i = 0; i < run && !anyOpen; ++i) anyOpen = !opaque[x + i];
+                if (!anyOpen) {
+                    x += run;
+                    ++srcX;
+                    continue;
+                }
+            }
+            const int group = srcX >> 3;
+            if (group != cachedGroup) {
+                cachedGroup = group;
+                enterTile(srcX);
+            }
+            decodePixel(x, run);
+            x += run;
+            px += step;
+            ++srcX;
+        }
+    }
+
+    // Copies one priority band of an already decoded layer into the line.
+    void CompositeBgBand(uint32_t* out, int layer, int y, bool high, bool* opaque) {
+        const int band = high ? 1 : 0;
+        const uint32_t* rowPix = bgPix + layer * kWidth;
+        const uint8_t* cols = bgCols[layer][band];
+        const int count = bgColsN[layer][band];
+        uint32_t* row = out + y * kWidth;
+        for (int i = 0; i < count; ++i) {
+            const int x = cols[i];
+            if (opaque[x] || !WindowAllows(layer, x)) continue;
+            row[x] = ApplyMath(layer, rowPix[x]);
+            mathLayer[x] = int8_t(layer);
+            opaque[x] = true;
+        }
     }
 
     // Tilemap entry for a screen position, honouring the 32x32/64x32 layout bits.
@@ -605,9 +801,61 @@ private:
         {16, 16, 64, 64}, {32, 32, 64, 64}, {16, 32, 32, 64}, {16, 32, 32, 64},
     };
 
-    void RenderSprites(uint32_t* out, int onlyY = -1, bool* opaque = nullptr,
+    // OAM x is nine bits signed: 256..511 are the sprites hanging off the left
+    // edge, which the hardware still draws in part.
+    static int SpriteX(int rawX) {
+        if (rawX == 256) return 0;  // the one value the hardware folds back
+        return rawX >= 256 ? rawX - 512 : rawX;
+    }
+
+    void BuildSpriteLine(int y) {
+        sprLineY = y;
+        sprLineCount = 0;
+        const int sizeCode = (regs[0x01] >> 5) & 0x07;
+        int budget = kSpriteTilesPerLine;
+        const int first = (regs[0x03] & 0x80) ? ((oamAddress >> 2) & 127) : 0;
+        for (int i = 0; i < 128; ++i) {
+            const int sprite = (first + i) & 127;
+            const int base = sprite * 4;
+            const uint8_t high = oam[0x200 + (sprite >> 2)];
+            const int shift = (sprite & 3) * 2;
+            const bool big = ((high >> (shift + 1)) & 1) != 0;
+            const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
+            const int spriteH = kSpriteSizes[sizeCode][big ? 3 : 1];
+            // Framebuffer row r is hardware line r+1 and OAM y is the line
+            // before the sprite's first one.
+            const int y0 = oam[base + 1] + 1;
+            if (y < y0 || y >= y0 + spriteH) continue;
+            const int x0 = SpriteX(int(oam[base]) + (((high >> shift) & 1) << 8));
+            if (x0 <= -spriteW || x0 > 256) continue;
+            // The PPU evaluates 32 sprites per line and drops the rest.
+            if (sprLineCount >= kSpritesPerLine) {
+                stat77 |= 0x40;
+                break;
+            }
+            const int slot = sprLineCount++;
+            sprIndex[slot] = uint8_t(sprite);
+            sprTiles[slot] = 0;
+            const int columns = (spriteW + 7) / 8;
+            for (int tx = 0; tx < columns; ++tx) {
+                const int left = x0 + tx * 8;
+                if (left < -7 || left > 255) continue;  // no pixel on screen
+                // 34 tile columns per line: past that the PPU stops fetching.
+                if (budget <= 0) {
+                    stat77 |= 0x80;
+                    continue;
+                }
+                --budget;
+                ++sprTiles[slot];
+            }
+        }
+    }
+
+    void RenderSprites(uint32_t* out, int onlyY, bool* opaque = nullptr,
                        int onlyPriority = -1, const int* priorityTable = nullptr) {
         if (!(regs[0x2C] & 0x10)) return;  // $212C bit 4: OBJ enabled
+        if (onlyY < 0 || onlyY > RenderHeight()) return;
+        if (sprLineY != onlyY) BuildSpriteLine(onlyY);
         const uint8_t objsel = regs[0x01];
         const int sizeCode = (objsel >> 5) & 0x07;
         // OBSEL bits 0-1 give the sprite tile base in 16 KiB steps. Tile
@@ -617,114 +865,63 @@ private:
         const uint32_t nameGap = 0x1000u + (uint32_t((objsel >> 3) & 0x03) << 12);
         // Higher OAM entries have lower priority, so walk forward and let the
         // first sprite that reaches a pixel keep it.
-        // $2103 bit 7 rotates the starting point for priority purposes.
-        const int first = (regs[0x03] & 0x80) ? ((oamAddress >> 2) & 127) : 0;
-        for (int i = 0; i < 128; ++i) {
-            const int sprite = (first + i) & 127;
-            const int base = sprite * 4;  // 0..0x1FC: an 8-bit index wraps at sprite 64
+        for (int i = 0; i < sprLineCount; ++i) {
+            const int sprite = sprIndex[i];
+            const int base = sprite * 4;
             const uint8_t attr = oam[base + 3];
             const int priority = (attr >> 4) & 0x03;
             const int globalPriority = priorityTable ? priorityTable[priority] : priority;
             if (onlyPriority >= 0 && globalPriority != onlyPriority) continue;
             const uint8_t high = oam[0x200 + (sprite >> 2)];
             const int shift = (sprite & 3) * 2;
-            const int xHigh = ((high >> shift) & 1) << 8;
-            const bool big = ((high >> (shift + 1)) & 1) != 0;
-            const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
-            const int spriteH = kSpriteSizes[sizeCode][big ? 3 : 1];
-            const int x0 = int(oam[base]) + xHigh;
-            // Framebuffer row r is hardware line r+1 (line 0 is the
-            // pre-render line the picture hides) and OAM y is the line before
-            // the sprite's first one, so a sprite with OAM y covers rows
-            // y+1..y+height. Measured on 600 frames of Super Mario World:
-            // 550 sprites matched the reference one row lower.
+            const int x0 = SpriteX(int(oam[base]) + (((high >> shift) & 1) << 8));
             const int y0 = oam[base + 1] + 1;
-            if (x0 >= 256) continue;
             const int tile = oam[base + 2] | ((attr & 1) << 8);
             const int palette = 128 + ((attr & 0x0E) << 3);
             const bool flipX = (attr & 0x40) != 0;
             const bool flipY = (attr & 0x80) != 0;
+            const bool big = ((high >> (shift + 1)) & 1) != 0;
+            const int spriteW = kSpriteSizes[sizeCode][big ? 2 : 0];
             const int tilesX = (spriteW + 7) / 8;
-            const int tilesY = (spriteH + 7) / 8;
             const int blockRows = spriteW / 8;
-            // RenderLine only ever asks for one scanline. The old code walked
-            // every tile and every pixel of every sprite and discarded the
-            // other rows, which made large sprites and Mode 7 intros crawl.
-            if (onlyY >= 0) {
-                if (onlyY < y0 || onlyY >= y0 + spriteH) continue;
-                const int ty = (onlyY - y0) / 8;
-                const int rowInTile = (onlyY - y0) % 8;
-                const int srcPy = flipY ? 7 - rowInTile : rowInTile;
-                const int tileRow = flipY
-                    ? (ty / blockRows) * blockRows + (blockRows - 1 - ty % blockRows)
-                    : ty;
-                for (int tx = 0; tx < tilesX; ++tx) {
-                    const int tileCol = flipX ? tilesX - 1 - tx : tx;
-                    const int chrx = ((tile & 0x0F) + tileCol) & 0x0F;
-                    const int chry = (((tile >> 4) & 0x0F) + tileRow) & 0x0F;
-                    const int nameSelect = (tile >> 8) & 1;
-                    const int tileNumber = (nameSelect << 8) | (chry << 4) | chrx;
-                    const uint32_t address = charBase +
-                        (nameSelect ? nameGap : 0u) +
-                        uint32_t(tileNumber & 0xFF) * 16u;
-                    for (int px = 0; px < 8; ++px) {
-                        const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
-                        if (sx < 0 || sx >= kWidth) continue;
-                        if (opaque && opaque[sx]) continue;
-                        int color = 0;
-                        for (int bit = 0; bit < 4; bit += 2) {
-                            const uint32_t plane = address + uint32_t(srcPy) + (bit ? 8u : 0u);
-                            const uint8_t low = uint8_t(vram[plane & 0x7FFF] & 0xFF);
-                            const uint8_t high = uint8_t(vram[plane & 0x7FFF] >> 8);
-                            color |= ((low >> (7 - px)) & 1) << bit;
-                            color |= ((high >> (7 - px)) & 1) << (bit + 1);
-                        }
-                        if (color == 0) continue;
-                        out[onlyY * kWidth + sx] = ApplyMath(-1, Color(palette + color));
-                        mathLayer[sx] = 4;
-                        if (opaque) opaque[sx] = true;
+            const int ty = (onlyY - y0) / 8;
+            const int rowInTile = (onlyY - y0) % 8;
+            const int srcPy = flipY ? 7 - rowInTile : rowInTile;
+            // Vertical flip reverses each width-sized block instead of the
+            // whole sprite, which is how the PPU walks non-square sprites.
+            const int tileRow = flipY
+                ? (ty / blockRows) * blockRows + (blockRows - 1 - ty % blockRows)
+                : ty;
+            int drawn = 0;
+            for (int tx = 0; tx < tilesX; ++tx) {
+                const int left = x0 + tx * 8;
+                if (left < -7 || left > 255) continue;
+                if (drawn >= sprTiles[i]) break;  // tile budget ran out
+                ++drawn;
+                // Tile columns wrap within the 16x16 name grid.
+                const int tileCol = flipX ? tilesX - 1 - tx : tx;
+                const int chrx = ((tile & 0x0F) + tileCol) & 0x0F;
+                const int chry = (((tile >> 4) & 0x0F) + tileRow) & 0x0F;
+                const int nameSelect = (tile >> 8) & 1;
+                const int tileNumber = (nameSelect << 8) | (chry << 4) | chrx;
+                const uint32_t address = charBase + (nameSelect ? nameGap : 0u) +
+                    uint32_t(tileNumber & 0xFF) * 16u;
+                for (int px = 0; px < 8; ++px) {
+                    const int sx = left + (flipX ? 7 - px : px);
+                    if (sx < 0 || sx >= kWidth) continue;
+                    if (opaque && opaque[sx]) continue;
+                    int color = 0;
+                    for (int bit = 0; bit < 4; bit += 2) {
+                        const uint32_t plane = address + uint32_t(srcPy) + (bit ? 8u : 0u);
+                        const uint8_t low = uint8_t(vram[plane & 0x7FFF] & 0xFF);
+                        const uint8_t hi = uint8_t(vram[plane & 0x7FFF] >> 8);
+                        color |= ((low >> (7 - px)) & 1) << bit;
+                        color |= ((hi >> (7 - px)) & 1) << (bit + 1);
                     }
-                }
-                continue;
-            }
-            for (int ty = 0; ty < tilesY; ++ty) {
-                for (int tx = 0; tx < tilesX; ++tx) {
-                    // Flips mirror the whole sprite grid. Vertical flip
-                    // reverses each width-sized block instead of the full
-                    // height, which is how the PPU walks non-square sprites.
-                    const int tileCol = flipX ? tilesX - 1 - tx : tx;
-                    const int tileRow = flipY
-                        ? (ty / blockRows) * blockRows + (blockRows - 1 - ty % blockRows)
-                        : ty;
-                    // Tile columns and rows wrap within the 16x16 name grid.
-                    const int chrx = ((tile & 0x0F) + tileCol) & 0x0F;
-                    const int chry = (((tile >> 4) & 0x0F) + tileRow) & 0x0F;
-                    const int nameSelect = (tile >> 8) & 1;
-                    const int tileNumber = (nameSelect << 8) | (chry << 4) | chrx;
-                    const uint32_t address = charBase +
-                        (nameSelect ? nameGap : 0u) +
-                        uint32_t(tileNumber & 0xFF) * 16u;
-                    for (int py = 0; py < 8; ++py) {
-                        const int srcPy = flipY ? 7 - py : py;
-                        for (int px = 0; px < 8; ++px) {
-                            const int sx = x0 + tx * 8 + (flipX ? 7 - px : px);
-                            const int sy = y0 + ty * 8 + py;
-                            if (sx < 0 || sx >= kWidth || sy < 0 || sy >= RenderHeight()) continue;
-                            if (opaque && opaque[sx]) continue;
-                            int color = 0;
-                            for (int bit = 0; bit < 4; bit += 2) {
-                                const uint32_t plane = address + uint32_t(srcPy) + (bit ? 8u : 0u);
-                                const uint8_t low = uint8_t(vram[plane & 0x7FFF] & 0xFF);
-                                const uint8_t high = uint8_t(vram[plane & 0x7FFF] >> 8);
-                                color |= ((low >> (7 - px)) & 1) << bit;
-                                color |= ((high >> (7 - px)) & 1) << (bit + 1);
-                            }
-                            if (color == 0) continue;
-                            out[sy * kWidth + sx] = ApplyMath(-1, Color(palette + color));
-                            mathLayer[sx] = 4;
-                            if (opaque) opaque[sx] = true;
-                        }
-                    }
+                    if (color == 0) continue;
+                    out[onlyY * kWidth + sx] = ApplyMath(-1, linePal[(palette + color) & 0xFF]);
+                    mathLayer[sx] = 4;
+                    if (opaque) opaque[sx] = true;
                 }
             }
         }
@@ -839,32 +1036,30 @@ private:
     // $2130 bit 1 ("add subscreen") makes every math-enabled pixel a sum of
     // the main pixel and the subscreen pixel at that column, backdrop
     // included, so the line can only be finished once the sub screen exists.
-    void RenderSubscreen(uint32_t* out, int y, uint32_t backdrop, int mode) {
+    void RenderSubscreen(uint32_t* out, int y, uint32_t backdrop, int mode,
+                         const int* bpp, const bool* layerUsed) {
+        (void)backdrop;
         if ((regs[0x30] & 0x02) == 0) return;
         uint32_t sub[kWidth];
         for (int x = 0; x < kWidth; ++x) sub[x] = 0xFFFFFFFF;
-        const uint8_t ts = regs[0x2D];
-        if (mode == 0) {
-            for (int layer = 0; layer < 4; ++layer)
-                if (ts & (1u << layer)) RenderBgLine(sub, layer, 2, y, nullptr, true);
-        } else if (mode == 1) {
-            if (ts & 0x01) RenderBgLine(sub, 0, 4, y, nullptr, true);
-            if (ts & 0x02) RenderBgLine(sub, 1, 4, y, nullptr, true);
-            if (ts & 0x04) RenderBgLine(sub, 2, 2, y, nullptr, true);
-        } else if (mode == 2) {
-            if (ts & 0x01) RenderBgLine(sub, 0, 4, y, nullptr, true);
-            if (ts & 0x02) RenderBgLine(sub, 1, 4, y, nullptr, true);
-        } else if (mode == 3) {
-            if (ts & 0x01) RenderBgLine(sub, 0, 8, y, nullptr, true);
-            if (ts & 0x02) RenderBgLine(sub, 1, 4, y, nullptr, true);
-        } else if (mode == 4) {
-            if (ts & 0x01) RenderBgLine(sub, 0, 8, y, nullptr, true);
-            if (ts & 0x02) RenderBgLine(sub, 1, 2, y, nullptr, true);
-        } else if (mode == 5) {
-            if (ts & 0x01) RenderBgLine(sub, 0, 4, y, nullptr, true);
-            if (ts & 0x02) RenderBgLine(sub, 1, 2, y, nullptr, true);
-        } else if (mode == 6) {
-            if (ts & 0x01) RenderBgLine(sub, 0, 4, y, nullptr, true);
+        // The subscreen is decoded from the same layers the main screen used,
+        // gated by its own mask ($212D) and window ($212F).
+        if (mode != 7) {
+            const uint8_t ts = regs[0x2D];
+            for (int layer = 0; layer < 4; ++layer) {
+                if (!(ts & (1u << layer)) || !layerUsed[layer]) continue;
+                if (!BgEnabled(layer)) continue;
+                if (!(bgDecoded & (1u << layer))) {
+                    DecodeBgLine(layer, bpp[layer], y, nullptr);
+                    bgDecoded |= uint8_t(1u << layer);
+                }
+                const uint32_t* rowPix = bgPix + layer * kWidth;
+                const uint8_t* rowPrio = bgPrio + layer * kWidth;
+                for (int x = 0; x < kWidth; ++x) {
+                    if (rowPrio[x] == 0 || !WindowAllows(layer, x, true)) continue;
+                    sub[x] = rowPix[x];
+                }
+            }
         }
         for (int x = 0; x < kWidth; ++x) {
             if (!ColorWindowAllows(x)) continue;
@@ -939,7 +1134,7 @@ private:
                 const int color = vram[(tile * 64 + (py & 7) * 8 + (px & 7)) & 0x7FFF] >> 8;
                 if (color == 0) continue;
                 if (!WindowAllows(0, x)) continue;
-                const uint32_t pixel = (regs[0x30] & 0x01) ? DirectColor(color, 0) : Color(color);
+                const uint32_t pixel = (regs[0x30] & 0x01) ? DirectColor(color, 0) : linePal[color];
                 out[y * kWidth + x] = ApplyMath(0, pixel);
                 mathLayer[x] = 0;
                 if (opaque) opaque[x] = true;
@@ -947,81 +1142,4 @@ private:
         }
     }
 
-    void RenderBg(uint32_t* out, int layer, int bpp, int onlyY = -1, bool* opaque = nullptr,
-                  int onlyPriority = -1, int prioLow = 0, int prioHigh = 0) {
-        if (!BgEnabled(layer)) return;
-        const int firstY = onlyY >= 0 ? onlyY : 0;
-        const int lastY = onlyY >= 0 ? onlyY : RenderHeight() - 1;
-        for (int y = firstY; y <= lastY; ++y) {
-            RenderBgLine(out + y * kWidth, layer, bpp, y, opaque, false, onlyPriority,
-                         prioLow, prioHigh);
-        }
-    }
-
-    void RenderBgLine(uint32_t* row, int layer, int bpp, int y, bool* opaque, bool sub,
-                      int onlyPriority = -1, int prioLow = 0, int prioHigh = 0) {
-        const bool charLow = layer < 2;
-        const uint8_t charReg = charLow ? 0x0B : 0x0C;
-        const int nibble = (layer & 1) ? 4 : 0;
-        // $210B/$210C give the character base in 4 KiB units, which is also the
-        // VRAM word address here.
-        const uint32_t charBase = uint32_t((regs[charReg] >> nibble) & 0x0F) << 12;
-        const int mosaic = ((regs[0x06] >> (layer + 4)) & 1) ? ((regs[0x06] & 0x0F) + 1) : 1;
-        const int tileSize = ((regs[0x05] >> (4 + layer)) & 1) ? 16 : 8;
-        const int scrollH = bgH[layer] & 0x3FF;
-        const int syBase = (mosaic > 1 && (y % mosaic) ? y - (y % mosaic) : y) +
-                           (bgV[layer] & 0x3FF);
-        const int tileY = syBase / tileSize;
-        int fineY = syBase - tileY * tileSize;
-        int cachedTileX = -1;
-        uint16_t entry = 0;
-        for (int x = 0; x < kWidth; ++x) {
-            if (!WindowAllows(layer, x, sub)) continue;
-            if (opaque && opaque[x]) continue;
-            const int sx = (mosaic > 1 && (x % mosaic) ? x - (x % mosaic) : x) + scrollH;
-            const int tileX = sx / tileSize;
-            if (tileX != cachedTileX) {
-                entry = TilemapEntry(layer, sx, syBase, tileSize);
-                cachedTileX = tileX;
-            }
-            if (onlyPriority >= 0) {
-                const int tilePriority = (entry & 0x2000) ? prioHigh : prioLow;
-                if (tilePriority != onlyPriority) continue;
-            }
-            const int palette = (entry >> 10) & 0x07;
-            const bool flipX = (entry & 0x4000) != 0;
-            const bool flipY = (entry & 0x8000) != 0;
-            int fineX = sx - tileX * tileSize;
-            int fineYFlip = flipY ? tileSize - 1 - fineY : fineY;
-            if (flipX) fineX = tileSize - 1 - fineX;
-            int tile = entry & 0x03FF;
-            if (tileSize == 16) tile = (tile + (fineYFlip >> 3) * 16 + (fineX >> 3)) & 0x03FF;
-            const int px = fineX & 7;
-            const int py = fineYFlip & 7;
-            const uint32_t tileAddress = charBase + uint32_t(tile) * uint32_t(bpp * 4);
-            int color = 0;
-            if (bpp == 2) {
-                const uint16_t plane = vram[(tileAddress + uint32_t(py)) & 0x7FFF];
-                color = int(((plane >> (7 - px)) & 1) | (((plane >> (15 - px)) & 1) << 1));
-            } else {
-                for (int bit = 0; bit < bpp; bit += 2) {
-                    const uint32_t plane = tileAddress + uint32_t(py) +
-                                           uint32_t((bit / 2) * 8);
-                    const uint16_t word = vram[plane & 0x7FFF];
-                    const uint8_t low = uint8_t(word & 0xFF);
-                    const uint8_t high = uint8_t(word >> 8);
-                    color |= ((low >> (7 - px)) & 1) << bit;
-                    color |= ((high >> (7 - px)) & 1) << (bit + 1);
-                }
-            }
-            if (color == 0) continue;  // transparent: lower layers show through
-            uint32_t pixel = Color(palette * (1 << bpp) + color);
-            const int bgMode = BgMode();
-            if ((regs[0x30] & 0x01) && (bgMode == 3 || bgMode == 4 || bgMode == 7))
-                pixel = DirectColor(palette * (1 << bpp) + color, entry);
-            row[x] = sub ? pixel : ApplyMath(layer, pixel);
-            if (!sub) mathLayer[x] = int8_t(layer);
-            if (opaque) opaque[x] = true;
-        }
-    }
 };
