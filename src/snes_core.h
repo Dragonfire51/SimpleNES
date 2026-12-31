@@ -458,10 +458,12 @@ public:
     }
 
     void AttachCartridge(const uint8_t* rom, size_t bytes, const std::string& mapping,
-                         std::vector<uint8_t>* sram, bool slowRom = false, bool pal = false) {
+                         std::vector<uint8_t>* sram, bool slowRom = false, bool pal = false,
+                         bool sa1 = false) {
         m_bus.Reset();
         m_bus.SetCartridge(rom, bytes, mapping, sram, slowRom);
-        const bool hasSa1 = mapping.find("SA1") != std::string::npos;
+        const bool hasSa1 = sa1 || mapping.find("SA1") != std::string::npos ||
+                            mapping.find("SA-1") != std::string::npos;
         m_sa1.Configure(hasSa1 ? rom : nullptr, hasSa1 ? bytes : 0, hasSa1 ? sram : nullptr);
         m_sa1.onCpuIrq = [this](bool line) { m_bus.SetSa1Irq(line); };
         if (hasSa1) {

@@ -606,6 +606,25 @@ reaches the auto-joypad registers from the configured keys.
       the same `$0D:80C1-$0D:80D4` handshake. The "26.5 spins per block" figure
       came from counting instructions between two loop labels that span a whole
       block; the real figure is 5.9 (snes9x 5.6).
+- [ ] **Trampa: la RMW en memoria sigue a `M` (0.6.83).** `INC/DEC/ASL/LSR/ROL/ROR`
+      sobre memoria parecían ser siempre de un byte y no lo son: con `M=0` mueven
+      **16 bits**. Cambiarlos a byte ancho baja Super Mario World de 283 a 166
+      frames exactos de 600 (misma grabación, misma referencia) y hace fallar
+      `cputest-full` en el test `0067`, que es la fuente de verdad. Se comprueba con un ROM de sonda
+      (`ASL $0300` con `$0300=$00`, `$0301=$01` y `M=0`): snes9x deja
+      `$0301=$02` y este core también debe hacerlo. `TSB/TRB` siguen igual,
+      también a `M`.
+- [ ] **El presupuesto de CPU por frame no son 59.561 ciclos, son 57.815.** El
+      refresco de DRAM se lleva 40 clocks maestros por línea (6,67 ciclos × 262
+      = 1.746), así que `TotalCycles()` crece 57.815 por frame y ése es el
+      divisor para sacar el coste de un bucle: el ROM `nop` de
+      `tools/mktiming.py` da 3.269 vueltas por frame, es decir **17,7 ciclos por
+      vuelta** contra **19,0** de snes9x. Trampa al leer el par nop/nop2: el
+      bucle corre desde el banco `$00`, donde cada fetch cuesta 8 clocks, así
+      que el `NOP` extra vale **2,33** ciclos y no 2; con 2 sale un coste de
+      15,2 y 8.300 ciclos por frame que parecen perdidos y no existen. Y el
+      bucle debe empezar en página (`kLoopAddress`): un `BRA` que cruza página
+      cuesta un ciclo más y se lee como si el cuerpo fuera más lento.
 - [ ] Close the residual ~4% timing gap on FFMQ against snes9x. With the fixes
       above the SPC700 is in lockstep (4,777 instructions and 17,060 APU
       cycles/frame in both) and the S-CPU retires 14,164 instructions/frame

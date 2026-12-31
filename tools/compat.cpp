@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
     }
     SnesCore core;
     core.AttachCartridge(cart.Data().data(), cart.Data().size(), cart.Mapping(), &cart.Sram(),
-                         cart.IsSlowRom(), cart.IsPal());
+                         cart.IsSlowRom(), cart.IsPal(), cart.HasSa1());
     for (int i = 0; i < frames; ++i) core.RunFrame(false);
 
     const Ppu& ppu = core.GetPpu();

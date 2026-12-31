@@ -289,11 +289,16 @@ void LoadRomPath(const std::string& path, bool showErrors) {
     g_frameStep = false;
     LoadSram();
     g_snes.AttachCartridge(g_rom.Data().data(), g_rom.Data().size(), g_rom.Mapping(),
-                           &g_rom.Sram(), g_rom.IsSlowRom(), g_rom.IsPal());
+                           &g_rom.Sram(), g_rom.IsSlowRom(), g_rom.IsPal(), g_rom.HasSa1());
     DiscardAudio();
     RefreshBanner();
     UpdateTitle();
     g_snes.ShowMessage("Loaded: " + g_rom.Title());
+    if (g_rom.NeedsMissingChip()) {
+        // Better than a black screen: name the coprocessor the game expects.
+        g_snes.ShowMessage(std::string("Needs ") + Cartridge::ChipName(g_rom.Coprocessor()) +
+                           " chip (not emulated yet)");
+    }
 }
 
 void OpenRomDialog() {

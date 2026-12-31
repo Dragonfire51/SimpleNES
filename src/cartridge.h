@@ -12,6 +12,36 @@
 // what was loaded and name the save files after it.
 class Cartridge {
 public:
+    // Coprocessors named by the cartridge header ($7FD6). Only the SA-1 has a
+    // core behind it; the rest are detected so the frontend can say which chip
+    // a game needs instead of showing a black screen.
+    enum class Chip {
+        None, Dsp1, Dsp2, Dsp3, Dsp4, SuperFx, Sa1, Cx4, SdD1, Spc7110, Obc1,
+        St010, St011, St018, Srtc, Other
+    };
+
+    static const char* ChipName(Chip chip) {
+        switch (chip) {
+            case Chip::Dsp1: return "DSP-1";
+            case Chip::Dsp2: return "DSP-2";
+            case Chip::Dsp3: return "DSP-3";
+            case Chip::Dsp4: return "DSP-4";
+            case Chip::SuperFx: return "Super FX";
+            case Chip::Sa1: return "SA-1";
+            case Chip::Cx4: return "Cx4";
+            case Chip::SdD1: return "S-DD1";
+            case Chip::Spc7110: return "SPC7110";
+            case Chip::Obc1: return "OBC1";
+            case Chip::St010: return "ST010";
+            case Chip::St011: return "ST011";
+            case Chip::St018: return "ST018";
+            case Chip::Srtc: return "S-RTC";
+            case Chip::Other: return "unknown coprocessor";
+            case Chip::None: break;
+        }
+        return "none";
+    }
+
     static constexpr size_t kMaxFileBytes = 32u * 1024u * 1024u;
     static constexpr size_t kMaxSramBytes = 256u * 1024u;
 
@@ -68,7 +98,7 @@ public:
         m_romSizeKb = 0;
         m_crc32 = 0;
         m_sramBytes = 0;
-        m_hasSa1 = false;
+        m_chip = Chip::None;
         m_slowRom = false;
         m_pal = false;
     }
@@ -93,7 +123,10 @@ public:
     std::vector<uint8_t>& Sram() { return m_sram; }
     const std::vector<uint8_t>& Sram() const { return m_sram; }
     bool HasSram() const { return m_sramBytes > 0; }
-    bool HasSa1() const { return m_hasSa1; }
+    bool HasSa1() const { return m_chip == Chip::Sa1; }
+    Chip Coprocessor() const { return m_chip; }
+    // True when the cartridge needs a chip this core does not carry.
+    bool NeedsMissingChip() const { return m_chip != Chip::None && m_chip != Chip::Sa1; }
 
     std::string Describe() const {
         if (!IsLoaded()) return "NO ROM";
@@ -115,7 +148,7 @@ private:
     int m_romSizeKb = 0;
     uint32_t m_crc32 = 0;
     size_t m_sramBytes = 0;
-    bool m_hasSa1 = false;
+    Chip m_chip = Chip::None;
     bool m_slowRom = false;
     bool m_pal = false;
 
@@ -205,6 +238,34 @@ private:
         return score;
     }
 
+    // $7FD5 (map mode) 0x23 and $7FD6 (cartridge type) 0x1A both mean SA-1.
+    // 0x34/0x35 is the Cx4 of Mega Man X2/X3, which used to be taken for an
+    // SA-1 cart here.
+    static Chip ChipFromHeader(uint8_t mapMode, uint8_t type) {
+        if (mapMode == 0x23 || type == 0x1A) return Chip::Sa1;
+        switch (type) {
+            case 0x13: case 0x14: case 0x15: return Chip::SuperFx;
+            case 0x03: case 0x05: return Chip::Dsp1;
+            case 0x06: return Chip::Dsp2;
+            case 0x07: return Chip::Dsp3;
+            case 0x0F: return Chip::Dsp4;
+            case 0x34: case 0x35: return Chip::Cx4;
+            case 0x43: case 0x45: return Chip::SdD1;
+            case 0xF3: case 0xF5: case 0xF6: case 0xF9: return Chip::Spc7110;
+            case 0x25: return Chip::Obc1;
+            case 0xE3: case 0xE5: return Chip::St010;
+            case 0xE4: return Chip::St011;
+            case 0xF8: return Chip::St018;
+            case 0x55: return Chip::Srtc;
+            case 0x02: case 0x04: case 0x10: case 0x20: case 0x30:
+            case 0x40: case 0x50: case 0x60: case 0x70: case 0x80:
+            case 0x90: case 0xA0: case 0xB0: case 0x00: case 0x01:
+                return Chip::None;
+            default: break;
+        }
+        return Chip::Other;
+    }
+
     void ParseHeader() {
         const size_t loRom = 0x7FC0;
         const size_t hiRom = 0xFFC0;
@@ -215,13 +276,13 @@ private:
 
         const uint8_t mapMode = m_rom[base + 0x15];
         const uint8_t cartridgeType = m_rom[base + 0x16];
-        m_hasSa1 = mapMode == 0x23 || cartridgeType == 0x34 || cartridgeType == 0x35;
+        m_chip = ChipFromHeader(mapMode, cartridgeType);
         // $7FD5 bit 4 selects fast ROM on real carts; FFMQ (0x20) is slow.
         m_slowRom = (mapMode & 0x10) == 0;
         m_mapping = hi ? "HiROM" : "LoROM";
         const uint8_t region = m_rom[base + 0x19];
         m_pal = region >= 2 && region <= 13;
-        if (m_hasSa1) m_mapping += "+SA1";
+        if (m_chip != Chip::None) m_mapping += std::string("+") + ChipName(m_chip);
         m_romSizeKb = static_cast<int>((m_rom.size() + 1023) / 1024);
 
         std::string title;
