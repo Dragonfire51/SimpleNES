@@ -40,6 +40,7 @@ its aspect ratio.
 | `tools/make_icon.py` | Builds `src/snes.ico` from that photo: cut-out plus Frutiger Aero backdrop. |
 | `tools/gen_opcodes.py` | Regenerates the opcode table from a public 65816 reference. |
 | `tools/mkrom.py`, `tests/demo.sfc` | Test image used to watch the CPU run. |
+| `tools/roms.sh` | `push`/`pull` the comparison ROMs through the private repository, so a fresh checkout can diff against snes9x without being handed the files again. |
 | `tests/cpu_tests.cpp` | Host tests for the bus and the CPU (`tests/run_tests.sh`). |
 | `tests/dma_tests.cpp` | DMA, HDMA, HBlank and IRQ integration tests. |
 | `tests/spctest_rom.cpp` | Runs `spctest.sfc` on the host: 1368 SPC700 instruction tests. |
