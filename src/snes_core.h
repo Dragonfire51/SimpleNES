@@ -268,10 +268,15 @@ private:
             const int vline = visibleLines + line;
             m_bus.SetHvCounters(0, vline);
             m_ppu.SetBeamPosition(0, vline);
+            // The beam keeps counting through vblank and both timers keep
+            // comparing: a game that puts VTIME at line 224, or that splits
+            // vblank work with HTIME, gets its handler there instead of never.
+            m_bus.CheckIrq();
+            m_cpu.SetIrqLine(m_bus.IrqAsserted());
             const int refreshCycles = TakeRefreshCycles();
             if (refreshCycles > 0) AdvanceApu(refreshCycles);
             RunCpuSlice(CpuCyclesPerLine() + (line < CpuCycleRemainder() ? 1 : 0) - refreshCycles,
-                        false, vline);
+                        true, vline);
         }
         m_bus.SetVblankFlag(false);
 

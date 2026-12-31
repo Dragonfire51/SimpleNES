@@ -441,6 +441,31 @@ void TestIrqHandler() {
 }
 
 
+// V-IRQ and H-IRQ keep comparing through vblank: a game that splits its
+// vblank work with a timer at line 224 (the first line after the picture) gets
+// the handler there, and one that never fires is a game stuck waiting on it.
+void TestIrqHandlerInVblank() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    const uint8_t reset[] = {0x58, 0xEA, 0x4C, 0x00, 0x80};
+    const uint8_t irq[] = {0xA9, 0x01, 0x85, 0x00, 0xAD, 0x11, 0x42, 0x40};
+    std::memcpy(rom.data(), reset, sizeof(reset));
+    std::memcpy(rom.data() + 0x10, irq, sizeof(irq));
+    rom[0x7FFC] = 0x00;
+    rom[0x7FFD] = 0x80;
+    rom[0x7FFE] = 0x10;
+    rom[0x7FFF] = 0x80;
+
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4200, 0x20);  // V-IRQ enabled, NMI off
+    bus.Write(0x4209, uint8_t(core.GetPpu().ActiveHeight()));  // first vblank line
+    core.RunFrame();
+    CHECK_EQ(bus.Wram()[0], 0x01);
+    CHECK_EQ(bus.IrqFlag(), 0);
+}
+
 void TestIrqEnableBits() {
     Bus bus;
     bus.Write(0x4209, 0x10);  // V target 16, not the current line 0
@@ -846,6 +871,7 @@ int main() {
     TestHdmaRepeat();
     TestHblankFlag();
     TestIrqHandler();
+    TestIrqHandlerInVblank();
     TestIrqEnableBits();
     TestHirqTarget();
     TestPairMode();
