@@ -2,8 +2,9 @@
 # Keep the comparison ROMs in a private repository so a fresh sandbox can pull
 # them instead of having to be handed the files again.
 #
-#   tools/roms.sh push [repo]   upload everything in $ROMS_DIR
-#   tools/roms.sh pull [repo]   restore $ROMS_DIR from the repository
+#   tools/roms.sh push [repo]    upload everything in $ROMS_DIR
+#   tools/roms.sh pull [repo]    restore $ROMS_DIR from the repository
+#   tools/roms.sh verify [repo]  pull into a scratch dir and compare
 #
 # `repo` defaults to $ROMS_REPO and then to Dragonfire51/snes-test-roms. The
 # directory defaults to /workspace/roms, outside the checkout on purpose: the
@@ -74,8 +75,30 @@ for entry in d:
         echo "roms: $name ($size bytes)"
     done
     ;;
+verify)
+    # Round trip: pull into a scratch directory and compare the checksums, so a
+    # push is only trusted once the files come back byte for byte.
+    [ -d "$dir" ] || die "no $dir"
+    tmp=$(mktemp -d) || exit 1
+    trap 'rm -rf "$tmp"' EXIT
+    ROMS_DIR=$tmp sh "$0" pull "$repo" >/dev/null || die "pull into $tmp failed"
+    status=0
+    for file in "$dir"/*.sfc; do
+        name=$(basename "$file")
+        if [ ! -f "$tmp/$name" ]; then
+            echo "roms: $name missing from $repo" >&2
+            status=1
+        elif cmp -s "$file" "$tmp/$name"; then
+            echo "roms: $name ok $(wc -c < "$file") bytes"
+        else
+            echo "roms: $name differs" >&2
+            status=1
+        fi
+    done
+    exit $status
+    ;;
 *)
-    echo "usage: tools/roms.sh push|pull [repo]" >&2
+    echo "usage: tools/roms.sh push|pull|verify [repo]" >&2
     exit 2
     ;;
 esac
