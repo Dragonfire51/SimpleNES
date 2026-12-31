@@ -147,9 +147,12 @@ saved from the web interface, so that first page is a one-time manual step.
 
 - ZIP reader: 12/12 generated cases (stored and deflated entries, all sizes).
 - Cartridge loader: LoROM and HiROM headers, 512-byte copier headers, `.zip`
-  archives, CRC32 over the stripped image.
+  archives, CRC32 over the stripped image, and the coprocessor byte at `$7FD6`
+  (SA-1 by map mode and by type, Cx4, Super FX, DSP-1, OBC1, SPC7110, S-RTC and
+  the plain cartridge): 26 checks.
 - Savestates: save/load round trip, slot files, missing-slot error dialog.
-- Bus and 65816 core: 622 checks (`tests/run_tests.sh`, any g++, no Windows):
+- Bus and 65816 core: 2,603 checks over ten suites (`tests/run_tests.sh`, any
+  g++, no Windows):
   addressing modes, flags, ADC/SBC in binary and decimal, branches, JSR/RTL,
   interrupts and vectors, MVN/MVP, memory mapping and state serialisation.
 - Under Wine: menus, accelerators, backend hot-swap, input dialogs, About,
