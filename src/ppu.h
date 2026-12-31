@@ -113,7 +113,8 @@ public:
     uint32_t linePalKey = 0xFFFFFFFFu;
     uint32_t cgramSerial = 0;
     uint8_t sprIndex[kSpritesPerLine] = {};
-    uint8_t sprTiles[kSpritesPerLine] = {};  // tile columns the budget leaves
+    uint8_t sprTiles[kSpritesPerLine] = {};  // tile columns on screen
+    uint8_t sprDraw[kSpritesPerLine] = {};   // of those, the budget allows
     int sprLineCount = 0;
     int sprLineY = -1;
     uint8_t latch = 0;          // $2139/$213A style low/high latch
@@ -146,7 +147,16 @@ public:
     void Reset() {
         std::memset(regs, 0, sizeof(regs));
         std::memset(vram, 0, sizeof(vram));
-        std::memset(cgram, 0, sizeof(cgram));
+        // Power-on CGRAM is undefined on real hardware. snes9x fills it with a
+        // gradient test pattern, and games that read a palette entry they never
+        // wrote (FFMQ's title text does) look different unless the fill matches.
+        for (int c = 0; c < 256; ++c) {
+            const uint16_t bgr = uint16_t(((c & 7) << 2) |
+                                          ((((c >> 3) & 7) << 2) << 5) |
+                                          ((((c >> 6) & 2) << 3) << 10));
+            cgram[c * 2] = uint8_t(bgr);
+            cgram[c * 2 + 1] = uint8_t(bgr >> 8);
+        }
         std::memset(oam, 0, sizeof(oam));
         vramAddress = 0;
         vramStep = 1;
@@ -831,14 +841,20 @@ private:
             for (int tx = 0; tx < columns; ++tx) {
                 const int left = x0 + tx * 8;
                 if (left < -7 || left > 255) continue;  // no pixel on screen
-                // 34 tile columns per line: past that the PPU stops fetching.
-                if (budget <= 0) {
-                    stat77 |= 0x80;
-                    continue;
-                }
                 --budget;
                 ++sprTiles[slot];
             }
+        }
+        // 34 tile columns per line. snes9x carries the overrun as a debt that
+        // each following sprite pays off (`tiles` starts at 34 - total and only
+        // grows), so a line with too many sprites loses its leading tiles
+        // instead of its trailing ones. Matching that keeps overflowing lines
+        // (FFMQ's intro scroll) identical to the reference.
+        if (budget < 0) stat77 |= 0x80;
+        int running = budget;
+        for (int i = 0; i < sprLineCount; ++i) {
+            running += sprTiles[i];
+            sprDraw[i] = running > 0 ? uint8_t(std::min<int>(sprTiles[i], running)) : 0;
         }
     }
 
@@ -887,7 +903,7 @@ private:
             for (int tx = 0; tx < tilesX; ++tx) {
                 const int left = x0 + tx * 8;
                 if (left < -7 || left > 255) continue;
-                if (drawn >= sprTiles[i]) break;  // tile budget ran out
+                if (drawn >= sprDraw[i]) break;  // tile budget ran out
                 ++drawn;
                 // Tile columns wrap within the 16x16 name grid.
                 const int tileCol = flipX ? tilesX - 1 - tx : tx;
@@ -988,12 +1004,16 @@ private:
     }
 
     // Subscreen variant of the colour math: used when $2130 bit 1 is set.
-    uint32_t ApplySubMath(int layer, uint32_t main, uint32_t sub) const {
+    // `haveSub` is false when the subscreen is transparent there and the fixed
+    // colour stands in for it: the hardware then adds the fixed colour without
+    // halving (snes9x's MATHS1_2 takes the fn() branch when SD has no 0x20 bit),
+    // which is what keeps a bright OBJ over an empty subscreen from dimming.
+    uint32_t ApplySubMath(int layer, uint32_t main, uint32_t sub, bool haveSub) const {
         if ((regs[0x30] & 0x02) == 0) return main;
         const uint8_t adsub = regs[0x31];
         if (((adsub >> layer) & 1) == 0) return main;
         const bool subtract = (adsub & 0x80) != 0;
-        const bool halve = (adsub & 0x40) != 0;
+        const bool halve = haveSub && (adsub & 0x40) != 0;
         int r = int((main >> 16) & 0xFF);
         int g = int((main >> 8) & 0xFF);
         int b = int(main & 0xFF);
@@ -1033,13 +1053,13 @@ private:
         if ((regs[0x30] & 0x02) == 0) return;
         uint32_t sub[kWidth];
         for (int x = 0; x < kWidth; ++x) sub[x] = 0xFFFFFFFF;
-        // The subscreen is decoded from the same layers the main screen used,
-        // gated by its own mask ($212D) and window ($212F).
+        // The subscreen has its own enable mask ($212D) and window ($212F): a
+        // layer can sit on the subscreen alone (FFMQ puts BG1 there and only
+        // OBJ on the main screen), so $212C must not gate it.
         if (mode != 7) {
             const uint8_t ts = regs[0x2D];
             for (int layer = 0; layer < 4; ++layer) {
                 if (!(ts & (1u << layer)) || !layerUsed[layer]) continue;
-                if (!BgEnabled(layer)) continue;
                 if (!(bgDecoded & (1u << layer))) {
                     DecodeBgLine(layer, bpp[layer], y, nullptr);
                     bgDecoded |= uint8_t(1u << layer);
@@ -1055,8 +1075,9 @@ private:
         for (int x = 0; x < kWidth; ++x) {
             if (!ColorWindowAllows(x)) continue;
             const int layer = mathLayer[x] < 0 ? 5 : mathLayer[x];
-            const uint32_t operand = sub[x] == 0xFFFFFFFF ? FixedColor() : sub[x];
-            out[y * kWidth + x] = ApplySubMath(layer, out[y * kWidth + x], operand);
+            const bool haveSub = sub[x] != 0xFFFFFFFF;
+            const uint32_t operand = haveSub ? sub[x] : FixedColor();
+            out[y * kWidth + x] = ApplySubMath(layer, out[y * kWidth + x], operand, haveSub);
         }
     }
 

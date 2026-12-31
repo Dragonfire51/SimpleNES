@@ -498,7 +498,10 @@ void TestMachineReset() {
     core.ResetMachine();
     CHECK_EQ(core.GetFrameCounter(), 0);
     CHECK_EQ(core.GetPpu().BgMode(), 0);
-    CHECK_EQ(core.GetPpu().CgramColor(1), 0);
+    // The red we wrote is gone: CGRAM is back to the power-on test pattern
+    // (index 1 there is red 4, index 8 green 4).
+    CHECK_EQ(core.GetPpu().CgramColor(1), 0x210000u);
+    CHECK_EQ(core.GetPpu().CgramColor(8), 0x002100u);
     CHECK_EQ(bus.IoByte(0x4200), 0);
     CHECK_EQ(core.HasCartridge(), 1);
     CHECK_EQ(sram[0], 0x5A);

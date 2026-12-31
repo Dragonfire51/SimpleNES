@@ -23,6 +23,12 @@ std::vector<uint32_t> Frame(Ppu& ppu) {
     return pixels;
 }
 
+// Park every OAM entry off screen so a test that sets up a handful of sprites
+// is not competing with the 128 entries a fresh PPU leaves at (0,0).
+void HideAllSprites(Ppu& ppu) {
+    for (int i = 0; i < 128; ++i) ppu.oam[i * 4 + 1] = 240;
+}
+
 void SetColor(Ppu& ppu, int index, uint16_t bgr) {
     ppu.Write(0x2121, uint8_t(index));
     ppu.Write(0x2122, uint8_t(bgr));
@@ -122,6 +128,7 @@ void TestTilemapEntry() {
 void TestSpriteSizeBit() {
     Ppu ppu;
     ppu.Reset();
+    HideAllSprites(ppu);
     ppu.Write(0x2101, 0x03);    // OBSEL: size 8/16, OBJ tiles at $6000
     ppu.Write(0x2105, 0x00);    // mode 0
     ppu.Write(0x212C, 0x10);    // OBJ on
@@ -148,6 +155,7 @@ void TestSpriteSizeBit() {
 void TestSpriteHighTilePage() {
     Ppu ppu;
     ppu.Reset();
+    HideAllSprites(ppu);
     SetColor(ppu, 0, 0x0000);
     SetColor(ppu, 128 + 1, 0x001F);
     ppu.Write(0x2105, 0x00);
@@ -356,6 +364,7 @@ void TestOamDmaLayout() {
 void TestSpriteViaPorts() {
     Ppu ppu;
     ppu.Reset();
+    HideAllSprites(ppu);
     SetColor(ppu, 0x80 + 1, 0x001F);
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x2101, 0x00);
@@ -363,7 +372,7 @@ void TestSpriteViaPorts() {
     ppu.Write(0x2100, 0x0F);
     ppu.Write(0x2102, 0x00);
     ppu.Write(0x2104, 0x00);  // sprite 0 X
-    ppu.Write(0x2104, 0x01);  // sprite 0 Y: line 1 is the first visible row
+    ppu.Write(0x2104, 0x00);  // sprite 0 Y: 0 puts the sprite on row 1
     ppu.Write(0x2104, 0x00);  // tile
     ppu.Write(0x2104, 0x00);  // palette, no flips
     ppu.Write(0x2102, 0x00);
@@ -373,11 +382,6 @@ void TestSpriteViaPorts() {
     ppu.vram[0x0000] = 0x0080;  // tile 0, pixel 0, colour 1
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[1 * 256 + 0], 0xFF0000u);
-}
-
-// Park every sprite below the picture so a test only sees the ones it places.
-void HideAllSprites(Ppu& ppu) {
-    for (int i = 0; i < 128; ++i) ppu.oam[i * 4 + 1] = 240;
 }
 
 void TestSpriteHighOamIndex() {
@@ -430,43 +434,45 @@ void TestSpriteRangeOver() {
     CHECK_EQ(ppu.Read(0x213E) & 0x80, 0x00u);
 }
 
-// 34 tile columns per line, counted left to right. Sprites past the budget
-// never fetch, so they are simply not there.
+// 34 tile columns per line. The reference carries the overrun as a running
+// debt that each following sprite pays off, so the 35th column costs the
+// leading sprite its last column instead of dropping the trailing sprite.
 void TestSpriteTileBudget() {
     Ppu ppu;
     ppu.Reset();
+    HideAllSprites(ppu);
     ppu.Write(0x2101, 0x00);  // OBSEL: small 8x8, large 16x16, tiles at $0000
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x212C, 0x10);
     ppu.Write(0x2100, 0x0F);
     SetColor(ppu, 128 + 15, 0x7FFF);
-    for (int i = 0; i < 0x10; ++i) ppu.vram[i] = 0xFFFF;  // tile 0 is solid
-    HideAllSprites(ppu);
-    // Sixteen 16x16 sprites with a transparent tile eat 32 of the 34 columns.
-    for (int i = 0; i < 16; ++i) {
-        ppu.oam[i * 4 + 0] = uint8_t(i * 16);
+    for (int i = 0; i < 0x20; ++i) ppu.vram[i] = 0xFFFF;  // tiles 0 and 1 are solid
+    // Sprite 0 is a solid 16x16 at the left edge, so its two columns show.
+    ppu.oam[0] = 0;
+    ppu.oam[1] = 0;
+    ppu.oam[2] = 0;
+    ppu.oam[0x200] |= 0x02;  // 16x16
+    // Sixteen transparent 16x16 sprites stacked on each other eat 32 more.
+    for (int i = 1; i <= 16; ++i) {
+        ppu.oam[i * 4 + 0] = 16;
         ppu.oam[i * 4 + 1] = 0;
         ppu.oam[i * 4 + 2] = 4;  // tile 4: transparent
         ppu.oam[0x200 + (i >> 2)] |= uint8_t(0x02 << ((i & 3) * 2));
     }
-    // Two 8x8 sprites fill the budget and the third is dropped.
-    const int xs[3] = {100, 120, 140};
-    for (int k = 0; k < 2; ++k) {
-        ppu.oam[(16 + k) * 4 + 0] = uint8_t(xs[k]);
-        ppu.oam[(16 + k) * 4 + 1] = 0;
-        ppu.oam[(16 + k) * 4 + 2] = 0;
-    }
     auto pixels = Frame(ppu);
-    CHECK_EQ(pixels[1 * 256 + xs[0]], 0xFFFFFFu);
-    CHECK_EQ(pixels[1 * 256 + xs[1]], 0xFFFFFFu);
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFFFFFFu);
+    CHECK_EQ(pixels[1 * 256 + 8], 0xFFFFFFu);
     CHECK_EQ(ppu.Read(0x213E) & 0x80, 0x00u);  // 34 columns still fit
 
-    ppu.oam[18 * 4 + 0] = uint8_t(xs[2]);
-    ppu.oam[18 * 4 + 1] = 0;
-    ppu.oam[18 * 4 + 2] = 0;
+    // One 8x8 sprite too many: the debt lands on sprite 0's right column, and
+    // the sprite at the end of the list still shows.
+    ppu.oam[17 * 4 + 0] = 200;
+    ppu.oam[17 * 4 + 1] = 0;
+    ppu.oam[17 * 4 + 2] = 0;
     pixels = Frame(ppu);
-    CHECK_EQ(pixels[1 * 256 + xs[0]], 0xFFFFFFu);
-    CHECK_EQ(pixels[1 * 256 + xs[2]], 0x000000u);  // past 34 columns
+    CHECK_EQ(pixels[1 * 256 + 0], 0xFFFFFFu);
+    CHECK_EQ(pixels[1 * 256 + 8], 0x000000u);
+    CHECK_EQ(pixels[1 * 256 + 200], 0xFFFFFFu);
     CHECK_EQ(ppu.Read(0x213E) & 0x80, 0x80u);
 }
 
@@ -494,6 +500,7 @@ void TestSpriteLeftEdge() {
 void TestSpriteFlipOrder() {
     Ppu ppu;
     ppu.Reset();
+    HideAllSprites(ppu);
     ppu.Write(0x2101, 0x03);    // OBSEL: size 8/16, OBJ tiles at $6000
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x212C, 0x10);
@@ -515,6 +522,7 @@ void TestSpriteFlipOrder() {
 void TestSpriteTileGridWrap() {
     Ppu ppu;
     ppu.Reset();
+    HideAllSprites(ppu);
     ppu.Write(0x2101, 0x03);
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x212C, 0x10);
@@ -536,6 +544,7 @@ void TestSpriteTileGridWrap() {
 void TestSpriteVerticalFlipBlocks() {
     Ppu ppu;
     ppu.Reset();
+    HideAllSprites(ppu);
     ppu.Write(0x2101, 0xC3);    // OBSEL: size 16x32, OBJ tiles at $6000
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x212C, 0x10);
@@ -564,6 +573,7 @@ void TestSpriteVerticalFlipBlocks() {
 void TestSpriteNameGap() {
     Ppu ppu;
     ppu.Reset();
+    HideAllSprites(ppu);
     ppu.Write(0x2101, 0x0A);    // OBJ tiles at $4000, name select 1
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x212C, 0x10);
@@ -585,6 +595,7 @@ void TestSpriteLinesFollowThePicture() {
     // row and one at the bottom of the screen ends on the last visible row.
     Ppu ppu;
     ppu.Reset();
+    HideAllSprites(ppu);
     SetColor(ppu, 0, 0x0000);
     SetColor(ppu, 0x80 + 1, 0x001F);
     ppu.Write(0x2105, 0x00);
@@ -647,7 +658,7 @@ void TestColorMathHalving() {
     ppu.Write(0x212C, 0x01);
     ppu.Write(0x2100, 0x0F);
     for (int row = 0; row < 8; ++row) ppu.vram[row * 2] = 0xFF;
-    ppu.Write(0x2130, 0x02);            // CGWSEL: colour math on
+    ppu.Write(0x2130, 0x00);            // fixed-colour math, no subscreen
     ppu.Write(0x2131, 0x40 | 0x01);     // CGADSUB: halve, BG1
     ppu.Write(0x2107, 0x04);
     ppu.vram[0x0400] = 0x00;
@@ -667,6 +678,28 @@ void TestSubscreenMathUsesSubscreenPixel() {
     ppu.Write(0x2105, 0x00);
     ppu.Write(0x212C, 0x01);            // BG1 on the main screen
     ppu.Write(0x212D, 0x01);            // and on the sub screen
+    ppu.Write(0x2100, 0x0F);
+    for (int row = 0; row < 8; ++row) ppu.vram[row * 2] = 0xFF;
+    ppu.Write(0x2130, 0x02);            // CGWSEL: subscreen math
+    ppu.Write(0x2131, 0x40 | 0x01);     // CGADSUB: halve, BG1
+    ppu.Write(0x2107, 0x04);
+    ppu.vram[0x0400] = 0x00;
+    ppu.vram[0x0401] = 0x00;
+    const auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[0], 0xFFFFFFu);
+}
+
+// With the subscreen operand enabled but nothing on the subscreen, the fixed
+// colour stands in for it and the sum is not halved (snes9x's MATHS1_2 takes
+// the fn() branch when the sub pixel is transparent). FFMQ's intro relies on
+// it: a white OBJ over an empty BG1 subscreen stays white instead of greying.
+void TestSubscreenMathTransparentSubSkipsHalving() {
+    Ppu ppu;
+    ppu.Reset();
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 1, 0x7FFF);
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x01);            // BG1 on the main screen only
     ppu.Write(0x2100, 0x0F);
     for (int row = 0; row < 8; ++row) ppu.vram[row * 2] = 0xFF;
     ppu.Write(0x2130, 0x02);            // CGWSEL: subscreen math
@@ -827,6 +860,7 @@ int main() {
     Test64x64Tilemap();
     TestColorMathHalving();
     TestSubscreenMathUsesSubscreenPixel();
+    TestSubscreenMathTransparentSubSkipsHalving();
     TestFixedColorHalveAddsBeforeHalving();
     TestFixedColorAccumulates();
     TestWindowMask();
