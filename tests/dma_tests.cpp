@@ -291,10 +291,11 @@ void TestDmaIgnoresIoAddresses() {
 void TestHdmaDirect() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
-    // LoROM $009000 is file offset $1000. Entry: four lines, four bytes each.
+    // LoROM $009000 is file offset $1000. A count byte with bit 7 clear
+    // repeats its one data byte for that many lines.
     rom[0x1000] = 0x04;
-    for (int i = 0; i < 4; ++i) rom[0x1001 + i] = uint8_t(0x0F);
-    rom[0x1005] = 0x00;
+    rom[0x1001] = 0x0F;
+    rom[0x1002] = 0x00;  // end
 
     SnesCore core;
     core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
@@ -312,9 +313,32 @@ void TestHdmaDirect() {
 void TestHdmaRepeat() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
-    rom[0x1000] = 0x82;  // repeat bit + two lines
+    rom[0x1000] = 0x02;  // two lines, one byte repeated
     rom[0x1001] = 0x0F;
     rom[0x1002] = 0x00;  // end
+    SnesCore core;
+    core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
+    Bus& bus = core.GetBusMutable();
+    bus.Write(0x4300, 0x00);
+    bus.Write(0x4301, 0x00);
+    bus.Write(0x4302, 0x00);
+    bus.Write(0x4303, 0x90);
+    bus.Write(0x4304, 0x00);
+    bus.Write(0x420C, 0x01);
+    core.RunFrame();
+    CHECK_EQ(core.GetPpu().Inidisp(), 0x0F);
+}
+
+// Bit 7 set makes the entry a block per line: the data pointer walks the
+// table instead of repeating one value. The two lines differ so a repeat
+// implementation cannot pass.
+void TestHdmaPerLineData() {
+    std::vector<uint8_t> rom(0x8000, 0xEA);
+    std::vector<uint8_t> sram(0x2000, 0);
+    rom[0x1000] = 0x82;  // two lines, one block each
+    rom[0x1001] = 0x00;  // line 1: forced blank
+    rom[0x1002] = 0x0F;  // line 2: full brightness
+    rom[0x1003] = 0x00;  // end
     SnesCore core;
     core.AttachCartridge(rom.data(), rom.size(), "LoROM", &sram);
     Bus& bus = core.GetBusMutable();
@@ -376,10 +400,11 @@ void TestHdmaIndirect() {
     CHECK_EQ(core.GetPpu().Inidisp(), 0x03);
 }
 
-void TestHdmaIndirectRepeat() {
+void TestHdmaIndirectAdvancesData() {
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
-    // Repeat bit set, but indirect data addresses still advance per scanline.
+    // Bit 7 set: each line reads its own block, so the indirect pointer walks
+    // the pointed-at data.
     rom[0x1000] = 0x82;
     rom[0x1001] = 0x00;
     rom[0x1002] = 0x91;
@@ -818,11 +843,11 @@ void TestBlankStripHiddenWhenFrameWasDrawn() {
     // diagnostic strip must not paint over it.
     std::vector<uint8_t> rom(0x8000, 0xEA);
     std::vector<uint8_t> sram(0x2000, 0);
-    rom[0x1000] = 0xFF;  // 127 lines, repeated data, INIDISP = $0F
+    rom[0x1000] = 0x7F;  // 127 lines, repeated data, INIDISP = $0F
     rom[0x1001] = 0x0F;
-    rom[0x1002] = 0xD9;  // 89 lines
+    rom[0x1002] = 0x59;  // 89 lines
     rom[0x1003] = 0x0F;
-    rom[0x1004] = 0x88;  // 8 lines in forced blank
+    rom[0x1004] = 0x08;  // 8 lines in forced blank
     rom[0x1005] = 0x80;
     rom[0x1006] = 0x00;  // end of table
 
@@ -867,8 +892,9 @@ int main() {
     TestHdmaDirect();
     TestHdmaMode2WritesSameRegister();
     TestHdmaIndirect();
-    TestHdmaIndirectRepeat();
+    TestHdmaIndirectAdvancesData();
     TestHdmaRepeat();
+    TestHdmaPerLineData();
     TestHblankFlag();
     TestIrqHandler();
     TestIrqHandlerInVblank();

@@ -48,7 +48,11 @@ public:
                     channel.done = true;
                     continue;
                 }
-                channel.repeat = (count & 0x80) != 0;
+                // Bit 7 clear means the entry's data is written unchanged for
+                // every line it covers; set, the data pointer walks the table
+                // and each line gets its own bytes (snes9x's HDMAReadLineCount
+                // stores Repeat = !(count & 0x80)).
+                channel.repeat = (count & 0x80) == 0;
                 channel.lines = count & 0x7F;
                 if (control & 0x40) {  // indirect: the entry holds a 16-bit address
                     const uint16_t address = uint16_t(bus.Peek(channel.table) |
@@ -72,9 +76,7 @@ public:
                 bus.Write(0x2100u + bbad + offsets[i], value);
                 dots += 8;
             }
-            // Indirect tables hold one address per scanline, so the data pointer
-            // advances even when the count byte has the repeat bit set.
-            if (!channel.repeat || (control & 0x40))
+            if (!channel.repeat)
                 channel.data = (channel.data + uint32_t(bytes)) & 0xFFFFFF;
             --channel.lines;
         }

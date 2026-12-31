@@ -119,6 +119,10 @@ public:
     uint8_t sprDraw[kSpritesPerLine] = {};   // of those, the budget allows
     int sprLineCount = 0;
     int sprLineY = -1;
+    // Per column window decisions for the line being drawn: whether the
+    // colour window forbids the sum and whether it clips the colour to black.
+    uint8_t lineMath[kWidth] = {};
+    uint8_t lineClip[kWidth] = {};
     // OBJ window per column ($212E bit 4), rebuilt only when a window
     // register moves.
     uint8_t sprWin[kWidth] = {};
@@ -626,8 +630,12 @@ public:
         mathFixed[2] = fixedRamp[fixedColor[2]];
         const bool backdropMath = (regs[0x31] & 0x20) != 0;
         for (int x = 0; x < kWidth; ++x) {
-            uint32_t color = backdrop;
-            if (backdropMath && ColorWindowAllows(x)) color = ApplyMath(5, backdrop);
+            lineMath[x] = ColorMathAllowed(x) ? 1 : 0;
+            lineClip[x] = ClipToBlack(x) ? 1 : 0;
+        }
+        for (int x = 0; x < kWidth; ++x) {
+            uint32_t color = lineClip[x] ? 0u : backdrop;
+            if (backdropMath && lineMath[x]) color = ApplyMath(5, color);
             out[y * kWidth + x] = color;
             mathLayer[x] = -1;  // backdrop
         }
@@ -789,7 +797,8 @@ public:
             const int x = cols[i];
             if (opaque[x]) continue;
             if (winOn && !WindowAllows(layer, x)) continue;
-            row[x] = mathOn ? MathColor(rowPix[x], subtract, halve, fr, fg, fb) : rowPix[x];
+            const uint32_t base = lineClip[x] ? 0u : rowPix[x];
+            row[x] = mathOn ? MathColor(base, subtract, halve, fr, fg, fb) : base;
             mathLayer[x] = int8_t(layer);
             opaque[x] = true;
         }
@@ -971,9 +980,9 @@ private:
                     // where $2131 bit 4 is set, which is what keeps FFMQ's red
                     // flash off its logo.
                     const bool objMath = ((attr >> 1) & 0x07) >= 4;
-                    out[onlyY * kWidth + sx] = objMath
-                        ? ApplyMath(-1, linePal[(palette + color) & 0xFF])
-                        : linePal[(palette + color) & 0xFF];
+                    const uint32_t pal = lineClip[sx]
+                        ? 0u : linePal[(palette + color) & 0xFF];
+                    out[onlyY * kWidth + sx] = objMath ? ApplyMath(-1, pal) : pal;
                     mathLayer[sx] = objMath ? 4 : kObjNoMath;
                     if (opaque) opaque[sx] = true;
                 }
@@ -983,36 +992,62 @@ private:
 
     // $212E TMW gates each layer; W12SEL/W34SEL pick windows 1 and/or 2 and
     // their inversion, WH0-WH3 give the edges and $212A selects the combine.
-    bool WindowAllows(int layer, int x, bool sub = false) const {
-        const uint8_t mask = sub ? regs[0x2F] : regs[0x2E];
-        if (!(mask & (1u << layer))) return true;
-        // $2123 holds BG1/BG2, $2124 BG3/BG4 and $2125 OBJ and the colour
-        // window; the combine logic follows the same split into $212A/$212B.
+    // Window 1/2 of a layer as the select registers define them: $2123 for
+    // BG1/BG2, $2124 for BG3/BG4 and $2125 for OBJ and the colour window, with
+    // the combine logic from $212A/$212B. No enable mask here: $212E/$212F say
+    // whether a layer uses its window at all, and the colour window has no bit
+    // there.
+    bool InsideWindow(int layer, int x) const {
         const uint8_t select = layer < 2 ? regs[0x23] : layer < 4 ? regs[0x24] : regs[0x25];
         const int shift = (layer & 1) * 4;
         const bool win1Invert = ((select >> shift) & 1) != 0;
         const bool win1Enable = ((select >> (shift + 1)) & 1) != 0;
         const bool win2Invert = ((select >> (shift + 2)) & 1) != 0;
         const bool win2Enable = ((select >> (shift + 3)) & 1) != 0;
-        if (!win1Enable && !win2Enable) return true;
+        if (!win1Enable && !win2Enable) return false;
         const bool inside1 = x >= regs[0x26] && x <= regs[0x27];
         const bool inside2 = x >= regs[0x28] && x <= regs[0x29];
         const bool mask1 = win1Invert ? !inside1 : inside1;
         const bool mask2 = win2Invert ? !inside2 : inside2;
-        bool masked;
         if (win1Enable && win2Enable) {
             const uint8_t logicReg = layer < 4 ? regs[0x2A] : regs[0x2B];
             const int logic = (logicReg >> ((layer & 3) * 2)) & 0x03;
             switch (logic) {
-                case 1: masked = mask1 && mask2; break;
-                case 2: masked = mask1 != mask2; break;
-                case 3: masked = mask1 == mask2; break;
-                default: masked = mask1 || mask2; break;
+                case 1: return mask1 && mask2;
+                case 2: return mask1 != mask2;
+                case 3: return mask1 == mask2;
+                default: return mask1 || mask2;
             }
-        } else {
-            masked = win1Enable ? mask1 : mask2;
         }
-        return !masked;
+        return win1Enable ? mask1 : mask2;
+    }
+
+    bool WindowAllows(int layer, int x, bool sub = false) const {
+        const uint8_t mask = sub ? regs[0x2F] : regs[0x2E];
+        if (!(mask & (1u << layer))) return true;
+        return !InsideWindow(layer, x);
+    }
+
+    // $2130 splits into two window decisions that apply per column: bits 6-7
+    // clip the layer colour to black and bits 4-5 forbid the sum, each with the
+    // same four modes (never, outside the colour window, inside it, always) and
+    // the same colour window from $2125/$212B.
+    bool ColorWindowInside(int x) const { return InsideWindow(5, x); }
+
+    bool ColorMathAllowed(int x) const {
+        const int mode = (regs[0x30] >> 4) & 0x03;
+        if (mode == 0) return true;
+        if (mode == 3) return false;
+        const bool inside = ColorWindowInside(x);
+        return mode == 1 ? inside : !inside;
+    }
+
+    bool ClipToBlack(int x) const {
+        const int mode = (regs[0x30] >> 6) & 0x03;
+        if (mode == 0) return false;
+        if (mode == 3) return true;
+        const bool inside = ColorWindowInside(x);
+        return mode == 1 ? !inside : inside;
     }
 
     uint32_t FixedColor() const {
@@ -1086,17 +1121,6 @@ private:
         return (Expand(uint32_t(r)) << 16) | (Expand(uint32_t(g)) << 8) | Expand(uint32_t(b));
     }
 
-    bool ColorWindowAllows(int x) const {
-        const int mode = (regs[0x30] >> 4) & 0x03;
-        if (mode == 3) return false;
-        if (mode == 0) return true;
-        const uint8_t select = regs[0x25];
-        if ((select & 0x20) == 0) return true;
-        const bool invert = (select & 0x10) != 0;
-        const bool inside = x >= regs[0x26] && x <= regs[0x27];
-        const bool allowed = invert ? !inside : inside;
-        return mode == 2 ? !allowed : allowed;
-    }
 
     // $2130 bit 1 ("add subscreen") makes every math-enabled pixel a sum of
     // the main pixel and the subscreen pixel at that column, backdrop
@@ -1134,13 +1158,13 @@ private:
                     if (rowPrio[x] == 0 || !WindowAllows(layer, x, true)) continue;
                     const int slot = rowPrio[x] > 1 ? high[layer] : low[layer];
                     if (slot <= rank[x]) continue;
-                    sub[x] = rowPix[x];
+                    sub[x] = lineClip[x] ? 0u : rowPix[x];
                     rank[x] = slot;
                 }
             }
         }
         for (int x = 0; x < kWidth; ++x) {
-            if (!ColorWindowAllows(x)) continue;
+            if (!lineMath[x]) continue;
             if (mathLayer[x] == kObjNoMath) continue;
             const int layer = mathLayer[x] < 0 ? 5 : mathLayer[x];
             const bool haveSub = sub[x] != 0xFFFFFFFF;
@@ -1214,7 +1238,8 @@ private:
                 const int color = vram[(tile * 64 + (py & 7) * 8 + (px & 7)) & 0x7FFF] >> 8;
                 if (color == 0) continue;
                 if (!WindowAllows(0, x)) continue;
-                const uint32_t pixel = (regs[0x30] & 0x01) ? DirectColor(color, 0) : linePal[color];
+                const uint32_t pixel = lineClip[x] ? 0u
+                    : (regs[0x30] & 0x01) ? DirectColor(color, 0) : linePal[color];
                 out[y * kWidth + x] = ApplyMath(0, pixel);
                 mathLayer[x] = 0;
                 if (opaque) opaque[x] = true;
