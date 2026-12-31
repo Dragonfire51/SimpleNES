@@ -709,22 +709,24 @@ reaches the auto-joypad registers from the configured keys.
       had modes 0-7, direct and indirect tables and the repeat bit; what it
       still lacks is per-dot timing, since it runs once per line rather than at
       dot 0 of each line.
-- [ ] **HDMA does not run on the vblank lines, and the line it draws is sampled
-      too early (0.6.80).** Two approximations of the same frame loop, both found
-      comparing FFMQ's title against snes9x. The engine is called once per
-      *visible* line, at its start, so the 38 vblank lines of a frame consume no
-      table entries where the hardware's engine keeps transferring to line 261;
-      a table that spans the whole frame therefore lands its visible entries
-      earlier here, and a game that rewrites `$420C` or the table pointers every
-      frame hides it, which is why FFMQ is only one line out. The second is the
-      render: `RenderLine(N)` runs before the slice of line N, so a register
-      written by a handler in the HBlank of line N applies to N+1, while the
-      hardware applies it to N. The wing that fades in during FFMQ's intro is
-      exactly one line tall/one line high because of it, with VRAM, CGRAM, OAM
-      and WRAM byte identical to the reference at the same frame. Both fixes
-      change the frame loop, so they need the measurement first: FFMQ, 4 Nin
-      Shogi and Aerobiz over 150 frames each, since the vblank/visible order was
-      already measured once in 0.6.67 and made Shogi worse (150 to 135).
+- [x] **The line a per-line write reaches (0.6.81).** Both approximations of
+      the frame loop were one line out, and each one was measured on a cartridge
+      built for it: `tools/mkline.py` writes a flat white BG1 with a direct HDMA
+      table on `$2100` (one entry per line, eight bright rows at the top), the
+      same picture with a V-IRQ at line 100 that blanks the screen, and a
+      control with neither; `tools/linecheck.py` records all three on both cores
+      and requires every frame from the second on to be pixel identical. The
+      HDMA one was spending an entry on the pre-render line, which is never
+      shown, so the first row of the picture read the table's second entry and
+      every per-line effect sat one line high: snes9x spends no transfer on V=0
+      and still feeds the engine the line past the picture, and the loop now
+      does the same. The render one was drawing line N before its own slice, so
+      a V-IRQ handler's write landed on N+1; snes9x draws the line after
+      `HCOUNTER_MAX`, so it now draws at the end of the slice and the handler's
+      write reaches the row it fired on, H-IRQ splits included. What is still
+      missing is the dot the sample is taken at: one register state per line
+      means a mid-line split cannot show on the line it happens on, which is
+      what per-dot rendering or a second sample at HBlank would give.
 - [ ] Cycle-level accuracy fixes found by the suite.
 - [ ] Direct3D 11 backend and the Vulkan placeholder replaced by a real backend
       (DirectDraw stays as a legacy entry or is dropped).

@@ -282,29 +282,37 @@ private:
 
         for (int line = 0; line < visibleLines; ++line) {
             const int frameLine = vblankLines + line;
-            // The HDMA engine holds the CPU off the bus at the start of the
-            // line, so its transfer time comes out of the line's budget.
-            const int hdmaCycles = m_hdma.RunLine(m_bus) / 6;
+            // Line 0 is the pre-render line and is never shown, so it takes no
+            // transfer: the first row of the picture reads the first entry of
+            // the table. Spending one here put every HDMA effect one line high
+            // against the reference (tools/mkline.py hdma).
+            const int hdmaCycles = line == 0 ? 0 : m_hdma.RunLine(m_bus) / 6;
             // The stolen clocks still pass for the SPC, which has its own clock.
             if (hdmaCycles > 0) AdvanceApu(hdmaCycles);
             m_bus.SetHvCounters(0, line);
             m_ppu.SetBeamPosition(0, line);
             m_bus.CheckIrq();
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
-            // Draw with the registers as they were at the start of this line:
-            // an IRQ handler that waits for HBlank changes the next line.
-            if (render) {
-                if (!m_ppu.ForcedBlank()) m_frameDrawn = true;
-                m_ppu.RenderLine(m_framebuffer.data(), line);
-            }
             const int refreshCycles = TakeRefreshCycles();
             if (refreshCycles > 0) AdvanceApu(refreshCycles);
             RunCpuSlice(CpuCyclesPerLine() +
                         (frameLine < CpuCycleRemainder() ? 1 : 0) - hdmaCycles - refreshCycles,
                         true, line);
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
+            // The line is drawn at the end of its own slice, where snes9x draws
+            // it in HBlank: a handler that fires at the start of the line
+            // reaches this line's pixels instead of the next line's.
+            if (render) {
+                if (!m_ppu.ForcedBlank()) m_frameDrawn = true;
+                m_ppu.SetBeamPosition(0, line);
+                m_ppu.RenderLine(m_framebuffer.data(), line);
+            }
         }
         if (render) {
+            // The first line past the visible area is the last one snes9x
+            // still feeds to HDMA, so it gets its own transfer before it is
+            // drawn; the extra rows of interlace mode get none.
+            if (visibleLines <= m_ppu.RenderHeight()) m_hdma.RunLine(m_bus);
             for (int line = visibleLines; line <= m_ppu.RenderHeight(); ++line) {
                 m_ppu.SetBeamPosition(0, line);
                 m_ppu.RenderLine(m_framebuffer.data(), line);
