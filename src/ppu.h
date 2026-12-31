@@ -88,9 +88,11 @@ public:
     uint16_t oamAddress = 0;  // 10-bit byte address; bit 9 selects the high table
     uint8_t oamLatch = 0;     // first byte of the low-table pair
     uint8_t fixedColor[3] = {};  // COLDATA red/green/blue, 5 bits each
-    // $2132 expanded to 8 bits once per line: the colour math runs per pixel.
+    // $2132 through the brightness ramp, 5 bits per channel, resolved once
+    // per line because the colour math runs per pixel.
     int mathFixed[3] = {0, 0, 0};
     int8_t mathLayer[kWidth] = {};  // layer that won each column of the line
+    static constexpr int8_t kObjNoMath = -2;  // OBJ in palette 0-3: never math'd
     // $213E bits 6 (range over) and 7 (time over), set while a line drops
     // sprites past the 32-sprite or 34-tile limit, cleared at vblank.
     uint8_t stat77 = 0;
@@ -563,9 +565,10 @@ public:
             for (int i = 0; i < 256; ++i) linePal[i] = Color(i);
         }
         const uint32_t backdrop = linePal[0];
-        mathFixed[0] = (fixedColor[0] << 3) | (fixedColor[0] >> 2);
-        mathFixed[1] = (fixedColor[1] << 3) | (fixedColor[1] >> 2);
-        mathFixed[2] = (fixedColor[2] << 3) | (fixedColor[2] >> 2);
+        const uint8_t* fixedRamp = kBrightnessRamp[Brightness()];
+        mathFixed[0] = fixedRamp[fixedColor[0]];
+        mathFixed[1] = fixedRamp[fixedColor[1]];
+        mathFixed[2] = fixedRamp[fixedColor[2]];
         const bool backdropMath = (regs[0x31] & 0x20) != 0;
         for (int x = 0; x < kWidth; ++x) {
             uint32_t color = backdrop;
@@ -926,8 +929,16 @@ private:
                         color |= ((hi >> (7 - px)) & 1) << (bit + 1);
                     }
                     if (color == 0) continue;
-                    out[onlyY * kWidth + sx] = ApplyMath(-1, linePal[(palette + color) & 0xFF]);
-                    mathLayer[sx] = 4;
+                    // The PPU only lets sprites in palettes 4-7 through the
+                    // colour math (bsnes: obj palette >= 192, snes9x:
+                    // Palette & 4). A palette 0-3 sprite keeps its colour even
+                    // where $2131 bit 4 is set, which is what keeps FFMQ's red
+                    // flash off its logo.
+                    const bool objMath = ((attr >> 1) & 0x07) >= 4;
+                    out[onlyY * kWidth + sx] = objMath
+                        ? ApplyMath(-1, linePal[(palette + color) & 0xFF])
+                        : linePal[(palette + color) & 0xFF];
+                    mathLayer[sx] = objMath ? 4 : kObjNoMath;
                     if (opaque) opaque[sx] = true;
                 }
             }
@@ -976,20 +987,24 @@ private:
     // Colour math with the fixed colour, with the per-line state already
     // resolved: the caller hoists the registers because `out` may alias `regs`
     // and the compiler has to reload them on every pixel otherwise.
+    //
+    // The PPU adds in the 5-bit CGRAM domain and only then feeds the DAC, so
+    // the rounding has to happen there: halving expanded 8-bit channels is off
+    // by one on odd sums (FFMQ's red flash comes out 24 instead of 23).
     static uint32_t MathColor(uint32_t color, bool subtract, bool halve, int fr, int fg, int fb) {
-        int r = int((color >> 16) & 0xFF);
-        int g = int((color >> 8) & 0xFF);
-        int b = int(color & 0xFF);
+        int r = int((color >> 19) & 0x1F);
+        int g = int((color >> 11) & 0x1F);
+        int b = int((color >> 3) & 0x1F);
         r = subtract ? r - fr : r + fr;
         g = subtract ? g - fg : g + fg;
         b = subtract ? b - fb : b + fb;
         if (halve) {
             r >>= 1; g >>= 1; b >>= 1;
         }
-        r = std::clamp(r, 0, 255);
-        g = std::clamp(g, 0, 255);
-        b = std::clamp(b, 0, 255);
-        return (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+        r = std::clamp(r, 0, 31);
+        g = std::clamp(g, 0, 31);
+        b = std::clamp(b, 0, 31);
+        return (Expand(uint32_t(r)) << 16) | (Expand(uint32_t(g)) << 8) | Expand(uint32_t(b));
     }
 
     uint32_t ApplyMath(int layer, uint32_t color) const {
@@ -1014,22 +1029,22 @@ private:
         if (((adsub >> layer) & 1) == 0) return main;
         const bool subtract = (adsub & 0x80) != 0;
         const bool halve = haveSub && (adsub & 0x40) != 0;
-        int r = int((main >> 16) & 0xFF);
-        int g = int((main >> 8) & 0xFF);
-        int b = int(main & 0xFF);
-        const int sr = int((sub >> 16) & 0xFF);
-        const int sg = int((sub >> 8) & 0xFF);
-        const int sb = int(sub & 0xFF);
+        int r = int((main >> 19) & 0x1F);
+        int g = int((main >> 11) & 0x1F);
+        int b = int((main >> 3) & 0x1F);
+        const int sr = int((sub >> 19) & 0x1F);
+        const int sg = int((sub >> 11) & 0x1F);
+        const int sb = int((sub >> 3) & 0x1F);
         r = subtract ? r - sr : r + sr;
         g = subtract ? g - sg : g + sg;
         b = subtract ? b - sb : b + sb;
         if (halve) {
             r >>= 1; g >>= 1; b >>= 1;
         }
-        r = std::clamp(r, 0, 255);
-        g = std::clamp(g, 0, 255);
-        b = std::clamp(b, 0, 255);
-        return (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+        r = std::clamp(r, 0, 31);
+        g = std::clamp(g, 0, 31);
+        b = std::clamp(b, 0, 31);
+        return (Expand(uint32_t(r)) << 16) | (Expand(uint32_t(g)) << 8) | Expand(uint32_t(b));
     }
 
     bool ColorWindowAllows(int x) const {
@@ -1074,6 +1089,7 @@ private:
         }
         for (int x = 0; x < kWidth; ++x) {
             if (!ColorWindowAllows(x)) continue;
+            if (mathLayer[x] == kObjNoMath) continue;
             const int layer = mathLayer[x] < 0 ? 5 : mathLayer[x];
             const bool haveSub = sub[x] != 0xFFFFFFFF;
             const uint32_t operand = haveSub ? sub[x] : FixedColor();

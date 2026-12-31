@@ -31,6 +31,11 @@ public:
     int CpuCyclesPerFrame() const {
         return m_pal ? kPalCpuCyclesPerFrame : kNtscCpuCyclesPerFrame;
     }
+    // snes9x renders the line at HC 128 of the line after it starts
+    // (SNES_RENDER_START_HC), which is the dot that decides whether a write
+    // from this line's interrupts lands on this row or the next.
+    static constexpr int kDotsPerLine = 341;
+    static constexpr int kRenderDot = 128;
     int CpuCyclesPerLine() const { return CpuCyclesPerFrame() / Scanlines(); }
     int CpuCycleRemainder() const { return CpuCyclesPerFrame() % Scanlines(); }
 
@@ -211,7 +216,7 @@ private:
         m_apu.Run(apuCycles);
     }
 
-    int RunCpuSlice(int cycles, bool hblank, int line) {
+    int RunCpuSlice(int cycles, bool hblank, int line, int hDotsBase = 0) {
         // Each scanline slice stops after the first instruction that crosses
         // its boundary. Carry that overshoot into the next slice so a frame
         // still executes its nominal 59561 CPU cycles; otherwise the APU gets
@@ -232,7 +237,7 @@ private:
             // Six master clocks per cycle, DMA included: the counter keeps
             // moving through a WAI, which is how a handler can be woken by the
             // H timer after the CPU has already parked itself.
-            m_bus.SetHCounterDots(elapsed * 6);
+            m_bus.SetHCounterDots(hDotsBase + elapsed * 6);
             m_ppu.SetBeamPosition(m_bus.HCounter(), line);
             if (hblank) {
                 m_bus.CheckIrq();
@@ -295,18 +300,25 @@ private:
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
             const int refreshCycles = TakeRefreshCycles();
             if (refreshCycles > 0) AdvanceApu(refreshCycles);
-            RunCpuSlice(CpuCyclesPerLine() +
-                        (frameLine < CpuCycleRemainder() ? 1 : 0) - hdmaCycles - refreshCycles,
-                        true, line);
+            const int lineCycles = CpuCyclesPerLine() +
+                                   (frameLine < CpuCycleRemainder() ? 1 : 0) - hdmaCycles -
+                                   refreshCycles;
+            // snes9x draws row V-1 at HC 128 of line V, not at the end of it:
+            // a write from an IRQ that fires at the top of the line reaches the
+            // row being drawn, while one from an H-IRQ past HC 128 (the usual
+            // mid-screen split) reaches the next row. Splitting the slice there
+            // keeps both, which FFMQ's fade needs: it unblanks from the H-IRQ
+            // at H=232 and must land a row later than the V-IRQ at H=0.
+            const int renderCycles = lineCycles * kRenderDot / kDotsPerLine;
+            const int beforeRender = RunCpuSlice(renderCycles, true, line);
             m_cpu.SetIrqLine(m_bus.IrqAsserted());
-            // The line is drawn at the end of its own slice, where snes9x draws
-            // it in HBlank: a handler that fires at the start of the line
-            // reaches this line's pixels instead of the next line's.
             if (render) {
                 if (!m_ppu.ForcedBlank()) m_frameDrawn = true;
-                m_ppu.SetBeamPosition(0, line);
+                m_ppu.SetBeamPosition(m_bus.HCounter(), line);
                 m_ppu.RenderLine(m_framebuffer.data(), line);
             }
+            RunCpuSlice(lineCycles - renderCycles, true, line, beforeRender * 6);
+            m_cpu.SetIrqLine(m_bus.IrqAsserted());
         }
         // The first line past the visible area is the last one snes9x still
         // feeds to HDMA, so it gets its transfer even when the frame is not

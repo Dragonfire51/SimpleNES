@@ -10,11 +10,19 @@ Variants:
   bgprio   sprites of every OBJ priority over a BG1 strip of priority 0 and
            another of priority 1, so the reference tells us the real order of
            the mode 1 priority chain instead of us guessing it.
+  mathsub  BG1 on both screens, colour math taking its operand from the
+           subscreen ($2130 bit 1) and adding a fixed red, halved, to OBJ and
+           backdrop. The left half of the map is opaque so the sum has a
+           subscreen pixel there; the right half is empty, which is the case
+           where the fixed colour stands in for it. $212D, $2130, $2131 and
+           $2132 come from MKS_TS, MKS_CGWSEL, MKS_CGADSUB and MKS_COLDATA so
+           one binary covers every operand and halving combination.
 
 Tile graphics are a colour ramp indexed by tile number and pixel position, so
 a flip, an off-by-one tile or a wrong base changes the picture visibly.
 """
 
+import os
 import struct
 import sys
 
@@ -86,6 +94,12 @@ ROTATE_SPRITES = [
 BG_PRIORITY_SPRITES = [(40, 40 + 32 * p, 0x03, p << 4, False) for p in range(4)] + \
                       [(160, 40 + 32 * p, 0x03, p << 4, False) for p in range(4)]
 
+# One sprite per palette, priority 2, straddling the opaque and empty halves
+# of the BG1 map: the PPU only runs colour math on the palettes 4-7 ones, so
+# the reference says where the split is.
+MATH_SPRITES = [(16 + 24 * p, 48, 0x03, (p << 1) | 0x20, False) for p in range(8)] + \
+               [(120, 96, 0x03, 0x20, False), (200, 96, 0x03, (6 << 1) | 0x20, False)]
+
 BG_TILE = 2
 BG1_MAP_WORD = 0x0400
 BG_BLUE = 0x7C00
@@ -124,7 +138,8 @@ def write_word(code, word):
 def build(variant='sprites'):
     rom = bytearray(ROM_BYTES)
     code = bytearray()
-    bgprio = variant in ('bgprio', 'bg3prio')
+    bgprio = variant in ('bgprio', 'bg3prio', 'mathsub', 'mathsub0')
+    mathsub = variant in ('mathsub', 'mathsub0')
     bg3 = variant == 'bg3prio'
     sprites = BG_PRIORITY_SPRITES if bgprio else SPRITES
     if variant == 'edges':
@@ -133,6 +148,8 @@ def build(variant='sprites'):
         sprites = LARGE_SPRITES
     elif variant == 'rotate':
         sprites = ROTATE_SPRITES
+    elif mathsub:
+        sprites = MATH_SPRITES
 
     code.append(0x78)                        # SEI
     lda(code, 0x8F); sta(code, 0x2100)       # forced blank during setup
@@ -148,6 +165,13 @@ def build(variant='sprites'):
             lda(code, 0x04); sta(code, 0x2107)   # BG1 tilemap at $0400
             lda(code, 0x00); sta(code, 0x210B)   # BG1 tiles at 0
             lda(code, 0x11); sta(code, 0x212C)   # TM: BG1 + OBJ
+            if mathsub and variant != 'mathsub0':
+                # Registers come from the environment so one binary can cover
+                # the operand/halve combinations without a rebuild.
+                lda(code, int(os.environ.get('MKS_TS', '01'), 16)); sta(code, 0x212D)
+                lda(code, int(os.environ.get('MKS_CGWSEL', '02'), 16)); sta(code, 0x2130)
+                lda(code, int(os.environ.get('MKS_COLDATA', '1F'), 16)); sta(code, 0x2132)
+                lda(code, int(os.environ.get('MKS_CGADSUB', '70'), 16)); sta(code, 0x2131)
     else:
         lda(code, 0x10); sta(code, 0x212C)   # TM: OBJ only
 
@@ -180,7 +204,12 @@ def build(variant='sprites'):
         lda(code, map_word >> 8); sta(code, 0x2117)
         for _row in range(32):
             for col in range(32):
-                entry = BG_TILE | (4 << 10) | (0x2000 if col >= 16 else 0)
+                if mathsub:
+                    # Left half opaque, right half tile 0 so the subscreen is
+                    # empty there and the fixed colour is the operand instead.
+                    entry = (BG_TILE | (4 << 10)) if col < 16 else 0x0000
+                else:
+                    entry = BG_TILE | (4 << 10) | (0x2000 if col >= 16 else 0)
                 write_word(code, entry)
 
     lda(code, 0x00); sta(code, 0x2102); sta(code, 0x2103)

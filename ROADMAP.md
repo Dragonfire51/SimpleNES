@@ -727,6 +727,23 @@ reaches the auto-joypad registers from the configured keys.
       missing is the dot the sample is taken at: one register state per line
       means a mid-line split cannot show on the line it happens on, which is
       what per-dot rendering or a second sample at HBlank would give.
+- [x] **Colour math on sprites and the 5-bit sum (0.6.82).** $2131 says which
+      layers take part in the sum, and for sprites the answer depends on the
+      palette: only 4-7 do. The renderer summed all of them, so Mystic Quest's
+      intro flash (a fixed colour over the whole picture) tinted the logo's
+      sprites, and the reference keeps them. The sum itself was also taken on
+      the expanded 8-bit channels instead of the 5-bit CGRAM values, which
+      rounds a halved sum one step high (24 against 23). `MathColor` and
+      `ApplySubMath` now do the arithmetic in 5 bits and the fixed colour of
+      `$2132` is resolved through the brightness ramp once per line, which is
+      what `IPPU.XB` holds in snes9x. `tools/mkspr.py` grew the `mathsub`
+      variants, with `$2130`/`$2131`/`$2132` taken from the environment, to
+      find it: eight sprite palettes over one background, one rebuild per
+      register combination. Over 1200 frames of Mystic Quest the exact frames
+      go from 943 to 996 and the total error from 13,335 to 359. What is left
+      on the halved path is green: snes9x adds in its 6-bit green buffer and
+      the hardware has 5 bits, so a handful of pixels per frame differ by one
+      step of green that the reference itself rounds differently.
 - [ ] Cycle-level accuracy fixes found by the suite.
 - [ ] Direct3D 11 backend and the Vulkan placeholder replaced by a real backend
       (DirectDraw stays as a legacy entry or is dropped).

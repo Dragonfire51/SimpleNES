@@ -664,7 +664,9 @@ void TestColorMathHalving() {
     ppu.vram[0x0400] = 0x00;
     ppu.vram[0x0401] = 0x00;
     const auto pixels = Frame(ppu);
-    CHECK_EQ(pixels[0], 0x7F7F7Fu);
+    // The sum is rounded in the 5-bit CGRAM domain: $1F + 0 halved is $0F,
+    // which the DAC turns into 123, not the 127 an 8-bit halve would give.
+    CHECK_EQ(pixels[0], 0x7B7B7Bu);
 }
 
 // $2130 bit 1 makes the subscreen pixel the operand of the sum. A layer that
@@ -709,6 +711,36 @@ void TestSubscreenMathTransparentSubSkipsHalving() {
     ppu.vram[0x0401] = 0x00;
     const auto pixels = Frame(ppu);
     CHECK_EQ(pixels[0], 0xFFFFFFu);
+}
+
+// Only sprites in palettes 4-7 take part in the colour math, which is what
+// bsnes checks as "obj palette >= 192" and snes9x as "Palette & 4". FFMQ's
+// intro flashes a red backdrop over its palette-0 logo and the logo must keep
+// its colours.
+void TestObjColorMathOnlyForUpperPalettes() {
+    Ppu ppu;
+    ppu.Reset();
+    HideAllSprites(ppu);
+    SetColor(ppu, 0, 0x0000);
+    SetColor(ppu, 0x80 + 1, 0x0C63);   // sprite palette 0, colour 1: dark grey
+    SetColor(ppu, 0xC0 + 1, 0x0C63);   // sprite palette 4, colour 1: dark grey
+    ppu.Write(0x2105, 0x00);
+    ppu.Write(0x212C, 0x10);           // OBJ only
+    ppu.Write(0x2100, 0x0F);
+    for (int row = 0; row < 8; ++row) ppu.vram[row] = 0x00FF;  // colour 1 on every row
+    ppu.Write(0x2130, 0x00);           // fixed-colour math
+    ppu.Write(0x2131, 0x10);           // add to OBJ
+    ppu.Write(0x2132, 0x3F);           // fixed colour red 31
+    ppu.oam[0] = 0;
+    ppu.oam[1] = 0;                    // OAM y is the line before the first drawn one
+    ppu.oam[2] = 0x00;
+    ppu.oam[3] = 0x00;                 // palette 0
+    ppu.oam[0x200] = 0;
+    auto pixels = Frame(ppu);
+    CHECK_EQ(pixels[256], 0x181818u);  // palette 0: no math
+    ppu.oam[3] = 0x08;                 // palette 4
+    pixels = Frame(ppu);
+    CHECK_EQ(pixels[256], 0xFF1818u);  // red saturated, green and blue kept
 }
 
 void TestFixedColorHalveAddsBeforeHalving() {
@@ -862,6 +894,7 @@ int main() {
     TestSubscreenMathUsesSubscreenPixel();
     TestSubscreenMathTransparentSubSkipsHalving();
     TestFixedColorHalveAddsBeforeHalving();
+    TestObjColorMathOnlyForUpperPalettes();
     TestFixedColorAccumulates();
     TestWindowMask();
     TestMode1BgPriority();
