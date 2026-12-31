@@ -5,7 +5,7 @@
 // change, however small: the About dialog is the project's change log.
 // entries when cutting a release.
 #define EMU_VERSION "0.6.82"
-#define EMU_CODENAME "HBlank"
+#define EMU_CODENAME "Crystal"
 
 namespace version {
 
