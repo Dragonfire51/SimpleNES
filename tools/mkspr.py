@@ -38,6 +38,50 @@ SPRITES = [
     (84, 96, 0x00, 0x00, False),   # priority 0, overlaps the one above
 ]
 
+# Screen edges and the sizes the plain grid does not reach: y = 0, x = 0,
+# x = 255, the last visible row and one row past it. Anything that disagrees
+# with the reference here is an edge case in the clipping, not in the art.
+EDGE_SPRITES = [
+    (0, 0, 0x00, 0x00, False),     # top-left corner
+    (0, 120, 0x00, 0x00, True),    # 16x16 flush with the left edge
+    (248, 40, 0x00, 0x00, False),  # last fully visible column
+    (240, 150, 0x00, 0x00, True),  # 16x16 flush with the right edge
+    (255, 80, 0x00, 0x00, False),  # one column visible
+    (32, 0, 0x00, 0x00, True),     # 16x16 flush with the top
+    (48, 0, 0x00, 0x00, False),    # 8x8 flush with the top
+    (32, 216, 0x00, 0x00, False),  # last visible row
+    (48, 217, 0x00, 0x00, False),  # crosses the bottom
+    (64, 255, 0x00, 0x00, False),  # below the picture
+    (160, 100, 0x00, 0x00, True),  # 16x16 in the open, for reference
+]
+
+# 32x32 sprites ($2101 size code 1) at the corners and crossing the edges.
+LARGE_SPRITES = [
+    (0, 0, 0x00, 0x00, True),
+    (224, 0, 0x00, 0x00, True),
+    (0, 192, 0x00, 0x00, True),
+    (224, 192, 0x00, 0x00, True),
+    (112, 96, 0x00, 0x00, True),
+    (100, 60, 0x00, 0x40, True),   # flipped in x, overlaps the one below
+    (100, 60, 0x00, 0x00, False),  # same spot, 8x8, drawn after
+]
+
+# Overlapping equal-priority sprites with OAM priority rotation on, so the
+# reference says which sprite wins when the list starts at sprite 8.
+ROTATE_SPRITES = [
+    (64, 64, 0x00, 0x00, False),   # sprite 0
+    (96, 64, 0x00, 0x00, False),   # sprite 1
+    (100, 100, 0x00, 0x00, False),  # sprite 2, sits under sprite 3
+    (104, 100, 0x00, 0x00, False),  # sprite 3
+    (72, 140, 0x00, 0x00, False),  # sprite 4
+    (76, 140, 0x00, 0x00, False),  # sprite 5
+    (128, 64, 0x00, 0x00, False),  # sprite 6
+    (132, 64, 0x00, 0x00, False),  # sprite 7
+    (40, 160, 0x00, 0x00, False),  # sprite 8, first after the rotation
+    (44, 160, 0x00, 0x00, False),  # sprite 9
+    (48, 160, 0x00, 0x00, False),  # sprite 10
+]
+
 # Four OBJ priorities over the two BG1 strips (left priority 0, right 1).
 BG_PRIORITY_SPRITES = [(40, 40 + 32 * p, 0x03, p << 4, False) for p in range(4)] + \
                       [(160, 40 + 32 * p, 0x03, p << 4, False) for p in range(4)]
@@ -83,10 +127,17 @@ def build(variant='sprites'):
     bgprio = variant in ('bgprio', 'bg3prio')
     bg3 = variant == 'bg3prio'
     sprites = BG_PRIORITY_SPRITES if bgprio else SPRITES
+    if variant == 'edges':
+        sprites = EDGE_SPRITES
+    elif variant == 'sizes':
+        sprites = LARGE_SPRITES
+    elif variant == 'rotate':
+        sprites = ROTATE_SPRITES
 
     code.append(0x78)                        # SEI
     lda(code, 0x8F); sta(code, 0x2100)       # forced blank during setup
-    lda(code, 0x00); sta(code, 0x2101)       # OBJSEL: base 0, 8x8 / 16x16
+    lda(code, 0x20 if variant == 'sizes' else 0x00)
+    sta(code, 0x2101)                        # OBJSEL: base 0, 8x8 / 16x16 or 32x32
     lda(code, 0x09 if bg3 else (0x01 if bgprio else 0x00)); sta(code, 0x2105)
     if bgprio:
         if bg3:
@@ -151,6 +202,9 @@ def build(variant='sprites'):
         value = high[index >> 2] if (index & 3) == 0 else 0
         lda(code, value); sta(code, 0x2104)
 
+    if variant == 'rotate':
+        lda(code, 0x20); sta(code, 0x2102)   # OAM byte address 32: sprite 8
+        lda(code, 0x80); sta(code, 0x2103)   # priority rotation from sprite 8
     lda(code, 0x0F); sta(code, 0x2100)       # screen on
     loop = 0x8000 + len(code)
     code.extend([0x4C, loop & 0xFF, (loop >> 8) & 0xFF])

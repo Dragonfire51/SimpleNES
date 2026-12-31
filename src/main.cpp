@@ -35,6 +35,7 @@ enum MenuID : UINT_PTR {
     ID_EMU_FRAME_ADVANCE = 1302,
     ID_EMU_RESET = 1303,
     ID_EMU_DEBUG = 1304,
+    ID_EMU_PERF = 1305,
     ID_EMU_FF_FIRST = 1310,      // + index into kFastForwardSpeeds
     ID_VIDEO_GDI = 2001,
     ID_VIDEO_OGL = 2002,
@@ -185,6 +186,16 @@ std::string SramPath() {
 double g_displayFps = 0.0;
 int g_skippedFrames = 0;      // skipped in the last FPS window
 int g_skippedSinceFps = 0;
+// Where the frame time goes, averaged over the same window. F11 shows it in
+// the title bar: it is the only way to tell an emulation bottleneck from a
+// present or audio one on someone else's machine.
+bool g_showPerf = false;
+double g_emuMs = 0.0;       // RunFrame: CPU, PPU, APU
+double g_presentMs = 0.0;   // blit and swap
+double g_audioMs = 0.0;     // resample and queue
+double g_waitMs = 0.0;      // idle time left in the frame budget
+double g_emuMsSum = 0.0, g_presentMsSum = 0.0, g_audioMsSum = 0.0, g_waitMsSum = 0.0;
+int g_perfSamples = 0;
 
 std::string ToLowerAscii(std::string text) {
     for (char& c : text)
@@ -208,6 +219,13 @@ void UpdateTitle() {
     }
     if (g_paused) title += " - PAUSED";
     title += fps;
+    if (g_showPerf) {
+        char perf[160];
+        std::snprintf(perf, sizeof(perf),
+                      " | emu %.2f + present %.2f + audio %.2f + idle %.2f ms",
+                      g_emuMs, g_presentMs, g_audioMs, g_waitMs);
+        title += perf;
+    }
     SetWindowTextA(g_hwnd, title.c_str());
 }
 
@@ -525,6 +543,7 @@ HMENU CreateMainMenu() {
     AddAeroSeparator(emulationMenu);
     AddAeroItem(emulationMenu, ID_EMU_RESET, "&Reset\tCtrl+R");
     AddAeroItem(emulationMenu, ID_EMU_DEBUG, "&Debug Overlay\tF12");
+    AddAeroItem(emulationMenu, ID_EMU_PERF, "Frame &Timing\tF11");
     HMENU speedMenu = CreatePopupMenu();
     for (int i = 0; i < 3; ++i) {
         char label[32];
@@ -787,7 +806,9 @@ void RefreshEmulationMenu() {
     HMENU emulationMenu = GetSubMenu(menubar, 1);
     if (!emulationMenu) return;
     SetAeroMenuText(emulationMenu, ID_EMU_PAUSE, g_paused ? "&Resume\tP" : "&Pause\tP");
-    HMENU speedMenu = GetSubMenu(emulationMenu, 4);
+    // The fast-forward popup is the last item; an index would shift whenever
+    // a plain item is added above it.
+    HMENU speedMenu = GetSubMenu(emulationMenu, GetMenuItemCount(emulationMenu) - 1);
     if (!speedMenu) return;
     for (int i = 0; i < 3; ++i) {
         const UINT id = static_cast<UINT>(ID_EMU_FF_FIRST) + static_cast<UINT>(i);
@@ -796,6 +817,8 @@ void RefreshEmulationMenu() {
     }
     CheckMenuItem(emulationMenu, ID_EMU_DEBUG, MF_BYCOMMAND |
                   (g_snes.DebugStrip() ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(emulationMenu, ID_EMU_PERF, MF_BYCOMMAND |
+                  (g_showPerf ? MF_CHECKED : MF_UNCHECKED));
 }
 
 void TogglePause() {
@@ -915,6 +938,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_KEYDOWN: {
+            if (wParam == VK_F11) {
+                g_showPerf = !g_showPerf;
+                RefreshEmulationMenu();
+                UpdateTitle();
+                return 0;
+            }
             if (wParam == VK_F12) {
                 g_snes.ToggleDebugStrip();
                 RefreshEmulationMenu();
@@ -1012,6 +1041,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case ID_EMU_DEBUG:
                     g_snes.ToggleDebugStrip();
                     RefreshEmulationMenu();
+                    break;
+                case ID_EMU_PERF:
+                    g_showPerf = !g_showPerf;
+                    RefreshEmulationMenu();
+                    UpdateTitle();
                     break;
                 case ID_VIDEO_GDI:
                     if (SwitchBackend(std::make_unique<VideoGDI>())) {
@@ -1180,6 +1214,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     QueryPerformanceCounter(&fpsTime);
     int framesSinceFps = 0;
     bool ffWas = false;
+    int emuSamples = 0;
+    auto msBetween = [&](const LARGE_INTEGER& a, const LARGE_INTEGER& b) {
+        return static_cast<double>(b.QuadPart - a.QuadPart) * 1000.0 /
+               static_cast<double>(freq.QuadPart);
+    };
+    auto runFrame = [&](bool render) {
+        LARGE_INTEGER a{}, b{};
+        QueryPerformanceCounter(&a);
+        g_snes.RunFrame(render);
+        QueryPerformanceCounter(&b);
+        g_emuMsSum += msBetween(a, b);
+        ++emuSamples;
+    };
 
     MSG msg{};
     bool running = true;
@@ -1220,7 +1267,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
         if (g_paused) {
             accumulator = 0.0;
             if (g_frameStep && g_rom.IsLoaded()) {
-                g_snes.RunFrame();
+                runFrame(true);
                 g_frameStep = false;
                 ++framesSinceFps;
                 drew = true;
@@ -1236,7 +1283,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             if (speed > 1) {
                 // Fast forward may consume several ticks, but still bounded.
                 while (accumulator >= frameSec && ran < 4 * speed) {
-                    g_snes.RunFrame();
+                    runFrame(true);
                     accumulator -= frameSec;
                     ++ran;
                     ++framesSinceFps;
@@ -1248,7 +1295,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
                 // beats the sound and the input running late.
                 int skipped = 0;
                 while (accumulator >= frameSec * 2.0 && skipped < 3) {
-                    g_snes.RunFrame(false);
+                    runFrame(false);
                     accumulator -= frameSec;
                     ++skipped;
                     ++framesSinceFps;
@@ -1259,7 +1306,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
                 // after a stall presents two frames in a row and then a long
                 // gap, which looks like irregular FPS; drop the excess backlog
                 // instead so the cadence stays even.
-                g_snes.RunFrame();
+                runFrame(true);
                 accumulator -= frameSec;
                 ++ran;
                 ++framesSinceFps;
@@ -1269,6 +1316,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             if (ran) {
                 drew = true;
             } else {
+                LARGE_INTEGER idleStart{};
+                QueryPerformanceCounter(&idleStart);
                 const double waitMs = (frameSec - accumulator) * 1000.0;
                 if (waitMs > 2.0) Sleep(static_cast<DWORD>(waitMs - 1.0));
                 // Sleep rounds up to the timer tick, which is enough to lose
@@ -1283,17 +1332,27 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
                     if (accumulator >= frameSec) break;
                     if (slice > 0.002) Sleep(0);
                 }
+                LARGE_INTEGER idleEnd{};
+                QueryPerformanceCounter(&idleEnd);
+                g_waitMsSum += msBetween(idleStart, idleEnd);
             }
         }
 
         if (drew) {
+            LARGE_INTEGER audioStart{}, presentStart{}, presentEnd{};
+            QueryPerformanceCounter(&audioStart);
             if (g_fastForward)
                 DrainAudio();
             else
                 PushAudio();
+            QueryPerformanceCounter(&presentStart);
             if (g_video) {
                 g_video->Present(g_snes.GetFramebuffer(), SnesCore::WIDTH, g_snes.VisibleHeight());
             }
+            QueryPerformanceCounter(&presentEnd);
+            g_audioMsSum += msBetween(audioStart, presentStart);
+            g_presentMsSum += msBetween(presentStart, presentEnd);
+            ++g_perfSamples;
         }
 
         LARGE_INTEGER fpsNow{};
@@ -1304,6 +1363,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
             g_displayFps = double(framesSinceFps) / fpsSeconds;
             g_skippedFrames = g_skippedSinceFps;
             g_skippedSinceFps = 0;
+            g_emuMs = emuSamples ? g_emuMsSum / emuSamples : 0.0;
+            g_audioMs = g_perfSamples ? g_audioMsSum / g_perfSamples : 0.0;
+            g_presentMs = g_perfSamples ? g_presentMsSum / g_perfSamples : 0.0;
+            g_waitMs = framesSinceFps ? g_waitMsSum / framesSinceFps : 0.0;
+            g_emuMsSum = g_audioMsSum = g_presentMsSum = g_waitMsSum = 0.0;
+            emuSamples = 0;
+            g_perfSamples = 0;
             framesSinceFps = 0;
             fpsTime = fpsNow;
             UpdateTitle();

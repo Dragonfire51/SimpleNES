@@ -88,6 +88,8 @@ public:
     uint16_t oamAddress = 0;  // 10-bit byte address; bit 9 selects the high table
     uint8_t oamLatch = 0;     // first byte of the low-table pair
     uint8_t fixedColor[3] = {};  // COLDATA red/green/blue, 5 bits each
+    // $2132 expanded to 8 bits once per line: the colour math runs per pixel.
+    int mathFixed[3] = {0, 0, 0};
     int8_t mathLayer[kWidth] = {};  // layer that won each column of the line
     // $213E bits 6 (range over) and 7 (time over), set while a line drops
     // sprites past the 32-sprite or 34-tile limit, cleared at vblank.
@@ -551,6 +553,9 @@ public:
             for (int i = 0; i < 256; ++i) linePal[i] = Color(i);
         }
         const uint32_t backdrop = linePal[0];
+        mathFixed[0] = (fixedColor[0] << 3) | (fixedColor[0] >> 2);
+        mathFixed[1] = (fixedColor[1] << 3) | (fixedColor[1] >> 2);
+        mathFixed[2] = (fixedColor[2] << 3) | (fixedColor[2] >> 2);
         const bool backdropMath = (regs[0x31] & 0x20) != 0;
         for (int x = 0; x < kWidth; ++x) {
             uint32_t color = backdrop;
@@ -654,116 +659,105 @@ public:
         const int tileShift = tileSize == 16 ? 4 : 3;
         const int scrollH = bgH[layer] & 0x3FF;
         const int syBase = (mosaic > 1 ? y - (y % mosaic) : y) + (bgV[layer] & 0x3FF);
-        const int tileY = syBase / tileSize;
-        const int fineY = syBase - tileY * tileSize;
+        const int fineY = syBase & (tileSize - 1);
         const int bgMode = BgMode();
         const bool direct = (regs[0x30] & 0x01) &&
                             (bgMode == 3 || bgMode == 4 || bgMode == 7);
         uint32_t* rowPix = bgPix + layer * kWidth;
         uint8_t* rowPrio = bgPrio + layer * kWidth;
+        uint8_t* cols[2] = {bgCols[layer][0], bgCols[layer][1]};
+        int counts[2] = {0, 0};
         int cachedCell = -1;
-        int cachedGroup = -1;
         uint16_t entry = 0;
-        int tileAddress = 0;
-        int tilePixels = 0;
-        bool tileHigh = false;
-        int px = 0;
-        int step = 0;
-        auto enterTile = [&](int srcX) {
+        int x = 0;
+        // One character row per pass: the four bitplane words are fetched once
+        // and serve eight pixels, and a run only ends where the character, the
+        // 16x16 half or a mosaic block changes.
+        while (x < kWidth) {
+            const int block = mosaic > 1 ? x - (x % mosaic) : x;
+            const int srcX = block + scrollH;
+            const int fine = srcX & 7;
+            int count = std::min(8 - fine, kWidth - x);
+            if (mosaic > 1) count = std::min(count, block + mosaic - x);
             const int cell = srcX >> tileShift;
             if (cell != cachedCell) {
                 cachedCell = cell;
                 entry = TilemapEntry(layer, srcX, syBase, tileSize);
             }
-            const int fineX = srcX & (tileSize - 1);
             const bool flipX = (entry & 0x4000) != 0;
             const bool flipY = (entry & 0x8000) != 0;
             const int fineYFlip = flipY ? tileSize - 1 - fineY : fineY;
-            const int fx = flipX ? tileSize - 1 - fineX : fineX;
+            // Which of the four characters of a 16x16 cell this half shows.
+            const int cellFine = srcX & (tileSize - 1);
+            const int fx = flipX ? tileSize - 1 - cellFine : cellFine;
             int tile = entry & 0x03FF;
             if (tileSize == 16) tile = (tile + (fineYFlip >> 3) * 16 + (fx >> 3)) & 0x03FF;
-            px = fx & 7;
-            step = flipX ? -1 : 1;
-            tileAddress = int(charBase + uint32_t(tile) * uint32_t(bpp * 4)) +
-                          (fineYFlip & 7);
-            tilePixels = int((entry >> 10) & 0x07) * (1 << bpp);
-            tileHigh = (entry & 0x2000) != 0;
-        };
-        auto decodePixel = [&](int x, int run) {
-            const uint32_t word0 = vram[uint32_t(tileAddress) & 0x7FFF];
-            int color = int(((word0 >> (7 - px)) & 1) | (((word0 >> (15 - px)) & 1) << 1));
-            for (int bit = 2; bit < bpp; bit += 2) {
-                const uint32_t word = vram[uint32_t(tileAddress + (bit / 2) * 8) & 0x7FFF];
-                color |= int(((word >> (7 - px)) & 1) << bit);
-                color |= int(((word >> (15 - px)) & 1) << (bit + 1));
-            }
-            if (color == 0) {
-                for (int i = 0; i < run; ++i) rowPrio[x + i] = 0;  // lower layers show
-                return;
-            }
-            const int index = tilePixels + color;
-            const uint32_t pixel = direct ? DirectColor(index, entry) : linePal[index & 0xFF];
-            const int band = tileHigh ? 1 : 0;
-            uint8_t* cols = bgCols[layer][band];
-            int count = bgColsN[layer][band];
-            for (int i = 0; i < run; ++i) {
-                rowPix[x + i] = pixel;
-                rowPrio[x + i] = uint8_t(band + 1);
-                cols[count++] = uint8_t(x + i);
-            }
-            bgColsN[layer][band] = uint16_t(count);
-        };
-        if (mosaic == 1) {
-            // Common case: one source column per screen pixel.
-            for (int x = 0; x < kWidth; ++x) {
-                if (opaque && opaque[x]) continue;
-                const int srcX = x + scrollH;
-                const int group = srcX >> 3;  // one character tile is 8 wide
-                if (group != cachedGroup) {
-                    cachedGroup = group;
-                    enterTile(srcX);
+            const uint32_t rowAddr =
+                charBase + uint32_t(tile) * uint32_t(bpp * 4) + uint32_t(fineYFlip & 7);
+            const uint32_t w0 = vram[rowAddr & 0x7FFF];
+            const uint32_t w1 = bpp > 2 ? vram[(rowAddr + 8) & 0x7FFF] : 0;
+            const uint32_t w2 = bpp > 4 ? vram[(rowAddr + 16) & 0x7FFF] : 0;
+            const uint32_t w3 = bpp > 4 ? vram[(rowAddr + 24) & 0x7FFF] : 0;
+            const int tilePixels = int((entry >> 10) & 0x07) * (1 << bpp);
+            const int band = (entry & 0x2000) ? 1 : 0;
+            uint8_t* col = cols[band];
+            int n = counts[band];
+            int p = flipX ? 7 - fine : fine;
+            // A mosaic block shows one source pixel for its whole width.
+            const int step = mosaic > 1 ? 0 : (flipX ? -1 : 1);
+            for (int i = 0; i < count; ++i, p += step) {
+                int color = int(((w0 >> (7 - p)) & 1) | (((w0 >> (15 - p)) & 1) << 1));
+                if (bpp > 2) {
+                    color |= int(((w1 >> (7 - p)) & 1) << 2) |
+                             int(((w1 >> (15 - p)) & 1) << 3);
+                    if (bpp > 4) {
+                        color |= int(((w2 >> (7 - p)) & 1) << 4) |
+                                 int(((w2 >> (15 - p)) & 1) << 5) |
+                                 int(((w3 >> (7 - p)) & 1) << 6) |
+                                 int(((w3 >> (15 - p)) & 1) << 7);
+                    }
                 }
-                decodePixel(x, 1);
-                px += step;
-            }
-            return;
-        }
-        int x = 0;
-        int srcX = scrollH;
-        while (x < kWidth) {
-            const int run = std::min(mosaic, kWidth - x);
-            if (opaque) {
-                bool anyOpen = false;
-                for (int i = 0; i < run && !anyOpen; ++i) anyOpen = !opaque[x + i];
-                if (!anyOpen) {
-                    x += run;
-                    ++srcX;
+                if (color == 0) {
+                    rowPrio[x + i] = 0;  // lower layers show
                     continue;
                 }
+                if (opaque && opaque[x + i]) continue;
+                const int index = tilePixels + color;
+                rowPix[x + i] = direct ? DirectColor(index, entry) : linePal[index & 0xFF];
+                rowPrio[x + i] = uint8_t(band + 1);
+                col[n++] = uint8_t(x + i);
             }
-            const int group = srcX >> 3;
-            if (group != cachedGroup) {
-                cachedGroup = group;
-                enterTile(srcX);
-            }
-            decodePixel(x, run);
-            x += run;
-            px += step;
-            ++srcX;
+            counts[band] = n;
+            x += count;
         }
+        bgColsN[layer][0] = uint16_t(counts[0]);
+        bgColsN[layer][1] = uint16_t(counts[1]);
     }
 
     // Copies one priority band of an already decoded layer into the line.
     void CompositeBgBand(uint32_t* out, int layer, int y, bool high, bool* opaque) {
         const int band = high ? 1 : 0;
+        const int count = bgColsN[layer][band];
+        if (count == 0) return;
         const uint32_t* rowPix = bgPix + layer * kWidth;
         const uint8_t* cols = bgCols[layer][band];
-        const int count = bgColsN[layer][band];
         uint32_t* row = out + y * kWidth;
+        // Hoisted out of the column loop: the stores through `out` may alias
+        // `regs`, so every register load would otherwise be repeated per pixel.
+        const uint8_t adsub = regs[0x31];
+        const bool mathOn = ((adsub >> layer) & 1) && (regs[0x30] & 0x02) == 0;
+        const bool subtract = (adsub & 0x80) != 0;
+        const bool halve = (adsub & 0x40) != 0;
+        const int fr = mathFixed[0], fg = mathFixed[1], fb = mathFixed[2];
+        const uint8_t winSel = (layer < 2) ? regs[0x23] : regs[0x24];
+        const int winShift = (layer & 1) * 4;
+        const bool winOn = ((regs[0x2E] >> layer) & 1) &&
+                           ((winSel >> winShift) & 0x0F) != 0;
         for (int i = 0; i < count; ++i) {
             const int x = cols[i];
-            if (opaque[x] || !WindowAllows(layer, x)) continue;
-            row[x] = ApplyMath(layer, rowPix[x]);
+            if (opaque[x]) continue;
+            if (winOn && !WindowAllows(layer, x)) continue;
+            row[x] = mathOn ? MathColor(rowPix[x], subtract, halve, fr, fg, fb) : rowPix[x];
             mathLayer[x] = int8_t(layer);
             opaque[x] = true;
         }
@@ -772,24 +766,21 @@ public:
     // Tilemap entry for a screen position, honouring the 32x32/64x32 layout bits.
     uint16_t TilemapEntry(int layer, int px, int py, int tileSize = 8) const {
         const uint32_t mapBase = uint32_t(regs[0x07 + layer] & 0xFC) << 8;
-        const uint32_t charBase = uint32_t(regs[0x0B + layer] & 0x0F) << 12;
-        (void)charBase;
         const int sizeBits = regs[0x07 + layer] & 0x03;
         const int width = (sizeBits & 1) ? 64 : 32;
         const int height = (sizeBits & 2) ? 64 : 32;
-        int tileX = px / tileSize;
-        int tileY = py / tileSize;
+        // tileSize is 8 or 16: shifts keep the two divisions out of the tile
+        // walk, which runs once per character cell of every layer and line.
+        const int shift = tileSize == 16 ? 4 : 3;
+        const int tileX = px >> shift;
+        const int tileY = py >> shift;
         // Scroll counters can be 16-bit after shared-latch writes; reduce them
         // to the tilemap before deciding which of the four screens is used.
         const int mapX = width == 64 ? (tileX & 63) : (tileX & 31);
         const int mapY = height == 64 ? (tileY & 63) : (tileY & 31);
-        const int screenX = mapX >= 32 ? 1 : 0;
-        const int screenY = mapY >= 32 ? 1 : 0;
-        tileX = mapX & 31;
-        tileY = mapY & 31;
-        uint32_t address = mapBase + uint32_t(screenX) * 0x400;
-        if (screenY) address += uint32_t(width == 64 ? 0x800 : 0x400);
-        address += uint32_t(tileY) * 32 + uint32_t(tileX);
+        uint32_t address = mapBase + uint32_t(mapX >= 32 ? 0x400 : 0);
+        if (mapY >= 32) address += uint32_t(width == 64 ? 0x800 : 0x400);
+        address += uint32_t(mapY & 31) * 32 + uint32_t(mapX & 31);
         return vram[address & 0x7FFF];
     }
 
@@ -966,27 +957,16 @@ private:
         return (r << 16) | (g << 8) | b;
     }
 
-    // Fixed-colour variant of the colour math, used for main-screen layers.
-    // $2131 CGADSUB picks subtract (bit 7), halving (bit 6) and the layers
-    // (bits 0-4, 4 = OBJ, 5 = backdrop).
-    uint32_t ApplyMath(int layer, uint32_t color) const {
-        const uint8_t adsub = regs[0x31];
-        const int bit = (layer < 0) ? 4 : layer;
-        if (((adsub >> bit) & 1) == 0) return color;
-        // $2130 bit 1 makes the subscreen pixel the operand, so the sum needs
-        // that pixel: the line is finished in RenderSubscreen once it exists.
-        if ((regs[0x30] & 0x02) != 0) return color;
-        const bool subtract = (adsub & 0x80) != 0;
-        const bool halve = (adsub & 0x40) != 0;
+    // Colour math with the fixed colour, with the per-line state already
+    // resolved: the caller hoists the registers because `out` may alias `regs`
+    // and the compiler has to reload them on every pixel otherwise.
+    static uint32_t MathColor(uint32_t color, bool subtract, bool halve, int fr, int fg, int fb) {
         int r = int((color >> 16) & 0xFF);
         int g = int((color >> 8) & 0xFF);
         int b = int(color & 0xFF);
-        const int sr = (fixedColor[0] << 3) | (fixedColor[0] >> 2);
-        const int sg = (fixedColor[1] << 3) | (fixedColor[1] >> 2);
-        const int sb = (fixedColor[2] << 3) | (fixedColor[2] >> 2);
-        r = subtract ? r - sr : r + sr;
-        g = subtract ? g - sg : g + sg;
-        b = subtract ? b - sb : b + sb;
+        r = subtract ? r - fr : r + fr;
+        g = subtract ? g - fg : g + fg;
+        b = subtract ? b - fb : b + fb;
         if (halve) {
             r >>= 1; g >>= 1; b >>= 1;
         }
@@ -994,6 +974,17 @@ private:
         g = std::clamp(g, 0, 255);
         b = std::clamp(b, 0, 255);
         return (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+    }
+
+    uint32_t ApplyMath(int layer, uint32_t color) const {
+        const uint8_t adsub = regs[0x31];
+        const int bit = (layer < 0) ? 4 : layer;
+        if (((adsub >> bit) & 1) == 0) return color;
+        // $2130 bit 1 makes the subscreen pixel the operand, so the sum needs
+        // that pixel: the line is finished in RenderSubscreen once it exists.
+        if ((regs[0x30] & 0x02) != 0) return color;
+        return MathColor(color, (adsub & 0x80) != 0, (adsub & 0x40) != 0,
+                         mathFixed[0], mathFixed[1], mathFixed[2]);
     }
 
     // Subscreen variant of the colour math: used when $2130 bit 1 is set.
