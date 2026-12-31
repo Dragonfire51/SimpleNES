@@ -308,11 +308,11 @@ private:
                 m_ppu.RenderLine(m_framebuffer.data(), line);
             }
         }
+        // The first line past the visible area is the last one snes9x still
+        // feeds to HDMA, so it gets its transfer even when the frame is not
+        // painted; the extra rows of interlace mode get none.
+        if (visibleLines <= m_ppu.RenderHeight()) m_hdma.RunLine(m_bus);
         if (render) {
-            // The first line past the visible area is the last one snes9x
-            // still feeds to HDMA, so it gets its own transfer before it is
-            // drawn; the extra rows of interlace mode get none.
-            if (visibleLines <= m_ppu.RenderHeight()) m_hdma.RunLine(m_bus);
             for (int line = visibleLines; line <= m_ppu.RenderHeight(); ++line) {
                 m_ppu.SetBeamPosition(0, line);
                 m_ppu.RenderLine(m_framebuffer.data(), line);
