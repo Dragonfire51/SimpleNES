@@ -100,6 +100,13 @@ BG_PRIORITY_SPRITES = [(40, 40 + 32 * p, 0x03, p << 4, False) for p in range(4)]
 MATH_SPRITES = [(16 + 24 * p, 48, 0x03, (p << 1) | 0x20, False) for p in range(8)] + \
                [(120, 96, 0x03, 0x20, False), (200, 96, 0x03, (6 << 1) | 0x20, False)]
 
+# One sprite every 24 columns over a flat BG1 strip. The window registers come
+# from the environment (MKS_WOBJSEL, MKS_W12SEL, MKS_WH0..3, MKS_WOBJLOG,
+# MKS_TMW, ...) so a single binary covers every combination of window 1/2,
+# inversion and combine logic that the reference can settle.
+WINDOW_SPRITES = [(x, 64, 0x03, 0x20, False) for x in range(0, 256, 24)] + \
+                 [(x, 128, 0x03, 0x20, False) for x in range(0, 256, 24)]
+
 BG_TILE = 2
 BG1_MAP_WORD = 0x0400
 BG_BLUE = 0x7C00
@@ -138,7 +145,7 @@ def write_word(code, word):
 def build(variant='sprites'):
     rom = bytearray(ROM_BYTES)
     code = bytearray()
-    bgprio = variant in ('bgprio', 'bg3prio', 'mathsub', 'mathsub0')
+    bgprio = variant in ('bgprio', 'bg3prio', 'mathsub', 'mathsub0', 'sprwin')
     mathsub = variant in ('mathsub', 'mathsub0')
     bg3 = variant == 'bg3prio'
     sprites = BG_PRIORITY_SPRITES if bgprio else SPRITES
@@ -150,6 +157,8 @@ def build(variant='sprites'):
         sprites = ROTATE_SPRITES
     elif mathsub:
         sprites = MATH_SPRITES
+    elif variant == 'sprwin':
+        sprites = WINDOW_SPRITES
 
     code.append(0x78)                        # SEI
     lda(code, 0x8F); sta(code, 0x2100)       # forced blank during setup
@@ -165,6 +174,15 @@ def build(variant='sprites'):
             lda(code, 0x04); sta(code, 0x2107)   # BG1 tilemap at $0400
             lda(code, 0x00); sta(code, 0x210B)   # BG1 tiles at 0
             lda(code, 0x11); sta(code, 0x212C)   # TM: BG1 + OBJ
+            if variant == 'sprwin':
+                for name, address, default in (
+                        ('MKS_W12SEL', 0x2123, '00'), ('MKS_W34SEL', 0x2124, '00'),
+                        ('MKS_WOBJSEL', 0x2125, '02'), ('MKS_WH0', 0x2126, '64'),
+                        ('MKS_WH1', 0x2127, 'BF'), ('MKS_WH2', 0x2128, '20'),
+                        ('MKS_WH3', 0x2129, '5F'), ('MKS_WBGLOG', 0x212A, '00'),
+                        ('MKS_WOBJLOG', 0x212B, '00'), ('MKS_TMW', 0x212E, '10'),
+                        ('MKS_TSW', 0x212F, '00')):
+                    lda(code, int(os.environ.get(name, default), 16)); sta(code, address)
             if mathsub and variant != 'mathsub0':
                 # Registers come from the environment so one binary can cover
                 # the operand/halve combinations without a rebuild.

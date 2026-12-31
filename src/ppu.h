@@ -119,6 +119,10 @@ public:
     uint8_t sprDraw[kSpritesPerLine] = {};   // of those, the budget allows
     int sprLineCount = 0;
     int sprLineY = -1;
+    // OBJ window per column ($212E bit 4), rebuilt only when a window
+    // register moves.
+    uint8_t sprWin[kWidth] = {};
+    uint32_t sprWinKey = 0;
     uint8_t latch = 0;          // $2139/$213A style low/high latch
     uint8_t m7Latch = 0;
     int beamH = 0;
@@ -543,6 +547,57 @@ public:
     void SetLatchEnable(bool on) { latchEnable = on; }
     void ToggleField() { fieldFlag = !fieldFlag; }
 
+    // The priority chain of a BG mode as slots on a 1..12 scale, front-most
+    // highest: the line is painted from the top slot down and the first opaque
+    // pixel wins. snes9x offsets its depths so sprites land on 36+4p and the
+    // BGs on 32+Z, which puts OBJ priority 3 in front of BG1 even when the tile
+    // is high priority - `bgprio` in tools/mkspr.py settles that against the
+    // reference. `bpp`, when given, receives the bit depth of every BG layer.
+    static int PriorityTable(int mode, bool bg3High, int* low, int* high, int* spr,
+                             int* bpp = nullptr) {
+        int localBpp[4] = {2, 2, 2, 2};
+        int* depth = bpp ? bpp : localBpp;
+        spr[0] = 3; spr[1] = 6; spr[2] = 9; spr[3] = 12;
+        if (mode == 0) {
+            low[0] = 8; high[0] = 11;
+            low[1] = 7; high[1] = 10;
+            low[2] = 2; high[2] = 5;
+            low[3] = 1; high[3] = 4;
+            return 12;
+        }
+        if (mode == 1) {
+            depth[0] = depth[1] = 4;
+            if (bg3High) {
+                // BG3 high tiles take the very front, above even OBJ priority 3.
+                low[0] = 5; high[0] = 8;
+                low[1] = 4; high[1] = 7;
+                low[2] = 2; high[2] = 10;
+                spr[0] = 1; spr[1] = 3; spr[2] = 6; spr[3] = 9;
+                return 10;
+            }
+            low[0] = 6; high[0] = 9;
+            low[1] = 5; high[1] = 8;
+            low[2] = 1; high[2] = 3;
+            spr[0] = 2; spr[1] = 4; spr[2] = 7; spr[3] = 10;
+            return 10;
+        }
+        if (mode == 2 || mode == 3 || mode == 4 || mode == 5) {
+            depth[0] = (mode == 2) ? 4 : (mode == 3) ? 8 : (mode == 4) ? 8 : 4;
+            depth[1] = (mode == 2) ? 4 : (mode == 3) ? 4 : (mode == 4) ? 2 : 2;
+            low[0] = 3; high[0] = 7;
+            low[1] = 1; high[1] = 5;
+            spr[0] = 2; spr[1] = 4; spr[2] = 6; spr[3] = 8;
+            return 8;
+        }
+        if (mode == 6) {
+            depth[0] = 4;
+            low[0] = 2; high[0] = 5;
+            spr[0] = 1; spr[1] = 3; spr[2] = 4; spr[3] = 6;
+            return 6;
+        }
+        return 12;
+    }
+
     // Renders one 256x239 frame as 0x00RRGGBB.
     void Render(uint32_t* out) {
         for (int y = 0; y < RenderHeight(); ++y) RenderLine(out, y);
@@ -582,43 +637,7 @@ public:
         int low[4] = {0, 0, 0, 0};
         int high[4] = {0, 0, 0, 0};
         int spr[4] = {3, 6, 9, 12};
-        int maxPriority = 12;
-        if (mode == 0) {
-            low[0] = 8; high[0] = 11;
-            low[1] = 7; high[1] = 10;
-            low[2] = 2; high[2] = 5;
-            low[3] = 1; high[3] = 4;
-        } else if (mode == 1) {
-            bpp[0] = bpp[1] = 4;
-            if (regs[0x05] & 0x08) {
-                // BG3 takes the back and the front of the chain instead of
-                // sitting behind everything: its low tiles go to 2 and its
-                // high ones to 10, so OBJ priority 0 (1) is behind BG3 and
-                // every other layer moves down one place.
-                low[0] = 5; high[0] = 8;
-                low[1] = 4; high[1] = 7;
-                low[2] = 2; high[2] = 10;
-                spr[0] = 1; spr[1] = 3; spr[2] = 6; spr[3] = 9;
-            } else {
-                low[0] = 6; high[0] = 9;
-                low[1] = 5; high[1] = 8;
-                low[2] = 1; high[2] = 3;
-                spr[0] = 2; spr[1] = 4; spr[2] = 7; spr[3] = 10;
-            }
-            maxPriority = 10;
-        } else if (mode == 2 || mode == 3 || mode == 4 || mode == 5) {
-            bpp[0] = (mode == 2) ? 4 : (mode == 3) ? 8 : (mode == 4) ? 8 : 4;
-            bpp[1] = (mode == 2) ? 4 : (mode == 3) ? 4 : (mode == 4) ? 2 : 2;
-            low[0] = 3; high[0] = 7;
-            low[1] = 1; high[1] = 5;
-            spr[0] = 2; spr[1] = 4; spr[2] = 6; spr[3] = 8;
-            maxPriority = 8;
-        } else if (mode == 6) {
-            bpp[0] = 4;
-            low[0] = 2; high[0] = 5;
-            spr[0] = 1; spr[1] = 3; spr[2] = 4; spr[3] = 6;
-            maxPriority = 6;
-        }
+        int maxPriority = PriorityTable(mode, (regs[0x05] & 0x08) != 0, low, high, spr, bpp);
         bool layerUsed[4] = {low[0] || high[0], low[1] || high[1],
                              low[2] || high[2], low[3] || high[3]};
         bgDecoded = 0;
@@ -861,11 +880,27 @@ private:
         }
     }
 
+    // The OBJ window costs a dozen register reads per column, so it is built
+    // once per line (or as soon as a window register moves mid-line) instead of
+    // inside the pixel loop.
+    void RefreshSpriteWindows() {
+        uint32_t key = 2166136261u;
+        for (int r = 0x23; r <= 0x2F; ++r) {
+            key ^= regs[r];
+            key *= 16777619u;
+        }
+        if (key == sprWinKey) return;
+        sprWinKey = key;
+        for (int x = 0; x < kWidth; ++x) sprWin[x] = WindowAllows(4, x, false) ? 1 : 0;
+    }
+
     void RenderSprites(uint32_t* out, int onlyY, bool* opaque = nullptr,
                        int onlyPriority = -1, const int* priorityTable = nullptr) {
         if (!(regs[0x2C] & 0x10)) return;  // $212C bit 4: OBJ enabled
         if (onlyY < 0 || onlyY > RenderHeight()) return;
         if (sprLineY != onlyY) BuildSpriteLine(onlyY);
+        RefreshSpriteWindows();
+        const uint8_t* win = sprWin;
         const uint8_t objsel = regs[0x01];
         const int sizeCode = (objsel >> 5) & 0x07;
         // OBSEL bits 0-1 give the sprite tile base in 16 KiB steps. Tile
@@ -919,6 +954,7 @@ private:
                 for (int px = 0; px < 8; ++px) {
                     const int sx = left + (flipX ? 7 - px : px);
                     if (sx < 0 || sx >= kWidth) continue;
+                    if (!win[sx]) continue;
                     if (opaque && opaque[sx]) continue;
                     int color = 0;
                     for (int bit = 0; bit < 4; bit += 2) {
@@ -950,7 +986,9 @@ private:
     bool WindowAllows(int layer, int x, bool sub = false) const {
         const uint8_t mask = sub ? regs[0x2F] : regs[0x2E];
         if (!(mask & (1u << layer))) return true;
-        const uint8_t select = (layer < 2) ? regs[0x23] : regs[0x24];
+        // $2123 holds BG1/BG2, $2124 BG3/BG4 and $2125 OBJ and the colour
+        // window; the combine logic follows the same split into $212A/$212B.
+        const uint8_t select = layer < 2 ? regs[0x23] : layer < 4 ? regs[0x24] : regs[0x25];
         const int shift = (layer & 1) * 4;
         const bool win1Invert = ((select >> shift) & 1) != 0;
         const bool win1Enable = ((select >> (shift + 1)) & 1) != 0;
@@ -963,7 +1001,8 @@ private:
         const bool mask2 = win2Invert ? !inside2 : inside2;
         bool masked;
         if (win1Enable && win2Enable) {
-            const int logic = (regs[0x2A] >> (layer * 2)) & 0x03;
+            const uint8_t logicReg = layer < 4 ? regs[0x2A] : regs[0x2B];
+            const int logic = (logicReg >> ((layer & 3) * 2)) & 0x03;
             switch (logic) {
                 case 1: masked = mask1 && mask2; break;
                 case 2: masked = mask1 != mask2; break;
@@ -1066,11 +1105,21 @@ private:
                          const int* bpp, const bool* layerUsed) {
         (void)backdrop;
         if ((regs[0x30] & 0x02) == 0) return;
-        uint32_t sub[kWidth];
-        for (int x = 0; x < kWidth; ++x) sub[x] = 0xFFFFFFFF;
-        // The subscreen has its own enable mask ($212D) and window ($212F): a
+        // The sub screen has its own enable mask ($212D) and window ($212F): a
         // layer can sit on the subscreen alone (FFMQ puts BG1 there and only
-        // OBJ on the main screen), so $212C must not gate it.
+        // OBJ on the main screen), so $212C must not gate it. Ranks record
+        // which chain slot painted a column so the frontmost layer wins no
+        // matter what order the layers are walked in.
+        uint32_t sub[kWidth];
+        int rank[kWidth];
+        for (int x = 0; x < kWidth; ++x) {
+            sub[x] = 0xFFFFFFFF;
+            rank[x] = -1;
+        }
+        int low[4] = {0, 0, 0, 0};
+        int high[4] = {0, 0, 0, 0};
+        int spr[4] = {3, 6, 9, 12};
+        PriorityTable(mode, (regs[0x05] & 0x08) != 0, low, high, spr);
         if (mode != 7) {
             const uint8_t ts = regs[0x2D];
             for (int layer = 0; layer < 4; ++layer) {
@@ -1083,7 +1132,10 @@ private:
                 const uint8_t* rowPrio = bgPrio + layer * kWidth;
                 for (int x = 0; x < kWidth; ++x) {
                     if (rowPrio[x] == 0 || !WindowAllows(layer, x, true)) continue;
+                    const int slot = rowPrio[x] > 1 ? high[layer] : low[layer];
+                    if (slot <= rank[x]) continue;
                     sub[x] = rowPix[x];
+                    rank[x] = slot;
                 }
             }
         }
