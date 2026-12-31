@@ -156,8 +156,12 @@ public:
                 break;
             }
             case Mode::IdpX: {
+                // (dp,X) runs its offset through the 8-bit direct-page adder,
+                // so the +1 that fetches the high byte wraps inside the page
+                // even when D is not page aligned (see the cputest README).
+                const uint8_t offset = Fetch8(bus);
                 ea = (uint32_t(DB) << 16) |
-                     ReadDp16At(bus, DpIndexedAddress(Fetch8(bus), X));
+                     ReadDp16At(bus, DpIndexedAddress(offset, X), true);
                 if (D & 0xFF) ++cycles;
                 break;
             }
@@ -166,7 +170,7 @@ public:
                 const uint16_t base = ReadDp16At(bus, uint16_t(D + offset));
                 const uint16_t target = uint16_t(base + Y);
                 pageCrossed = (base & 0xFF00) != (target & 0xFF00);
-                ea = (uint32_t(DB) << 16) | target;
+                ea = ((uint32_t(DB) << 16) + base + Y) & 0xFFFFFF;
                 if (D & 0xFF) ++cycles;
                 break;
             }
@@ -189,10 +193,10 @@ public:
             }
             case Mode::SrY: {
                 const uint8_t offset = Fetch8(bus);
-                const uint16_t base = Read16(bus, uint16_t(S + offset));
+                const uint16_t base = Read16Banked(bus, uint16_t(S + offset));
                 const uint16_t target = uint16_t(base + Y);
                 pageCrossed = (base & 0xFF00) != (target & 0xFF00);
-                ea = (uint32_t(DB) << 16) | target;
+                ea = ((uint32_t(DB) << 16) + base + Y) & 0xFFFFFF;
                 break;
             }
             case Mode::Abs:
@@ -202,14 +206,14 @@ public:
                 const uint16_t base = Fetch16(bus);
                 const uint16_t target = uint16_t(base + X);
                 pageCrossed = (base & 0xFF00) != (target & 0xFF00);
-                ea = (uint32_t(DB) << 16) | target;
+                ea = ((uint32_t(DB) << 16) + base + X) & 0xFFFFFF;
                 break;
             }
             case Mode::AbsY: {
                 const uint16_t base = Fetch16(bus);
                 const uint16_t target = uint16_t(base + Y);
                 pageCrossed = (base & 0xFF00) != (target & 0xFF00);
-                ea = (uint32_t(DB) << 16) | target;
+                ea = ((uint32_t(DB) << 16) + base + Y) & 0xFFFFFF;
                 break;
             }
             case Mode::Abl: {
@@ -229,17 +233,18 @@ public:
                 // (snes9x: S9xGetWord(addr) with no bank). Doraemon keeps its
                 // jump table pointer in the direct page and crashed into BRK
                 // when the read went to the ROM instead.
-                ea = Read16(bus, pointer);
+                ea = Read16Banked(bus, pointer);
                 break;
             }
             case Mode::IndX: {
                 const uint16_t pointer = uint16_t(Fetch16(bus) + X);
-                ea = Read16(bus, (uint32_t(PB) << 16) | pointer);
+                ea = Read16Banked(bus, (uint32_t(PB) << 16) | pointer);
                 break;
             }
             case Mode::IndL: {
                 const uint16_t pointer = Fetch16(bus);
-                ea = uint32_t(Read16(bus, pointer)) | (uint32_t(bus.Read(uint32_t(pointer) + 2)) << 16);
+                ea = uint32_t(Read16Banked(bus, pointer)) |
+                     (uint32_t(bus.Read(uint16_t(pointer + 2))) << 16);
                 break;
             }
             case Mode::Rel: {
@@ -411,20 +416,22 @@ public:
             case Op::JSR: {
                 const uint16_t returnAddress = uint16_t(PC - 1);
                 if (info.mode == Mode::Abl) {  // JSL
+                    // JSL and JSR (abs,X) push on the raw 16-bit pointer, so an
+                    // emulation-mode S=$0100 spills into page 0; plain JSR keeps
+                    // its frame in page 1 (cputest 0272 vs 0274).
                     Push8(bus, PB);
                     Push16(bus, returnAddress);
                     PB = uint8_t(ea >> 16);
+                } else if (info.mode == Mode::Abs) {
+                    Push16W(bus, returnAddress);
                 } else {
-                    if (info.mode == Mode::Abs) {
-                        ea = (uint32_t(PB) << 16) | (ea & 0xFFFF);
-                    }
                     Push16(bus, returnAddress);
                 }
                 PC = uint16_t(ea);
                 break;
             }
             case Op::RTS:
-                PC = uint16_t(Pull16(bus) + 1);
+                PC = uint16_t(Pull16W(bus) + 1);
                 break;
             case Op::RTL: {
                 const uint16_t returnAddress = Pull16(bus);
@@ -433,10 +440,10 @@ public:
                 break;
             }
             case Op::RTI: {
-                P = Pull8(bus);
+                P = Pull8W(bus);
                 if (E) P |= FlagM | FlagX;
                 if (P & FlagX) { X &= 0xFF; Y &= 0xFF; }  // 8-bit index zeroes the high byte
-                PC = Pull16(bus);
+                PC = Pull16W(bus);
                 if (!E) PB = Pull8(bus);
                 break;
             }
@@ -475,9 +482,9 @@ public:
                 SetNZ(Y, wideXY);
                 cycles += wideXY;
                 break;
-            case Op::PHP: Push8(bus, P); break;
+            case Op::PHP: Push8W(bus, P); break;
             case Op::PLP:
-                P = Pull8(bus);
+                P = Pull8W(bus);
                 if (E) P |= FlagM | FlagX;
                 if (P & FlagX) { X &= 0xFF; Y &= 0xFF; }  // 8-bit index zeroes the high byte
                 break;
@@ -486,10 +493,11 @@ public:
                 D = Pull16(bus);
                 SetNZ(D, true);
                 break;
-            case Op::PHK: Push8(bus, PB); break;
-            case Op::PHB: Push8(bus, DB); break;
+            case Op::PHK: Push8W(bus, PB); break;
+            case Op::PHB: Push8W(bus, DB); break;
             case Op::PLB:
                 DB = Pull8(bus);
+                SetNZ(DB, false);  // PLB sets N and Z from the pulled bank
                 break;
             case Op::INX:
                 X = wideXY ? uint16_t(X + 1) : uint16_t(uint8_t(X + 1));
@@ -508,7 +516,13 @@ public:
                 SetNZ(Y, wideXY);
                 break;
             case Op::PEA: Push16(bus, uint16_t(ea)); break;
-            case Op::PEI: Push16(bus, uint16_t(ea)); break;
+            case Op::PEI: {
+                // Pushes the word at D+dp; that read never wraps inside the page.
+                const uint16_t address = uint16_t(ea);
+                Push16(bus, uint16_t(bus.Read(address) |
+                                     (uint16_t(bus.Read(uint16_t(address + 1))) << 8)));
+                break;
+            }
             case Op::PER: Push16(bus, uint16_t(ea)); break;
             case Op::CLC: SetFlag(FlagC, false); break;
             case Op::SEC: SetFlag(FlagC, true); break;
@@ -555,14 +569,16 @@ public:
                 break;
             case Op::TDC:
                 A = D;
-                SetNZ(A, wideA);
+                SetNZ(A, true);  // 16-bit transfer: N/Z look at both bytes
                 break;
             case Op::TCS:
                 S = E ? uint16_t(0x0100 | uint8_t(A)) : A;
                 break;
             case Op::TSC:
+                // Copies the whole stack pointer, and N/Z come from all 16 bits
+                // even when the accumulator is 8 bits wide.
                 A = E ? uint16_t(0x0100 | uint8_t(S)) : S;
-                SetNZ(A, wideA);
+                SetNZ(A, true);
                 break;
             case Op::TXY:
                 Y = wideXY ? X : uint16_t(uint8_t(X));
@@ -581,9 +597,13 @@ public:
                 SetFlag(FlagC, E);
                 E = carry;
                 if (E) {
+                    // Entering emulation forces the flag width and the stack
+                    // page, but the program bank is left alone: the test suite
+                    // runs XCE from bank 2 and expects the next fetch there.
                     P |= FlagM | FlagX;
                     S = uint16_t(0x0100 | uint8_t(S));
-                    PB = 0;
+                    X &= 0xFF;
+                    Y &= 0xFF;
                 }
                 break;
             }
@@ -594,13 +614,17 @@ public:
                 bus.Write((uint32_t(destination) << 16) | Y,
                           bus.Read((uint32_t(source) << 16) | X));
                 DB = destination;
-                if (info.op == Op::MVN) {
-                    X = uint16_t(X + 1);
-                    Y = uint16_t(Y + 1);
-                } else {
-                    X = uint16_t(X - 1);
-                    Y = uint16_t(Y - 1);
-                }
+                // The indexes only advance as wide as they are: with 8-bit X/Y
+                // the move wraps inside the low byte (X=$FF -> $00) instead of
+                // running on into $0100.
+                const bool wideXY = WideXY();
+                const int delta = info.op == Op::MVN ? 1 : -1;
+                const auto advance = [wideXY, delta](uint16_t value) {
+                    if (wideXY) return uint16_t(value + delta);
+                    return uint16_t((value & 0xFF00) | uint8_t(value + delta));
+                };
+                X = advance(X);
+                Y = advance(Y);
                 --A;
                 if (A != 0xFFFF) PC = uint16_t(PC - 3);
                 break;
@@ -611,8 +635,10 @@ public:
             case Op::STP:
                 m_stopped = true;
                 break;
-            case Op::NOP:
             case Op::WDM:
+                ++PC;  // two bytes on the wire: the opcode and a signature
+                break;
+            case Op::NOP:
             case Op::Count:
                 break;
         }
@@ -719,7 +745,20 @@ private:
         return uint16_t(low | (uint16_t(Fetch8(bus)) << 8));
     }
 
+    // A 16-bit access at an absolute address carries into the next bank: the
+    // 65816 puts the whole 24-bit address on the bus and increments it there,
+    // so `adc $FFFF` with DBR=$7E reads its high byte from $7F0000. snes-tests
+    // test 0007 is exactly that case.
     uint16_t Read16(Bus& bus, uint32_t address) {
+        const uint16_t low = bus.Read(address);
+        const uint32_t next = (address + 1) & 0xFFFFFF;
+        return uint16_t(low | (uint16_t(bus.Read(next)) << 8));
+    }
+
+    // The stack and the JMP pointer tables are addressed with a 16-bit offset
+    // inside one bank (bank zero, or PB for JMP (abs,X)), and there the
+    // increment of the offset wraps inside the bank instead of carrying.
+    uint16_t Read16Banked(Bus& bus, uint32_t address) {
         const uint16_t low = bus.Read(address);
         const uint32_t next = (address & 0xFF0000) | uint16_t(address + 1);
         return uint16_t(low | (uint16_t(bus.Read(next)) << 8));
@@ -733,18 +772,24 @@ private:
         return uint16_t(D + offset + index);
     }
 
-    uint16_t ReadDp16At(Bus& bus, uint16_t address) {
+    // An emulation-mode direct page with a zero low byte wraps at $xxFF. With a
+    // low byte in D the increment carries, except for (dp,X), which keeps
+    // wrapping (see the cputest README): `wrapPage` forces it there.
+    bool DpPointerWraps() const { return E && (D & 0xFF) == 0; }
+
+    uint16_t ReadDp16At(Bus& bus, uint16_t address, bool wrapPage = false) {
         const uint16_t low = bus.Read(address);
-        const uint16_t next = (D & 0xFF) ? uint16_t(address + 1)
-                                         : uint16_t((address & 0xFF00) | uint8_t(address + 1));
+        const bool wrap = wrapPage || DpPointerWraps();
+        const uint16_t next = wrap ? uint16_t((address & 0xFF00) | uint8_t(address + 1))
+                                   : uint16_t(address + 1);
         return uint16_t(low | (uint16_t(bus.Read(next)) << 8));
     }
 
+    // [dp] always walks three consecutive bytes, page boundary or not.
     uint32_t ReadDp24At(Bus& bus, uint16_t address) {
-        const uint32_t low = ReadDp16At(bus, address);
-        const uint16_t next = (D & 0xFF) ? uint16_t(address + 2)
-                                         : uint16_t((address & 0xFF00) | uint8_t(address + 2));
-        return low | (uint32_t(bus.Read(next)) << 16);
+        const uint32_t low = uint32_t(bus.Read(address)) |
+                             (uint32_t(bus.Read(uint16_t(address + 1))) << 8);
+        return low | (uint32_t(bus.Read(uint16_t(address + 2))) << 16);
     }
 
     // In 8-bit accumulator mode the B byte is a separate register: operations on
@@ -753,8 +798,7 @@ private:
 
     void Write16(Bus& bus, uint32_t address, uint16_t value) {
         bus.Write(address, uint8_t(value));
-        const uint32_t next = (address & 0xFF0000) | uint16_t(address + 1);
-        bus.Write(next, uint8_t(value >> 8));
+        bus.Write((address + 1) & 0xFFFFFF, uint8_t(value >> 8));
     }
 
     void WriteDp16At(Bus& bus, uint16_t address, uint16_t value) {
@@ -784,13 +828,29 @@ private:
         Write16(bus, ea, value);
     }
 
+    // The stack pointer is a plain 16-bit counter, and the CPU is split between
+    // two behaviours at the page-1 boundary: the byte-sized stack instructions
+    // pin S to page 1 on every access, while the 16-bit and long ones use the
+    // raw pointer. cputest 0272/0274, 03d4/03d9 and 03e3/03e5 pin down which is
+    // which: PHA/PHX/PHY/PHB/PHK/PHP/PLA/PLX/PLY/PLP/RTS and the interrupt frame
+    // wrap, JSL/JSR (abs,X)/PEA/PEI/PER/PHD/PLD/PLB/RTL/RTI do not.
     void Push8(Bus& bus, uint8_t value) {
         bus.Write(S, value);
         S = uint16_t(S - 1);
-        if (E) S = uint16_t(0x0100 | uint8_t(S));
     }
 
     uint8_t Pull8(Bus& bus) {
+        S = uint16_t(S + 1);
+        return bus.Read(S);
+    }
+
+    void Push8W(Bus& bus, uint8_t value) {
+        if (E) S = uint16_t(0x0100 | uint8_t(S));
+        bus.Write(S, value);
+        S = uint16_t(S - 1);
+    }
+
+    uint8_t Pull8W(Bus& bus) {
         S = uint16_t(S + 1);
         if (E) S = uint16_t(0x0100 | uint8_t(S));
         return bus.Read(S);
@@ -802,17 +862,27 @@ private:
     }
 
     uint16_t Pull16(Bus& bus) {
-        const uint8_t low = Pull8(bus);
+        const uint16_t low = Pull8(bus);
         return uint16_t(low | (uint16_t(Pull8(bus)) << 8));
     }
 
+    void Push16W(Bus& bus, uint16_t value) {
+        Push8W(bus, uint8_t(value >> 8));
+        Push8W(bus, uint8_t(value));
+    }
+
+    uint16_t Pull16W(Bus& bus) {
+        const uint16_t low = Pull8W(bus);
+        return uint16_t(low | (uint16_t(Pull8W(bus)) << 8));
+    }
+
     void PushW(Bus& bus, uint16_t value, bool wide) {
-        if (wide) Push16(bus, value); else Push8(bus, uint8_t(value));
+        if (wide) Push16W(bus, value); else Push8W(bus, uint8_t(value));
     }
 
     uint16_t PullW(Bus& bus, bool wide) {
-        if (wide) return Pull16(bus);
-        return Pull8(bus);
+        if (wide) return Pull16W(bus);
+        return Pull8W(bus);
     }
 
     void PushInterruptFrame(Bus& bus) {
@@ -821,8 +891,8 @@ private:
             Push16(bus, PC);
             Push8(bus, P);
         } else {
-            Push16(bus, PC);
-            Push8(bus, P | FlagM | FlagX);
+            Push16W(bus, PC);
+            Push8W(bus, P | FlagM | FlagX);
         }
     }
 

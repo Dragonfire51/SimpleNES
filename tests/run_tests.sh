@@ -17,3 +17,16 @@ with zipfile.ZipFile('snes-tests.zip') as archive:
 EOF
 $CXX -std=c++17 -Wall -Wextra -O2 -Isrc tests/spctest_rom.cpp -o tests/spctest_rom
 ./tests/spctest_rom /tmp/spctest.sfc
+
+# The 65816 suite is a cartridge too, and it is the one that decides whether the
+# CPU core is right: every opcode, every addressing mode and the emulation-mode
+# stack corners, with the verdict printed into the BG1 tilemap.
+python3 - <<'EOF'
+import zipfile
+with zipfile.ZipFile('snes-tests.zip') as archive:
+    for name in ('cputest/cputest-basic.sfc', 'cputest/cputest-full.sfc'):
+        open('/tmp/' + name.split('/')[-1], 'wb').write(archive.read(name))
+EOF
+$CXX -std=c++17 -Wall -Wextra -O2 -Isrc tests/cputest_rom.cpp -o tests/cputest_rom
+./tests/cputest_rom /tmp/cputest-basic.sfc
+./tests/cputest_rom /tmp/cputest-full.sfc

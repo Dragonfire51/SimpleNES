@@ -296,6 +296,7 @@ void TestStack() {
     CHECK_EQ(g.bus.Wram()[0x1FF], 0x77);
 
     Fixture h;
+    h.cpu.DB = 0x80;
     h.Load({0x18, 0xFB,             // CLC / XCE -> native mode
             0xC2, 0x20,             // REP #$20
             0xA9, 0x00, 0x80,       // LDA #$8000 -> N set
@@ -303,8 +304,15 @@ void TestStack() {
             0xA9, 0x01, 0x00,       // LDA #$0001 -> N and Z clear
             0xAB});                 // PLB
     h.Run(7);
-    CHECK_EQ(h.cpu.P & Cpu65816::FlagN, 0);
+    CHECK_EQ(h.cpu.DB, 0x80);
+    CHECK_EQ(h.cpu.P & Cpu65816::FlagN, Cpu65816::FlagN);  // PLB takes N and Z from the bank
     CHECK_EQ(h.cpu.P & Cpu65816::FlagZ, 0);
+
+    Fixture i;
+    i.Load({0x18, 0xFB, 0x8B, 0xAB});  // CLC / XCE, PHB $00, PLB
+    i.Run(4);
+    CHECK_EQ(i.cpu.DB, 0x00);
+    CHECK_EQ(i.cpu.P & Cpu65816::FlagZ, Cpu65816::FlagZ);
 }
 
 

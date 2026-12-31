@@ -347,7 +347,7 @@ inline constexpr OpcodeInfo kOpcodes[256] = {
     {Op::CMP, Mode::IdpY, 5, true},  // D1
     {Op::CMP, Mode::Idp, 5, false},  // D2
     {Op::CMP, Mode::SrY, 7, false},  // D3
-    {Op::PEI, Mode::Idp, 6, false},  // D4
+    {Op::PEI, Mode::Dp, 6, false},  // D4
     {Op::CMP, Mode::DpX, 4, false},  // D5
     {Op::DEC, Mode::DpX, 6, false},  // D6
     {Op::CMP, Mode::IdlY, 6, false},  // D7
