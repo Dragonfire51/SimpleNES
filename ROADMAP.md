@@ -709,6 +709,22 @@ reaches the auto-joypad registers from the configured keys.
       had modes 0-7, direct and indirect tables and the repeat bit; what it
       still lacks is per-dot timing, since it runs once per line rather than at
       dot 0 of each line.
+- [ ] **HDMA does not run on the vblank lines, and the line it draws is sampled
+      too early (0.6.80).** Two approximations of the same frame loop, both found
+      comparing FFMQ's title against snes9x. The engine is called once per
+      *visible* line, at its start, so the 38 vblank lines of a frame consume no
+      table entries where the hardware's engine keeps transferring to line 261;
+      a table that spans the whole frame therefore lands its visible entries
+      earlier here, and a game that rewrites `$420C` or the table pointers every
+      frame hides it, which is why FFMQ is only one line out. The second is the
+      render: `RenderLine(N)` runs before the slice of line N, so a register
+      written by a handler in the HBlank of line N applies to N+1, while the
+      hardware applies it to N. The wing that fades in during FFMQ's intro is
+      exactly one line tall/one line high because of it, with VRAM, CGRAM, OAM
+      and WRAM byte identical to the reference at the same frame. Both fixes
+      change the frame loop, so they need the measurement first: FFMQ, 4 Nin
+      Shogi and Aerobiz over 150 frames each, since the vblank/visible order was
+      already measured once in 0.6.67 and made Shogi worse (150 to 135).
 - [ ] Cycle-level accuracy fixes found by the suite.
 - [ ] Direct3D 11 backend and the Vulkan placeholder replaced by a real backend
       (DirectDraw stays as a legacy entry or is dropped).
