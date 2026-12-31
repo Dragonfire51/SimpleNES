@@ -744,6 +744,16 @@ reaches the auto-joypad registers from the configured keys.
       on the halved path is green: snes9x adds in its 6-bit green buffer and
       the hardware has 5 bits, so a handful of pixels per frame differ by one
       step of green that the reference itself rounds differently.
+- [ ] **Phase drift against the reference.** With the picture matching, what is
+      left on the action games is that the two cores reach the same picture at
+      different frame numbers, and how far apart wanders: Bomberman 5's last 32
+      frames are pixel-exact at lag -5, Super Mario World's best lag runs from
+      -12 at frame 100 to +7 at 450 and its title ring is still a rotation step
+      off at the best lag. A frame that matches at a constant lag is a picture
+      that is right and a clock that is not, so the next instrument is the game
+      clock itself: the frame counter, the SPC timer and the `$2137`/`$213F`
+      reads a game uses to pace its animations, compared per frame the way
+      `tools/refrec.cpp` already compares PC and INIDISP.
 - [ ] Cycle-level accuracy fixes found by the suite.
 - [ ] Direct3D 11 backend and the Vulkan placeholder replaced by a real backend
       (DirectDraw stays as a legacy entry or is dropped).
