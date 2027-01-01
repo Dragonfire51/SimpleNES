@@ -153,7 +153,7 @@ public:
             }
             return 0xFF;
         }
-        if (bank >= 0x40 && bank <= 0x5F) {
+        if (bank >= 0x40 && bank <= 0x4F) {
             return ReadBwramCpu(uint32_t(bank - 0x40) * 0x10000 + offset);
         }
         if (bank >= 0xC0) return RomReadCpu(address, true);
@@ -176,7 +176,7 @@ public:
             }
             return;
         }
-        if (bank >= 0x40 && bank <= 0x5F) {
+        if (bank >= 0x40 && bank <= 0x4F) {
             WriteBwramCpu(uint32_t(bank - 0x40) * 0x10000 + offset, value);
         }
     }
@@ -202,7 +202,7 @@ public:
             if (offset >= 0x8000) return RomReadSa1(address);
             return 0xFF;
         }
-        if (bank >= 0x40 && bank <= 0x5F) return ReadBwramSa1(address);
+        if (bank >= 0x40 && bank <= 0x5F) return ReadBwramDirect(BwramDirectAddress(address));
         if (bank >= 0x60 && bank <= 0x6F) return ReadBwramSa1(address);
         if (bank >= 0xC0) return RomReadSa1(address);
         return 0xFF;
@@ -225,7 +225,10 @@ public:
             if (offset >= 0x6000 && offset <= 0x7FFF) { WriteBwramSa1(offset, value); return; }
             return;
         }
-        if (bank >= 0x40 && bank <= 0x5F) { WriteBwramSa1(address, value); return; }
+        if (bank >= 0x40 && bank <= 0x5F) {
+            WriteBwramDirect(BwramDirectAddress(address), value);
+            return;
+        }
         if (bank >= 0x60 && bank <= 0x6F) { WriteBwramSa1(address, value); return; }
     }
 
@@ -348,9 +351,35 @@ private:
         return ReadBwramRaw(address);
     }
 
+    // The BWPA window blocks writes only while both CPUs have their BW-RAM write
+    // enable off: with either enable set the area stops protecting (SA-1 RAM
+    // protection test, TEST ID 0-3 and 64-79).
+    bool BwramWriteProtected(uint32_t address) const {
+        return !m_swen && !m_cwen && address < (0x100u << m_bwp);
+    }
+
     void WriteBwramCpu(uint32_t address, uint8_t value) {
-        if (!m_swen && !m_cwen && (address & 0x3FFFF) < (0x100u << m_bwp)) return;
+        if (BwramWriteProtected(address & 0x3FFFF)) return;
         WriteBwramRaw(address, value);
+    }
+
+    // Banks $40-$5F of the SA-1 address BW-RAM directly; only the $6000-$7FFF
+    // window goes through the CB bank register.
+    static uint32_t BwramDirectAddress(uint32_t address) {
+        return (uint32_t(uint8_t(address >> 16)) - 0x40) * 0x10000 + uint16_t(address);
+    }
+
+    // The SA-1's $40-$5F window is 2 MiB wide and the BW-RAM repeats inside it.
+    uint8_t ReadBwramDirect(uint32_t address) const {
+        if (!m_bwram || m_bwram->empty()) return 0xFF;
+        return (*m_bwram)[address % m_bwram->size()];
+    }
+
+    void WriteBwramDirect(uint32_t address, uint8_t value) {
+        if (!m_bwram || m_bwram->empty()) return;
+        address %= m_bwram->size();
+        if (BwramWriteProtected(address)) return;
+        (*m_bwram)[address] = value;
     }
 
     uint8_t ReadBwramSa1(uint32_t address) {
@@ -366,7 +395,7 @@ private:
             return;
         }
         const uint32_t target = uint32_t(m_cbm & 0x1F) * 0x2000 + (address & 0x1FFF);
-        if (!m_swen && !m_cwen && (target & 0x3FFFF) < (0x100u << m_bwp)) return;
+        if (BwramWriteProtected(target)) return;
         WriteBwramRaw(target, value);
     }
 
@@ -543,10 +572,6 @@ private:
             case 0x2206: m_cnv = uint16_t((value << 8) | (m_cnv & 0x00FF)); return;
             case 0x2207: m_civ = uint16_t((m_civ & 0xFF00) | value); return;
             case 0x2208: m_civ = uint16_t((value << 8) | (m_civ & 0x00FF)); return;
-            case 0x2220: m_cbmode = (value & 0x80) != 0; m_cb = value & 0x07; return;
-            case 0x2221: m_dbmode = (value & 0x80) != 0; m_db = value & 0x07; return;
-            case 0x2222: m_ebmode = (value & 0x80) != 0; m_eb = value & 0x07; return;
-            case 0x2223: m_fbmode = (value & 0x80) != 0; m_fb = value & 0x07; return;
             case 0x2224: m_sbm = value & 0x1F; return;
             case 0x2226: m_swen = (value & 0x80) != 0; return;
             case 0x2228: m_bwp = value & 0x0F; return;
@@ -622,11 +647,7 @@ private:
             case 0x2221: m_dbmode = (value & 0x80) != 0; m_db = value & 0x07; return;
             case 0x2222: m_ebmode = (value & 0x80) != 0; m_eb = value & 0x07; return;
             case 0x2223: m_fbmode = (value & 0x80) != 0; m_fb = value & 0x07; return;
-            case 0x2224: m_sbm = value & 0x1F; return;
             case 0x2225: m_sw46 = (value & 0x80) != 0; m_cbm = value & 0x7F; return;
-            case 0x2226: m_swen = (value & 0x80) != 0; return;
-            case 0x2228: m_bwp = value & 0x0F; return;
-            case 0x2229: m_siwp = value; return;
             case 0x2227: m_cwen = (value & 0x80) != 0; return;
             case 0x222A: m_ciwp = value; return;
             case 0x2230:

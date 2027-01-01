@@ -297,6 +297,10 @@ private:
 
         const uint8_t ramSize = m_rom[base + 0x18];
         m_sramBytes = ramSize == 0 ? 0 : std::min<size_t>(kMaxSramBytes, size_t{1} << (ramSize + 10));
+        // The header cannot express the SA-1's BW-RAM, which is 256 KiB on every
+        // board; games and the RAM protection test use the whole range.
+        if (m_mapping.find("SA-1") != std::string::npos || m_mapping.find("SA1") != std::string::npos)
+            m_sramBytes = kMaxSramBytes;
         m_sram.assign(m_sramBytes, 0xFF);
     }
 };

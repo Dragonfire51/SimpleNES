@@ -30,11 +30,11 @@ void Report(bool ok, const char* expression, const char* file, int line) {
 
 struct Fixture {
     std::vector<uint8_t> rom = std::vector<uint8_t>(0x500000, 0);
-    std::vector<uint8_t> bwram = std::vector<uint8_t>(0x8000, 0);
+    std::vector<uint8_t> bwram;
     Bus bus;
     Sa1 sa1{bus};
 
-    Fixture() {
+    explicit Fixture(size_t bwramBytes = 0x8000) : bwram(bwramBytes, 0) {
         bus.SetCartridge(rom.data(), rom.size(), "LoROM", &bwram);
         sa1.Configure(rom.data(), rom.size(), &bwram);
         bus.m_sa1Read = [this](uint32_t address) { return sa1.ReadSa1(address); };
@@ -86,6 +86,57 @@ void TestBwramBankWindow() {
     CHECK_EQ(f.sa1.ReadCpu(0x006000), 0x77);
 }
 
+// Banks $40-$5F of the SA-1 address BW-RAM linearly and the whole 2 MiB window
+// repeats the fitted memory; the S-CPU only decodes $40-$4F.
+void TestBwramDirectWindow() {
+    Fixture f(0x40000);
+    f.sa1.WriteCpu(0x2226, 0x80);  // SWEN, so nothing is protected
+    f.sa1.WriteSa1(0x00400000, 0x11);
+    CHECK_EQ(f.bwram[0x0000], 0x11);
+    CHECK_EQ(f.sa1.ReadSa1(0x00440000), 0x11);  // repeats every 256 KiB
+    CHECK_EQ(f.sa1.ReadSa1(0x00500000), 0x11);  // $50-$5F is BW-RAM for the SA-1
+    f.sa1.WriteSa1(0x00411234, 0x22);
+    CHECK_EQ(f.bwram[0x11234], 0x22);
+    CHECK_EQ(f.sa1.ReadSa1(0x00411234), 0x22);
+    CHECK_EQ(f.sa1.ReadCpu(0x00411234), 0x22);  // the S-CPU sees the same bytes
+    CHECK_EQ(f.sa1.ReadCpu(0x00511234), 0xFF);  // but $50-$5F is not its BW-RAM
+}
+
+// BWPA protects the first 0x100 << BWPA bytes from both CPUs, and only while
+// both write enables are off (SA-1 RAM protection test, TEST ID 64-111).
+void TestBwramWriteProtection() {
+    Fixture f(0x40000);
+    f.sa1.WriteCpu(0x2228, 0x02);  // protect $0000-$03FF
+    f.sa1.WriteSa1(0x00400000, 0x55);
+    CHECK_EQ(f.bwram[0x0000], 0x00);  // blocked for the SA-1
+    f.sa1.WriteSa1(0x00400400, 0x66);
+    CHECK_EQ(f.bwram[0x0400], 0x66);  // just past the area
+    f.sa1.WriteCpu(0x00400000, 0x77);
+    CHECK_EQ(f.bwram[0x0000], 0x00);  // blocked for the S-CPU too
+    f.sa1.WriteCpu(0x2226, 0x80);     // SBWE on: the area stops protecting
+    f.sa1.WriteCpu(0x00400000, 0x77);
+    CHECK_EQ(f.bwram[0x0000], 0x77);
+}
+
+// Each register belongs to one CPU: writing it from the other one does nothing
+// (SA-1 RAM protection test, TEST ID 191-195).
+void TestRegisterOwnership() {
+    Fixture f(0x40000);
+    f.sa1.WriteSa1(0x002226, 0x80);  // SA-1 tries to set the S-CPU's SBWE
+    f.sa1.WriteSa1(0x00400000, 0x12);
+    CHECK_EQ(f.bwram[0x0000], 0x00);  // BWPA still protects it
+
+    f.sa1.WriteSa1(0x002229, 0xFF);  // SA-1 tries to set the S-CPU's SIWP
+    f.sa1.WriteCpu(0x003000, 0x34);
+    CHECK_EQ(f.sa1.ReadSa1(0x000000), 0x00);
+
+    f.sa1.WriteCpu(0x002227, 0x80);  // S-CPU tries to set the SA-1's CBWE
+    f.sa1.WriteCpu(0x002220, 0x02);  // and its ROM bank
+    f.rom[0x000000] = 0x11;
+    f.rom[0x200000] = 0x22;
+    CHECK_EQ(f.sa1.ReadSa1(0xC00000), 0x11);
+}
+
 void TestSharedMultiply() {
     Fixture f;
     f.sa1.WriteCpu(0x2250, 0x00);  // unsigned multiply
@@ -118,6 +169,9 @@ int main() {
     TestIramVisibilityAndProtection();
     TestRomMapping();
     TestBwramBankWindow();
+    TestBwramDirectWindow();
+    TestBwramWriteProtection();
+    TestRegisterOwnership();
     TestSharedMultiply();
     TestSa1ReleaseAndStep();
     std::printf("sa1_tests: %d checks, %d failures\n", g_checks, g_failures);

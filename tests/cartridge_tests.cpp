@@ -84,6 +84,15 @@ void TestSa1IsStillDetected() {
     CHECK(byType.Coprocessor() == Cartridge::Chip::Sa1);
 }
 
+void TestSa1BwRamIs256k() {
+    // The header cannot express the SA-1's BW-RAM and every board carries
+    // 256 KiB, so the loader gives SA-1 carts the full range.
+    const Cartridge sa1 = LoadRom(0x23, 0x02);
+    CHECK_EQ(sa1.SramBytes(), 256u * 1024u);
+    const Cartridge plain = LoadRom(0x20, 0x02);
+    CHECK_EQ(plain.SramBytes(), 8u * 1024u);
+}
+
 void TestCx4IsNotSa1() {
     const Cartridge cart = LoadRom(0x20, 0x34);
     CHECK(!cart.HasSa1());
@@ -125,6 +134,7 @@ void TestPlainCartridgeHasNoChip() {
 
 int main() {
     TestSa1IsStillDetected();
+    TestSa1BwRamIs256k();
     TestCx4IsNotSa1();
     TestOtherChips();
     TestPlainCartridgeHasNoChip();
