@@ -9,8 +9,22 @@ En cada captura, **izquierda** = SimpleNES, **derecha** = snes9x (libretro).
 | Super Mario World | 0.00 % | 0.00 % | 96/96 | el demo del título |
 | Final Fantasy: Mystic Quest | 0.00 % | 0.00 % | 96/96 | demo de attract |
 | Aerobiz | 17.63 % | 0.00 % | 57/96 | menús y el globo |
-| Feda: The Emblem of Justice (traducción) | 29.37 % | 15.20 % | 17/96 | intro: falta el cielo en VRAM |
-| 4 Nin Shogi | 50.93 % | 52.49 % | 3/96 | tablero con ventana + matemática de color |
+| Feda: The Emblem of Justice (traducción) | 29.37 % | 15.20 % | 17/96 | intro: el cielo de VRAM falta; la DMA es la misma, el búfer no |
+| 4 Nin Shogi | 50.93 % | 52.49 % | 3/96 | idéntico salvo una paleta de 8 entradas un paso adelantada |
+
+## Qué dice la diferencia
+
+Los dos juegos que se separan no fallan en el render: se compara el estado completo en el mismo frame y lo
+que sale es que el juego va un paso por delante o por detrás en su propia animación.
+
+- **Feda**: las 24 palabras de VRAM de `$4090-$40A7` que faltan las sube el *mismo* DMA de 64 bytes en los dos
+  núcleos; lo que cambia es el búfer de origen. En el frame 1520, 12 KiB de `$7E:2000-$4FFF` tienen bytes
+  distintos, y en el 2400 los dos núcleos vuelven a coincidir. El fallo está aguas arriba de la DMA.
+- **4 Nin Shogi**: VRAM, OAM, WRAM y los 64 registros `$2100-$213F` coinciden. Toda la diferencia es una paleta
+  de ocho entradas (`$80-$87`) que el juego va rotando, y desde el frame 686 la nuestra va exactamente un paso
+  por delante. Un fallo de ventana o de matemática de color habría movido el tablero; el tablero no se mueve.
+- En una pantalla quieta la comparación da el mismo porcentaje para los desfases 0 a 3, así que el número mide
+  el color, no el sincronismo: la geometría está clavada.
 
 ## Super Mario World
 
@@ -94,7 +108,7 @@ media 17.63 % · mediana 0.00 % · 57/96 checkpoints por debajo del 0,5 % · men
 
 ## Feda: The Emblem of Justice (traducción)
 
-media 29.37 % · mediana 15.20 % · 17/96 checkpoints por debajo del 0,5 % · intro: falta el cielo en VRAM
+media 29.37 % · mediana 15.20 % · 17/96 checkpoints por debajo del 0,5 % · intro: el cielo de VRAM falta; la DMA es la misma, el búfer no
 
 **frame 900** · 3.53 %
 
@@ -118,7 +132,7 @@ media 29.37 % · mediana 15.20 % · 17/96 checkpoints por debajo del 0,5 % · in
 
 ## 4 Nin Shogi
 
-media 50.93 % · mediana 52.49 % · 3/96 checkpoints por debajo del 0,5 % · tablero con ventana + matemática de color
+media 50.93 % · mediana 52.49 % · 3/96 checkpoints por debajo del 0,5 % · idéntico salvo una paleta de 8 entradas un paso adelantada
 
 **frame 900** · 54.35 %
 
