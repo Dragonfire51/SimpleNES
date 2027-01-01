@@ -151,6 +151,11 @@ int main(int argc, char** argv) {
         std::fprintf(state, "%016llX %02X:%04X %04X %02X %llu %02X\n", (unsigned long long)hash,
                      cpu.PB, cpu.PC, cpu.S, wram[0x13],
                      (unsigned long long)cpu.TotalCycles(), core.GetPpu().Reg(0x00));
+        // The whole PPU register file, once per frame: when a picture drifts
+        // the register that caused it is usually visible here without a rebuild.
+        std::fprintf(state, "regs ");
+        for (int i = 0; i < 0x40; ++i) std::fprintf(state, "%02X", core.GetPpu().Reg(i));
+        std::fputc('\n', state);
 
         const char* dumpAt = std::getenv("RAM_DUMP_FRAME");
         if (dumpAt && frame == std::atoi(dumpAt)) {
