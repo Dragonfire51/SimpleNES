@@ -155,20 +155,27 @@ def main():
         for frame in args.frames:
             ref_dir = ref_state(rom, frame)
             for tag in tags:
-                binary = verscmp.build_tag(tag)
+                built = verscmp.build_tag(tag)
+                binary = built[0] if isinstance(built, tuple) else built
+                window = built[1] if isinstance(built, tuple) else True
                 if not binary:
                     print("%-16s %-22s %5d  build failed" % (tag, slug(rom), frame))
                     continue
-                our_dir = our_state(binary, rom, tag, frame, args.window)
+                our_dir = our_state(binary, rom, tag, frame, args.window if window else 0)
                 best = None
-                for lag in range(-args.window, args.window + 1):
+                for lag in range(-(args.window if window else 0),
+                                 (args.window if window else 0) + 1):
                     our_frame = frame + lag
                     if our_frame < 0:
                         continue
                     stats = compare(our_dir, our_frame, ref_dir, frame)
                     if "vram" not in stats:
                         continue
-                    score = sum(stats.get(k, 0) for k in ("vram", "cgram", "oam", "wram"))
+                    # The picture decides the offset: state can tie between two
+                    # neighbouring frames while only one of them is the frame the
+                    # reference is showing.
+                    state = sum(stats.get(k, 0) for k in ("vram", "cgram", "oam", "wram"))
+                    score = (round(stats.get("pixels", 101.0), 2), state)
                     if best is None or score < best[0]:
                         best = (score, lag, stats)
                 if not best:

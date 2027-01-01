@@ -38,11 +38,17 @@ def run(cmd, env=None, cwd=None):
 
 
 def build_tag(tag):
-    """Check the tag out and build its own recorder; returns the binary path."""
+    """Check the tag out and build a recorder for it.
+
+    The recorder from the top of the tree is tried first, so a past version gets
+    the newest tools (state windows and so on); the tag's own recorder is the
+    fallback for versions whose core API the new one does not compile against.
+    Returns (binary, supports_state_window)."""
     tree = os.path.join(WORK, tag.replace("/", "_"))
-    binary = os.path.join(tree, "record")
-    if os.path.exists(binary):
-        return binary
+    modern = os.path.join(tree, "record_new")
+    legacy = os.path.join(tree, "record")
+    if os.path.exists(modern):
+        return modern, True
     if not os.path.isdir(tree):
         result = run(["git", "worktree", "add", "--detach", tree, tag], cwd=ROOT)
         if result.returncode != 0:
@@ -51,13 +57,32 @@ def build_tag(tag):
             result = run(["git", "worktree", "add", "--detach", "--force", tree, tag], cwd=ROOT)
         if result.returncode != 0:
             print("  worktree failed: %s" % result.stderr.strip().splitlines()[-1:])
-            return None
+            return None, False
+    source = os.path.join(ROOT, "tools", "record.cpp")
     result = run(["g++", "-std=c++17", "-O2", "-I", os.path.join(tree, "src"),
-                  os.path.join(tree, "tools", "record.cpp"), "-o", binary])
+                  source, "-o", modern])
     if result.returncode != 0:
-        print("  build failed: %s" % (result.stderr.strip().splitlines() or ["?"])[-1])
-        return None
-    return binary
+        # Older cores take fewer arguments in AttachCartridge; retry with the
+        # call the tag understands so the new recorder still works there.
+        text = open(source).read()
+        patched = text.replace("cart.IsSlowRom(), cart.IsPal(), cart.HasSa1());",
+                               "cart.IsSlowRom(), cart.IsPal());")
+        if patched != text:
+            compat = os.path.join(tree, "record_compat.cpp")
+            open(compat, "w").write(patched)
+            result = run(["g++", "-std=c++17", "-O2", "-I", os.path.join(tree, "src"),
+                          compat, "-o", modern])
+    if result.returncode == 0:
+        return modern, True
+    if not os.path.exists(legacy):
+        own = os.path.join(tree, "tools", "record.cpp")
+        result = run(["g++", "-std=c++17", "-O2", "-I", os.path.join(tree, "src"),
+                      own, "-o", legacy])
+        if result.returncode != 0:
+            print("  build failed: %s" % (result.stderr.strip().splitlines() or ["?"])[-1])
+            return None, False
+    has_window = "STATE_FROM" in open(os.path.join(tree, "tools", "record.cpp")).read()
+    return legacy, has_window
 
 
 def record(binary, rom, tag, frames, extra_env=None):
@@ -131,7 +156,7 @@ def main():
     print("%-16s" % "" + "".join(" %14s %13s" % ("exact", "mean error") for _ in roms))
 
     for tag in tags:
-        binary = build_tag(tag)
+        binary, _ = build_tag(tag)
         line = "%-16s" % tag
         if not binary:
             line += " (build failed)"
