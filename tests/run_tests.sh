@@ -8,6 +8,13 @@ for suite in version_tests cartridge_tests cpu_tests ppu_tests apu_tests dma_tes
     ./tests/$suite
 done
 
+# The waveOut path needs Windows, so it runs against a fake device: the fallback
+# when the card refuses a rate, and the stream the card would receive at each of
+# them (no starvation, no dropped blocks, no growing backlog).
+$CXX -std=c++17 -Wall -Wextra -O2 -D_WIN32 -Itests/fakewin -Isrc tests/audio_out_tests.cpp \
+    -o tests/audio_out_tests -pthread
+./tests/audio_out_tests
+
 # The SPC700 instruction suite is a real cartridge: it uploads three drivers
 # through the IPL and reports through the APU ports.
 python3 - <<'EOF'

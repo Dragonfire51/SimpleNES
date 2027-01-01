@@ -88,6 +88,10 @@ private:
 // the trim then moves by a few hundred ppm per frame. Measuring the queue in
 // whole 6 ms buffers instead made the trim jump two percent whenever a buffer
 // crossed the boundary, which is a pitch sway of about 35 cents.
+//
+// The fake device in tests/fakewin shows the control settling at 0.9997 at
+// every rate, which is the real mismatch: 533.125 source frames per emulated
+// frame at 60.0988 Hz is 0.026 % more than a card at its nominal rate plays.
 class AudioRateControl {
 public:
     void Reset(int bufferFrames, double rate) {
@@ -150,6 +154,7 @@ public:
         m_resampler.SetVolume(m_volume);
         m_rateControl.Reset(m_bufferFrames, double(sampleRate));
         m_writtenFrames = 0;
+        m_padWrites = 0;
         m_playedBytes = 0;
         m_lastPosition = 0;
         m_playedValid = false;
@@ -231,6 +236,27 @@ public:
             RingPush(m_scratch[i], m_scratch[i + 1]);
         }
         PumpLocked();
+    }
+
+    // Buffers handed to the card padded with silence because the ring had less
+    // than a full buffer when every buffer was already played. It is the one
+    // counter that shows the emulator failing to stay ahead of the card.
+    int PadWrites() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_padWrites;
+    }
+
+    // Frames waiting for a free buffer. It is the backlog the card has not
+    // asked for yet, so it is the one number that shows audio running ahead.
+    int RingFrames() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_ringCount;
+    }
+
+    // The resampler's current trim: 1.0 means the card's clock and ours agree.
+    double Trim() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_rateControl.Trim();
     }
 
     int QueuedFrames() const {
@@ -321,6 +347,7 @@ public:
                 ++filled;
             }
             std::memset(dst + filled * 2, 0, size_t(m_bufferFrames - filled) * 4);
+            ++m_padWrites;
             header.dwBufferLength = DWORD(m_bufferFrames * 4);
             header.dwFlags &= ~DWORD(WHDR_DONE);
             if (waveOutWrite(m_handle, &header, sizeof header) != MMSYSERR_NOERROR) {
@@ -419,6 +446,7 @@ private:
     AudioResampler m_resampler;
     AudioRateControl m_rateControl;
     int m_writtenFrames = 0;
+    int m_padWrites = 0;
     uint64_t m_playedBytes = 0;
     DWORD m_lastPosition = 0;
     bool m_playedValid = false;

@@ -35,6 +35,7 @@ tests/spctest_rom
 tests/cputest_rom
 tests/sa1_tests
 tests/cartridge_tests
+tests/audio_out_tests
 
 # Agent state.
 .openhands/
