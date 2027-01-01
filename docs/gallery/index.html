@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SimpleNES 0.6.87 · SimpleNES vs snes9x, 8 minutos por juego</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 24px 64px; background: #0d1117; color: #e6edf3;
+         font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 0 0 4px; }
+  .lede { color: #9da7b3; max-width: 78ch; margin: 0 0 8px; }
+  .lede b { color: #e6edf3; }
+  table { border-collapse: collapse; margin: 18px 0 30px; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid #21262d; }
+  th { color: #9da7b3; font-weight: 600; }
+  td.note { color: #9da7b3; }
+  section { margin: 34px 0 0; }
+  .meta { color: #9da7b3; font-size: 13px; margin: 0 0 14px; }
+  .grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+  figure { margin: 0; background: #161b22; border: 1px solid #21262d; border-radius: 10px;
+            padding: 10px; overflow: hidden; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 6px; image-rendering: pixelated; }
+  figcaption { font-size: 12.5px; color: #9da7b3; padding-top: 8px; }
+  code { background: #161b22; border: 1px solid #21262d; border-radius: 4px; padding: 1px 5px; font-size: 13px; }
+  footer { margin-top: 40px; color: #6e7681; font-size: 12.5px; }
+</style></head><body>
+<h1>SimpleNES 0.6.87 · comparación de 8 minutos contra snes9x</h1>
+<p class="lede">28.800 frames por juego, un checkpoint cada 300 frames (96 por juego), sin tocar el mando
+después del título para que los dos emuladores se queden en el mismo estado del juego.
+En cada captura, <b>izquierda</b> = SimpleNES, <b>derecha</b> = snes9x (libretro), con el
+porcentaje de píxeles distintos al mejor desfase de ±4 frames. Pincha una imagen para verla a tamaño completo.</p>
+<table>
+  <tr><th>juego</th><th>media</th><th>mediana</th><th>&lt; 0,5 %</th><th>nota</th></tr>
+  <tr><td>Super Mario World</td><td>0.00%</td><td>0.00%</td>
+      <td>96/96</td><td class="note">el mismo demo del título, 8 minutos</td></tr><tr><td>Final Fantasy: Mystic Quest</td><td>0.00%</td><td>0.00%</td>
+      <td>96/96</td><td class="note">demo de attract</td></tr><tr><td>Aerobiz</td><td>17.63%</td><td>0.00%</td>
+      <td>57/96</td><td class="note">menús y globo, con HDMA</td></tr><tr><td>Feda: The Emblem of Justice (tr)</td><td>29.37%</td><td>15.20%</td>
+      <td>17/96</td><td class="note">intro: falta el cielo en VRAM</td></tr><tr><td>4 Nin Shogi</td><td>50.93%</td><td>52.49%</td>
+      <td>3/96</td><td class="note">tablero con ventana + matemática de color</td></tr>
+</table>
+<section>
+      <h2>Super Mario World</h2>
+      <p class="meta">media 0.00% · mediana 0.00% · 96/96 checkpoints por debajo del 0,5 % · el mismo demo del título, 8 minutos</p>
+      <div class="grid"><figure>
+          <a href="img/smw_000900.png" target="_blank"><img loading="lazy" src="img/smw_000900.png"
+             alt="Super Mario World frame 900"></a>
+          <figcaption><b>frame 900</b> · <span style="color:#3fb950">0.00%</span></figcaption>
+        </figure><figure>
+          <a href="img/smw_006000.png" target="_blank"><img loading="lazy" src="img/smw_006000.png"
+             alt="Super Mario World frame 6000"></a>
+          <figcaption><b>frame 6000</b> · <span style="color:#3fb950">0.00%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/smw_012000.png" target="_blank"><img loading="lazy" src="img/smw_012000.png"
+             alt="Super Mario World frame 12000"></a>
+          <figcaption><b>frame 12000</b> · <span style="color:#3fb950">0.00%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/smw_018000.png" target="_blank"><img loading="lazy" src="img/smw_018000.png"
+             alt="Super Mario World frame 18000"></a>
+          <figcaption><b>frame 18000</b> · <span style="color:#3fb950">0.00%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/smw_028500.png" target="_blank"><img loading="lazy" src="img/smw_028500.png"
+             alt="Super Mario World frame 28500"></a>
+          <figcaption><b>frame 28500</b> · <span style="color:#3fb950">0.00%</span> · lag -4</figcaption>
+        </figure></div>
+    </section><section>
+      <h2>Final Fantasy: Mystic Quest</h2>
+      <p class="meta">media 0.00% · mediana 0.00% · 96/96 checkpoints por debajo del 0,5 % · demo de attract</p>
+      <div class="grid"><figure>
+          <a href="img/ffmq_000900.png" target="_blank"><img loading="lazy" src="img/ffmq_000900.png"
+             alt="Final Fantasy: Mystic Quest frame 900"></a>
+          <figcaption><b>frame 900</b> · <span style="color:#3fb950">0.00%</span> · lag -1</figcaption>
+        </figure><figure>
+          <a href="img/ffmq_006000.png" target="_blank"><img loading="lazy" src="img/ffmq_006000.png"
+             alt="Final Fantasy: Mystic Quest frame 6000"></a>
+          <figcaption><b>frame 6000</b> · <span style="color:#3fb950">0.00%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/ffmq_012000.png" target="_blank"><img loading="lazy" src="img/ffmq_012000.png"
+             alt="Final Fantasy: Mystic Quest frame 12000"></a>
+          <figcaption><b>frame 12000</b> · <span style="color:#3fb950">0.00%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/ffmq_018000.png" target="_blank"><img loading="lazy" src="img/ffmq_018000.png"
+             alt="Final Fantasy: Mystic Quest frame 18000"></a>
+          <figcaption><b>frame 18000</b> · <span style="color:#3fb950">0.00%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/ffmq_028500.png" target="_blank"><img loading="lazy" src="img/ffmq_028500.png"
+             alt="Final Fantasy: Mystic Quest frame 28500"></a>
+          <figcaption><b>frame 28500</b> · <span style="color:#3fb950">0.00%</span> · lag -4</figcaption>
+        </figure></div>
+    </section><section>
+      <h2>Aerobiz</h2>
+      <p class="meta">media 17.63% · mediana 0.00% · 57/96 checkpoints por debajo del 0,5 % · menús y globo, con HDMA</p>
+      <div class="grid"><figure>
+          <a href="img/aerobiz_000900.png" target="_blank"><img loading="lazy" src="img/aerobiz_000900.png"
+             alt="Aerobiz frame 900"></a>
+          <figcaption><b>frame 900</b> · <span style="color:#d29922">1.81%</span> · lag -3</figcaption>
+        </figure><figure>
+          <a href="img/aerobiz_006000.png" target="_blank"><img loading="lazy" src="img/aerobiz_006000.png"
+             alt="Aerobiz frame 6000"></a>
+          <figcaption><b>frame 6000</b> · <span style="color:#3fb950">0.00%</span> · lag -1</figcaption>
+        </figure><figure>
+          <a href="img/aerobiz_009000.png" target="_blank"><img loading="lazy" src="img/aerobiz_009000.png"
+             alt="Aerobiz frame 9000"></a>
+          <figcaption><b>frame 9000</b> · <span style="color:#3fb950">0.00%</span> · lag -3</figcaption>
+        </figure><figure>
+          <a href="img/aerobiz_010500.png" target="_blank"><img loading="lazy" src="img/aerobiz_010500.png"
+             alt="Aerobiz frame 10500"></a>
+          <figcaption><b>frame 10500</b> · <span style="color:#f85149">99.98%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/aerobiz_012000.png" target="_blank"><img loading="lazy" src="img/aerobiz_012000.png"
+             alt="Aerobiz frame 12000"></a>
+          <figcaption><b>frame 12000</b> · <span style="color:#f85149">46.11%</span></figcaption>
+        </figure><figure>
+          <a href="img/aerobiz_018000.png" target="_blank"><img loading="lazy" src="img/aerobiz_018000.png"
+             alt="Aerobiz frame 18000"></a>
+          <figcaption><b>frame 18000</b> · <span style="color:#3fb950">0.00%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/aerobiz_028500.png" target="_blank"><img loading="lazy" src="img/aerobiz_028500.png"
+             alt="Aerobiz frame 28500"></a>
+          <figcaption><b>frame 28500</b> · <span style="color:#f85149">34.95%</span></figcaption>
+        </figure></div>
+    </section><section>
+      <h2>Feda: The Emblem of Justice (tr)</h2>
+      <p class="meta">media 29.37% · mediana 15.20% · 17/96 checkpoints por debajo del 0,5 % · intro: falta el cielo en VRAM</p>
+      <div class="grid"><figure>
+          <a href="img/feda_000900.png" target="_blank"><img loading="lazy" src="img/feda_000900.png"
+             alt="Feda: The Emblem of Justice (tr) frame 900"></a>
+          <figcaption><b>frame 900</b> · <span style="color:#d29922">3.53%</span></figcaption>
+        </figure><figure>
+          <a href="img/feda_006000.png" target="_blank"><img loading="lazy" src="img/feda_006000.png"
+             alt="Feda: The Emblem of Justice (tr) frame 6000"></a>
+          <figcaption><b>frame 6000</b> · <span style="color:#f85149">53.19%</span> · lag +2</figcaption>
+        </figure><figure>
+          <a href="img/feda_012000.png" target="_blank"><img loading="lazy" src="img/feda_012000.png"
+             alt="Feda: The Emblem of Justice (tr) frame 12000"></a>
+          <figcaption><b>frame 12000</b> · <span style="color:#f85149">60.10%</span> · lag +1</figcaption>
+        </figure><figure>
+          <a href="img/feda_018000.png" target="_blank"><img loading="lazy" src="img/feda_018000.png"
+             alt="Feda: The Emblem of Justice (tr) frame 18000"></a>
+          <figcaption><b>frame 18000</b> · <span style="color:#f85149">99.94%</span> · lag -2</figcaption>
+        </figure><figure>
+          <a href="img/feda_028500.png" target="_blank"><img loading="lazy" src="img/feda_028500.png"
+             alt="Feda: The Emblem of Justice (tr) frame 28500"></a>
+          <figcaption><b>frame 28500</b> · <span style="color:#d29922">6.01%</span> · lag -1</figcaption>
+        </figure></div>
+    </section><section>
+      <h2>4 Nin Shogi</h2>
+      <p class="meta">media 50.93% · mediana 52.49% · 3/96 checkpoints por debajo del 0,5 % · tablero con ventana + matemática de color</p>
+      <div class="grid"><figure>
+          <a href="img/shogi_000900.png" target="_blank"><img loading="lazy" src="img/shogi_000900.png"
+             alt="4 Nin Shogi frame 900"></a>
+          <figcaption><b>frame 900</b> · <span style="color:#f85149">54.35%</span></figcaption>
+        </figure><figure>
+          <a href="img/shogi_003000.png" target="_blank"><img loading="lazy" src="img/shogi_003000.png"
+             alt="4 Nin Shogi frame 3000"></a>
+          <figcaption><b>frame 3000</b> · <span style="color:#f85149">52.49%</span> · lag -2</figcaption>
+        </figure><figure>
+          <a href="img/shogi_006000.png" target="_blank"><img loading="lazy" src="img/shogi_006000.png"
+             alt="4 Nin Shogi frame 6000"></a>
+          <figcaption><b>frame 6000</b> · <span style="color:#f85149">52.49%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/shogi_012000.png" target="_blank"><img loading="lazy" src="img/shogi_012000.png"
+             alt="4 Nin Shogi frame 12000"></a>
+          <figcaption><b>frame 12000</b> · <span style="color:#f85149">52.49%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/shogi_018000.png" target="_blank"><img loading="lazy" src="img/shogi_018000.png"
+             alt="4 Nin Shogi frame 18000"></a>
+          <figcaption><b>frame 18000</b> · <span style="color:#f85149">52.49%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/shogi_027000.png" target="_blank"><img loading="lazy" src="img/shogi_027000.png"
+             alt="4 Nin Shogi frame 27000"></a>
+          <figcaption><b>frame 27000</b> · <span style="color:#f85149">52.49%</span> · lag -4</figcaption>
+        </figure><figure>
+          <a href="img/shogi_028500.png" target="_blank"><img loading="lazy" src="img/shogi_028500.png"
+             alt="4 Nin Shogi frame 28500"></a>
+          <figcaption><b>frame 28500</b> · <span style="color:#f85149">52.49%</span> · lag -4</figcaption>
+        </figure></div>
+    </section>
+<footer>Generado con <code>tools/gameplay.py montage</code> sobre las grabaciones de
+<code>/workspace/work/gp/&lt;juego&gt;-ours|ref</code>.</footer>
+</body></html>
