@@ -200,9 +200,18 @@ public:
         m_resampler.SetVolume(m_volume);
     }
 
-    void SetSampleRate(int sampleRate) {
-        if (sampleRate == m_rate && m_active) return;
-        if (m_hwnd) Start(m_hwnd, sampleRate, m_volume);
+    // Returns false when the card refused the rate and the previous one was
+    // reopened instead: going silent because the device cannot do 48,000 Hz is
+    // worse than playing at the rate it can do.
+    bool SetSampleRate(int sampleRate) {
+        if (sampleRate == m_rate && m_active) return true;
+        if (!m_hwnd) {
+            m_rate = sampleRate;
+            return true;
+        }
+        if (Start(m_hwnd, sampleRate, m_volume)) return true;
+        Start(m_hwnd, m_rate, m_volume);
+        return false;
     }
 
     // Interleaved stereo frames at the DSP's 32,040.5 Hz.

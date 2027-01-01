@@ -368,11 +368,19 @@ void CheckAudioMenus() {
 
 void SetSampleRate(int index) {
     if (index < 0 || index >= Config::kSampleRateCount) return;
-    g_config.sampleRate = Config::kSampleRates[index];
+    const int wanted = Config::kSampleRates[index];
+    g_config.sampleRate = wanted;
+    if (!g_audio.SetSampleRate(wanted) && g_audio.Active()) {
+        // The device would not open at that rate. Keep the one it is playing
+        // so the menu and the config do not claim a rate nothing is using.
+        g_config.sampleRate = g_audio.SampleRate();
+        g_snes.ShowMessage(std::to_string(wanted) + " Hz is not available on this device, staying at " +
+                           std::to_string(g_config.sampleRate) + " Hz");
+    } else {
+        g_snes.ShowMessage("Sample rate: " + std::to_string(g_config.sampleRate) + " Hz");
+    }
     SaveConfig();
     CheckAudioMenus();
-    g_audio.SetSampleRate(g_config.sampleRate);
-    g_snes.ShowMessage("Sample rate: " + std::to_string(g_config.sampleRate) + " Hz");
 }
 
 void SetVolume(int index) {
@@ -1173,7 +1181,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int nCmdShow
     }
 
     // Silence until a ROM runs; a missing sound device must not stop the app.
-    g_audio.Start(g_hwnd, g_config.sampleRate, g_config.volume);
+    // A saved rate the device no longer accepts falls back rather than leaving
+    // the emulator mute with the menu still showing the old choice.
+    if (!g_audio.Start(g_hwnd, g_config.sampleRate, g_config.volume) &&
+        g_config.sampleRate != 44100) {
+        g_config.sampleRate = 44100;
+        g_audio.Start(g_hwnd, g_config.sampleRate, g_config.volume);
+    }
 
     // Dropping a ROM on the exe (or passing one on the command line) is the
     // quickest way in; the File menu covers the rest.
