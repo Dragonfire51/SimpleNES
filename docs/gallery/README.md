@@ -11,20 +11,21 @@ En cada captura, **izquierda** = SimpleNES, **derecha** = snes9x (libretro).
 | Aerobiz | 17.63 % | 0.00 % | 57/96 | menús y el globo |
 | Feda: The Emblem of Justice (traducción) | 29.37 % | 15.20 % | 17/96 | intro: el cielo de VRAM falta; la DMA es la misma, el búfer no |
 | 4 Nin Shogi | 50.93 % | 52.49 % | 3/96 | idéntico salvo una paleta de 8 entradas un paso adelantada |
-
 ## Qué dice la diferencia
 
 Los dos juegos que se separan no fallan en el render: se compara el estado completo en el mismo frame y lo
 que sale es que el juego va un paso por delante o por detrás en su propia animación.
 
-- **Feda**: las 24 palabras de VRAM de `$4090-$40A7` que faltan las sube el *mismo* DMA de 64 bytes en los dos
-  núcleos; lo que cambia es el búfer de origen. En el frame 1520, 12 KiB de `$7E:2000-$4FFF` tienen bytes
-  distintos, y en el 2400 los dos núcleos vuelven a coincidir. El fallo está aguas arriba de la DMA.
+- **Feda**: el cielo se sube en trozos de 256 bytes desde `$7E:3000-$4FFF` entre los frames 1540 y 1560, y ese
+  bloque ya viene distinto: 11 KiB de `$7E:2000-$4E0F` difieren. En la referencia las dos mitades,
+  `$2000-$2FFF` y `$3000-$3FFF`, son idénticas; aquí no lo son. La DMA está bien, el dato que lee no.
 - **4 Nin Shogi**: VRAM, OAM, WRAM y los 64 registros `$2100-$213F` coinciden. Toda la diferencia es una paleta
   de ocho entradas (`$80-$87`) que el juego va rotando, y desde el frame 686 la nuestra va exactamente un paso
   por delante. Un fallo de ventana o de matemática de color habría movido el tablero; el tablero no se mueve.
 - En una pantalla quieta la comparación da el mismo porcentaje para los desfases 0 a 3, así que el número mide
   el color, no el sincronismo: la geometría está clavada.
+- `tools/gameplay.py state --rom R --tag T --frame N` saca todo esto de una tirada: VRAM, WRAM agrupada por
+  rangos, CGRAM, OAM y los registros, de los dos núcleos en el mismo frame.
 
 ## Super Mario World
 
