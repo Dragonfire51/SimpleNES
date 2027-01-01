@@ -5,6 +5,7 @@
 //   refrec <core.so> <rom> <outdir> <frames>
 //
 // INPUT_SCRIPT / INPUT_HOLD use this core's mask layout (bit 15 B, 12 Start).
+// FRAME_STRIDE keeps every Nth frame of that window.
 // FRAMES_FROM / FRAMES_TO limit frames565.raw, REG_FRAME dumps VRAM, CGRAM,
 // OAM, WRAM and FillRAM, RAW_FRAME dumps one raw buffer.
 //
@@ -54,6 +55,7 @@ FILE* gAudio = nullptr;
 FILE* gMarks = nullptr;
 int gFrom = 0;
 int gTo = 1 << 30;
+int gStride = 1;
 std::string gDir;
 std::vector<uint8_t> gRow;
 
@@ -131,7 +133,7 @@ void video(const void* data, unsigned w, unsigned h, size_t stride) {
         Dump("ram.bin", snes_dbg_wram, 0x20000);
         std::printf("state dumped at frame %d\n", gFrameNo);
     }
-    if (gFrames && gFrameNo >= gFrom && gFrameNo < gTo) {
+    if (gFrames && gFrameNo >= gFrom && gFrameNo < gTo && gFrameNo % gStride == 0) {
         std::vector<uint16_t> line(w);
         for (unsigned y = 0; y < h; ++y) {
             for (unsigned x = 0; x < w; ++x) line[x] = To565(pixel(y, x));
@@ -207,12 +209,25 @@ int main(int argc, char** argv) {
     gDir = argv[3];
     if (const char* v = std::getenv("FRAMES_FROM")) gFrom = std::atoi(v);
     if (const char* v = std::getenv("FRAMES_TO")) gTo = std::atoi(v);
+    if (const char* v = std::getenv("FRAME_STRIDE")) gStride = std::max(1, std::atoi(v));
     if (const char* v = std::getenv("REG_FRAME")) gRegFrame = std::atoi(v);
     if (const char* v = std::getenv("RAW_FRAME")) gRawFrame = std::atoi(v);
     if (const char* v = std::getenv("INPUT_HOLD")) gHold = std::atoi(v);
 
     std::vector<std::pair<int, int>> script;
-    if (const char* text = std::getenv("INPUT_SCRIPT")) {
+    std::string scriptStorage;
+    if (const char* env = std::getenv("INPUT_SCRIPT")) {
+        const char* text = env;
+        if (env[0] == '@') {
+            if (FILE* in = std::fopen(env + 1, "rb")) {
+                char buffer[4096];
+                size_t got;
+                while ((got = std::fread(buffer, 1, sizeof(buffer), in)) > 0)
+                    scriptStorage.append(buffer, got);
+                std::fclose(in);
+            }
+            text = scriptStorage.c_str();
+        }
         while (*text) {
             int frame = 0, mask = 0;
             if (std::sscanf(text, "%d:%d", &frame, &mask) != 2) break;

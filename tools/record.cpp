@@ -19,7 +19,19 @@ namespace {
 
 std::vector<std::pair<int, int>> ParseScript() {
     std::vector<std::pair<int, int>> script;
+    std::string storage;
     const char* text = std::getenv("INPUT_SCRIPT");
+    // "@path" reads the presses from a file, which keeps long playthroughs off
+    // the command line.
+    if (text && text[0] == '@') {
+        if (FILE* in = std::fopen(text + 1, "rb")) {
+            char buffer[4096];
+            size_t got;
+            while ((got = std::fread(buffer, 1, sizeof(buffer), in)) > 0) storage.append(buffer, got);
+            std::fclose(in);
+        }
+        text = storage.c_str();
+    }
     while (text && *text) {
         int frame = 0, mask = 0;
         if (std::sscanf(text, "%d:%d", &frame, &mask) != 2) break;
@@ -115,6 +127,10 @@ int main(int argc, char** argv) {
     const char* toText = std::getenv("FRAMES_TO");
     const int framesFrom = fromText ? std::atoi(fromText) : 0;
     const int framesTo = toText ? std::atoi(toText) : 1 << 30;
+    // FRAME_STRIDE keeps every Nth frame, so a long run stays small and both
+    // recorders line up on the same frames.
+    const char* strideText = std::getenv("FRAME_STRIDE");
+    const int frameStride = strideText ? std::max(1, std::atoi(strideText)) : 1;
     std::vector<int16_t> pcm;
     std::vector<uint8_t> row(128 * 3);
     std::vector<uint16_t> row565(256);
@@ -210,7 +226,8 @@ int main(int argc, char** argv) {
         const uint8_t spriteRegs[4] = {ppu.Reg(0x01), ppu.Reg(0x05), ppu.Reg(0x2C), ppu.Reg(0x03)};
         std::fwrite(spriteRegs, 1, 4, oamDump);
         std::fwrite(ppu.CgramData(), 1, 0x200, cgramDump);
-        if (frame >= framesFrom && frame < framesTo) WriteFrames565(fb, frames565, row565);
+        if (frame >= framesFrom && frame < framesTo && frame % frameStride == 0)
+            WriteFrames565(fb, frames565, row565);
         if (frame >= fullFrom && frame <= fullTo) {
             char name[512];
             std::snprintf(name, sizeof(name), "%s/full/f_%04d.ppm", dir.c_str(), frame);
