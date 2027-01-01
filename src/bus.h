@@ -101,6 +101,18 @@ public:
     inline static FILE* g_ioTrace = nullptr;  // debug: $2100-$43FF accesses
     static void SetIoTrace(FILE* f) { g_ioTrace = f; }
 
+    // Debug: log every write that lands in [lo, hi] together with the PC that
+    // made it, so a corrupted table can be traced back to its writer.
+    inline static uint32_t g_pcTag = 0;  // debug: PC of the instruction in flight
+    inline static uint32_t g_watchLo = 0;
+    inline static uint32_t g_watchHi = 0;
+    inline static FILE* g_watchFile = nullptr;
+    static void SetWriteWatch(uint32_t lo, uint32_t hi, FILE* f) {
+        g_watchLo = lo;
+        g_watchHi = hi;
+        g_watchFile = f;
+    }
+
     // The multiply/divide unit runs off the master clock, so it has to advance
     // by the instruction's whole length, not just by the cycles spent on the
     // bus: a game that delays with register-only instructions (XBA, PLP) would
@@ -163,6 +175,18 @@ public:
         StepAlu(dots);
         AdvanceCounters(dots);
         TraceIo('W', address, value);
+        if (g_watchFile) {
+            // A write through the $2180 port lands at the cursor, so report
+            // that address: watching $7E1A0E has to see port traffic too.
+            // Mask first: callers may hand over an address with bits above 23.
+            const uint32_t a = address & 0xFFFFFF;
+            const uint32_t eff = (a & 0xFFFF) == 0x2180
+                                     ? (0x7E0000u | m_wramPort)
+                                     : a;
+            if (eff >= g_watchLo && eff <= g_watchHi) {
+                std::fprintf(g_watchFile, "%06X <- %02X  pc=%06X\n", eff, value, g_pcTag);
+            }
+        }
         if (m_sa1Mode) {
             if (m_sa1Write) m_sa1Write(address, value);
             m_openBus = value;

@@ -739,6 +739,77 @@ void TestPushPullWidthCycles() {
     CHECK_EQ(plx16.StepClean(), 6);
 }
 
+// The same rule reaches every memory operand, not just the stack: the 8-bit
+// count in the opcode table is one bus access short when the register is 16
+// bits wide. Loads, stores and compares pay one cycle, read-modify-write pays
+// two because the high byte is read and written again, and the accumulator
+// forms pay nothing (65816 datasheet, "add 1 cycle if m=0", "add 2 cycles if
+// m=0 (NOT the implied ones)", "add 1 cycle if x=0"). The fixture runs from a
+// slow cartridge, so every case carries the 8-dot fetch penalty on top: the
+// delta between the two widths is the number to read. UMK3 clears VRAM with
+// 131072 iterations of `STA $2118/DEY/BNE` and took 21 frames to reach the end
+// of it against the reference's 24 until the store was charged its fifth cycle.
+void TestWideOperandCycles() {
+    Fixture sta8;
+    sta8.Load({0x8D, 0x00, 0x03});  // STA $0300
+    CHECK_EQ(sta8.StepClean(), 5);  // 4 base + 1 slow
+
+    Fixture sta16;
+    sta16.Load({0x8D, 0x00, 0x03});
+    sta16.cpu.P &= uint8_t(~Cpu65816::FlagM);
+    CHECK_EQ(sta16.StepClean(), 6);  // +1 for the high byte
+
+    Fixture lda8;
+    lda8.Load({0xAD, 0x00, 0x03});  // LDA $0300
+    CHECK_EQ(lda8.StepClean(), 5);
+
+    Fixture lda16;
+    lda16.Load({0xAD, 0x00, 0x03});
+    lda16.cpu.P &= uint8_t(~Cpu65816::FlagM);
+    CHECK_EQ(lda16.StepClean(), 6);
+
+    Fixture ldaImm8;
+    ldaImm8.Load({0xA9, 0x34});  // LDA #$34
+    CHECK_EQ(ldaImm8.StepClean(), 2);
+
+    Fixture ldaImm16;
+    ldaImm16.Load({0xA9, 0x34, 0x12});  // LDA #$1234
+    ldaImm16.cpu.P &= uint8_t(~Cpu65816::FlagM);
+    CHECK_EQ(ldaImm16.StepClean(), 4);  // 3 base + 1 slow
+
+    Fixture inc8;
+    inc8.Load({0xEE, 0x00, 0x03});  // INC $0300
+    CHECK_EQ(inc8.StepClean(), 7);
+
+    Fixture inc16;
+    inc16.Load({0xEE, 0x00, 0x03});
+    inc16.cpu.P &= uint8_t(~Cpu65816::FlagM);
+    CHECK_EQ(inc16.StepClean(), 10);  // +2 for the word, and its two extra accesses
+
+    Fixture aslA16;
+    aslA16.Load({0x0A});  // ASL A: no memory access, no penalty
+    aslA16.cpu.P &= uint8_t(~Cpu65816::FlagM);
+    CHECK_EQ(aslA16.StepClean(), 2);
+
+    Fixture ldx8;
+    ldx8.Load({0xAE, 0x00, 0x03});  // LDX $0300
+    CHECK_EQ(ldx8.StepClean(), 5);
+
+    Fixture ldx16;
+    ldx16.Load({0xAE, 0x00, 0x03});
+    ldx16.cpu.P &= uint8_t(~Cpu65816::FlagX);
+    CHECK_EQ(ldx16.StepClean(), 6);  // +1 for the high byte
+
+    Fixture ldaDp8;
+    ldaDp8.Load({0xA5, 0x10});  // LDA $10
+    CHECK_EQ(ldaDp8.StepClean(), 4);
+
+    Fixture ldaDp16;
+    ldaDp16.Load({0xA5, 0x10});
+    ldaDp16.cpu.P &= uint8_t(~Cpu65816::FlagM);
+    CHECK_EQ(ldaDp16.StepClean(), 5);
+}
+
 }  // namespace
 
 int main() {
@@ -750,6 +821,7 @@ int main() {
     TestAbsoluteUsesDataBank();
     TestIndexedReadPageCrossCycles();
     TestPushPullWidthCycles();
+    TestWideOperandCycles();
     TestAdcSubFlags();
     TestLogicAndCompare();
     TestEightBitCompareUsesLowByte();

@@ -108,6 +108,7 @@ public:
         }
 
         bus.BeginInstruction();
+        Bus::g_pcTag = (uint32_t(PB) << 16) | PC;
         const uint8_t opcode = Fetch8(bus);
         m_lastOpcode = opcode;
         const uint16_t tracePc = uint16_t(PC - 1);
@@ -267,6 +268,7 @@ public:
 
         const bool wideA = WideA();
         const bool wideXY = WideXY();
+        cycles += WideOperandCycles(info.op, info.mode, wideA, wideXY);
 
         switch (info.op) {
             case Op::ADC:
@@ -653,8 +655,8 @@ public:
         // Debug stream: bank:pc opcode cycles, one line per retired instruction.
         if (bus.g_opTrace)
             std::fprintf(bus.g_opTrace,
-                         "%02X:%04X %02X A=%04X X=%04X Y=%04X D=%04X P=%04X S=%04X\n", PB,
-                         tracePc, opcode, A, X, Y, D, P, S);
+                         "%02X:%04X %02X %d A=%04X X=%04X Y=%04X D=%04X P=%04X S=%04X\n", PB,
+                         tracePc, opcode, cycles, A, X, Y, D, P, S);
         return cycles;
     }
 
@@ -704,6 +706,33 @@ private:
 
     bool WideA() const { return (P & FlagM) == 0; }
     bool WideXY() const { return (P & FlagX) == 0; }
+
+    // A 16-bit operand is a second bus access, and the 65816 charges it on top
+    // of the 8-bit count the opcode table carries: one cycle for the loads,
+    // stores, arithmetic and push/pull group, two for read-modify-write (the
+    // high byte is read and written again). Without this a 16-bit `STA $2118`
+    // costs 4 cycles instead of 5 and tight port loops run a few percent fast:
+    // UMK3's 131072-iteration VRAM clear took 21 frames against the
+    // reference's 24.
+    static int WideOperandCycles(cpu65816::Op op, cpu65816::Mode mode, bool wideA,
+                                 bool wideXY) {
+        using cpu65816::Mode;
+        using cpu65816::Op;
+        switch (op) {
+            case Op::ADC: case Op::AND: case Op::BIT: case Op::CMP: case Op::EOR:
+            case Op::LDA: case Op::ORA: case Op::SBC: case Op::STA: case Op::STZ:
+                return wideA ? 1 : 0;
+            case Op::ASL: case Op::DEC: case Op::INC: case Op::LSR:
+            case Op::ROL: case Op::ROR: case Op::TRB: case Op::TSB:
+                if (mode == Mode::Acc || mode == Mode::Imp) return 0;
+                return wideA ? 2 : 0;
+            case Op::CPX: case Op::CPY: case Op::LDX: case Op::LDY:
+            case Op::STX: case Op::STY:
+                return wideXY ? 1 : 0;
+            default:
+                return 0;
+        }
+    }
     bool TestFlag(uint8_t flag) const { return (P & flag) != 0; }
 
     void SetFlag(uint8_t flag, bool on) {
