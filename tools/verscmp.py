@@ -46,6 +46,10 @@ def build_tag(tag):
     if not os.path.isdir(tree):
         result = run(["git", "worktree", "add", "--detach", tree, tag], cwd=ROOT)
         if result.returncode != 0:
+            # A wiped /tmp leaves the worktree registered but gone.
+            run(["git", "worktree", "prune"], cwd=ROOT)
+            result = run(["git", "worktree", "add", "--detach", "--force", tree, tag], cwd=ROOT)
+        if result.returncode != 0:
             print("  worktree failed: %s" % result.stderr.strip().splitlines()[-1:])
             return None
     result = run(["g++", "-std=c++17", "-O2", "-I", os.path.join(tree, "src"),

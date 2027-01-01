@@ -165,6 +165,29 @@ int main(int argc, char** argv) {
                 std::fclose(dump);
             }
         }
+        // STATE_FROM/STATE_TO dump the whole machine state on every frame of a
+        // window, so a state comparison can search for the frame offset that
+        // lines the two emulators up instead of assuming they are in phase.
+        const char* stateFrom = std::getenv("STATE_FROM");
+        const char* stateTo = std::getenv("STATE_TO");
+        if (stateFrom && stateTo && frame >= std::atoi(stateFrom) && frame <= std::atoi(stateTo)) {
+            char name[512];
+            std::snprintf(name, sizeof(name), "%s/vram_%04d.bin", dir.c_str(), frame);
+            if (FILE* dump = std::fopen(name, "wb")) {
+                std::fwrite(core.GetPpu().VramBytes(), 1, 0x10000, dump);
+                std::fclose(dump);
+            }
+            std::snprintf(name, sizeof(name), "%s/ram_%04d.bin", dir.c_str(), frame);
+            if (FILE* dump = std::fopen(name, "wb")) {
+                std::fwrite(wram, 1, 0x20000, dump);
+                std::fclose(dump);
+            }
+            std::snprintf(name, sizeof(name), "%s/ppu_%04d.bin", dir.c_str(), frame);
+            if (FILE* dump = std::fopen(name, "wb")) {
+                for (int i = 0; i < 0x40; ++i) std::fputc(core.GetPpu().Reg(i), dump);
+                std::fclose(dump);
+            }
+        }
         const char* vramAt = std::getenv("VRAM_DUMP_FRAME");
         if (vramAt && frame == std::atoi(vramAt)) {
             FILE* dump = std::fopen((dir + "/vram.bin").c_str(), "wb");
