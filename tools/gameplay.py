@@ -145,7 +145,7 @@ def clusters(indices, gap=16, limit=6):
     return runs[:limit]
 
 
-def state(rom, tag, frame, game, out):
+def state(rom, tag, frame, game, out, script=None):
     """Dump the whole machine state at one frame from both cores and diff it.
 
     The picture says *that* two emulators disagree; this says *what* disagrees,
@@ -153,7 +153,7 @@ def state(rom, tag, frame, game, out):
     $2100-$213F register file are compared separately, and the WRAM differences
     are grouped so a decompressed block shows up as one range.
     """
-    script = build_script(game, frame + 1)
+    script = script or build_script(game, frame + 1)
     os.makedirs(WORK, exist_ok=True)
     script_path = os.path.join(WORK, tag + "-state-script.txt")
     with open(script_path, "w") as handle:
@@ -320,6 +320,7 @@ def main():
     st.add_argument("--frame", type=int, required=True)
     st.add_argument("--game", default="idle", choices=["run", "walk", "menu", "board", "idle"])
     st.add_argument("--out", default=None)
+    st.add_argument("--script", default=None, help="inline presses, or @file")
     args = ap.parse_args()
 
     if args.cmd == "record":
@@ -335,7 +336,7 @@ def main():
             print(path)
     else:
         state(args.rom, args.tag, args.frame, args.game,
-              args.out or os.path.join(WORK, "state", f"{args.tag}-{args.frame}"))
+              args.out or os.path.join(WORK, "state", f"{args.tag}-{args.frame}"), args.script)
 
 
 if __name__ == "__main__":

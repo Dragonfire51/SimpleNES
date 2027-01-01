@@ -84,6 +84,34 @@ void TestUpsample44100() {
     CHECK_NEAR(out.size() / 2, 1378, 4);
 }
 
+// 8,000 Hz is the rate where a chunk of 533 source frames is worth 133
+// output frames and the resampler's position can land past the end of the
+// chunk. Erasing from there used to corrupt the heap; the frame it dropped
+// also showed as a jump in the output.
+void TestDownsample8kStaysInsideTheChunk() {
+    AudioResampler r;
+    r.Reset(8000);
+    const int chunk = 533;
+    std::vector<int16_t> in(size_t(chunk) * 2);
+    std::vector<int16_t> out;
+    const int chunks = 200;
+    for (int c = 0; c < chunks; ++c) {
+        for (int i = 0; i < chunk; ++i) {
+            const int value = (c * chunk + i) % 30000;
+            in[size_t(i) * 2] = int16_t(value);
+            in[size_t(i) * 2 + 1] = int16_t(value);
+        }
+        r.Push(in.data(), chunk, out);
+    }
+    CHECK_NEAR(out.size() / 2, (chunks * chunk) * 8000 / 32040, 4);
+    int worst = 0;
+    for (size_t i = 2; i < out.size(); i += 2) {
+        const int step = (out[i] - out[i - 2] + 30000) % 30000;
+        if (step > worst) worst = step;
+    }
+    CHECK_EQ(worst <= 5, true);  // one output frame is four source frames
+}
+
 // The trim that keeps the output queue bounded has to move in tiny steps: at
 // 32,040 Hz a 6 ms buffer is 0.2 % of a second of audio, so counting the queue
 // in whole buffers made the trim swing two percent per buffer and the pitch
@@ -194,6 +222,7 @@ int main() {
     TestDownsample16k();
     TestUpsample48k();
     TestUpsample44100();
+    TestDownsample8kStaysInsideTheChunk();
     TestRateControlHoldsSteadyTrim();
     TestRateControlBufferStepIsSmall();
     TestRateControlClampsTrim();

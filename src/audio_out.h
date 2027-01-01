@@ -57,7 +57,10 @@ public:
             out.push_back(Scale(r0, r1, frac));
             m_pos += m_step;
         }
-        const int drop = int(m_pos);
+        // At 8,000 Hz the step is four source frames, so the position can pass
+        // the end of the chunk by a frame; erasing past the end corrupts the
+        // heap (the frame that would have been dropped is still unconsumed).
+        const int drop = std::min(int(m_pos), available);
         if (drop > 0) {
             m_pending.erase(m_pending.begin(), m_pending.begin() + drop * 2);
             m_pos -= double(drop);

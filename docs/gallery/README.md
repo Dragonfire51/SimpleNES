@@ -166,3 +166,23 @@ media 50.93 % · mediana 52.49 % · 3/96 checkpoints por debajo del 0,5 % · id�
 ---
 
 Generado con `tools/gameplay.py` (`record`, `compare`, `montage`). La versión HTML de esta galería está en [`index.html`](index.html).
+
+## Verified on 2026-12-30 (0.6.88)
+
+* **Feda, the sky**: the block the 256-byte transfers copy is rebuilt several
+  times and agrees again after each rebuild (frames 552, 577, 828, 864, 1002 are
+  transient). The first permanent difference is **frame 1271**: at `$7E:2082`
+  this core writes `01 02 03 04 DC DD 07 08` where the reference keeps zeroes,
+  and from there the two never agree again, 11.6 KiB apart by frame 1399.
+* **4 Nin Shogi, the palette**: the game's frame counter at `$090E` stops for
+  six frames while the board is set up and resumes at **686 here against 688 in
+  the reference**. Both then count at the same rate, so the animation is two
+  frames early forever. A wait loop that finishes early, not a renderer bug.
+* **Sound**: a constant four-sample (0.125 ms) offset, no drift over 1,800
+  frames, residual 45-53 dB below the reference while the title music plays.
+  After the demo song starts one voice sits 1-2 % off in pitch (494.8 vs
+  488.9 Hz).
+* **Sample rates**: the DSP runs at a fixed 32,040 Hz, so the card rate does not
+  change the emulation cost; the resampler itself costs 0.75 us per frame at
+  8 kHz and 4.7 us at 48 kHz. 8 kHz used to erase past the end of its buffer
+  (heap corruption) and no longer does.

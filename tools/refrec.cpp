@@ -46,6 +46,8 @@ int gH = 0;
 int gFrameNo = 0;
 int gRawFrame = -1;
 int gRegFrame = -1;
+int gStateFrom = -1;
+int gStateTo = -1;
 int gHold = 2;
 uint16_t gButtons = 0;
 FILE* gFrames = nullptr;
@@ -140,6 +142,13 @@ void video(const void* data, unsigned w, unsigned h, size_t stride) {
             std::fwrite(line.data(), 2, w, gFrames);
         }
     }
+    if (gStateFrom >= 0 && gFrameNo >= gStateFrom && gFrameNo <= gStateTo) {
+        char name[512];
+        std::snprintf(name, sizeof(name), "ram_%04d.bin", gFrameNo);
+        Dump(name, snes_dbg_wram, 0x20000);
+        std::snprintf(name, sizeof(name), "vram_%04d.bin", gFrameNo);
+        Dump(name, snes_dbg_vram, 0x10000);
+    }
     if (gOamFrames && snes_dbg_oam) std::fwrite(snes_dbg_oam(), 1, 0x220, gOamFrames);
     if (gHalf) {
         for (unsigned y = 0; y + 1 < h; y += 2) {
@@ -212,6 +221,8 @@ int main(int argc, char** argv) {
     if (const char* v = std::getenv("FRAME_STRIDE")) gStride = std::max(1, std::atoi(v));
     if (const char* v = std::getenv("REG_FRAME")) gRegFrame = std::atoi(v);
     if (const char* v = std::getenv("RAW_FRAME")) gRawFrame = std::atoi(v);
+    if (const char* v = std::getenv("STATE_FROM")) gStateFrom = std::atoi(v);
+    if (const char* v = std::getenv("STATE_TO")) gStateTo = std::atoi(v);
     if (const char* v = std::getenv("INPUT_HOLD")) gHold = std::atoi(v);
 
     std::vector<std::pair<int, int>> script;
