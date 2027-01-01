@@ -36,7 +36,7 @@ porcentaje de píxeles distintos al mejor desfase de ±4 frames. Pincha una imag
       <td>96/96</td><td class="note">el mismo demo del título, 8 minutos</td></tr><tr><td>Final Fantasy: Mystic Quest</td><td>0.00%</td><td>0.00%</td>
       <td>96/96</td><td class="note">demo de attract</td></tr><tr><td>Aerobiz</td><td>17.63%</td><td>0.00%</td>
       <td>57/96</td><td class="note">menús y globo, con HDMA</td></tr><tr><td>Feda: The Emblem of Justice (tr)</td><td>29.37%</td><td>15.20%</td>
-      <td>17/96</td><td class="note">intro: el cielo de VRAM falta; la DMA es la misma, el búfer no</td></tr><tr><td>4 Nin Shogi</td><td>50.93%</td><td>52.49%</td>
+      <td>17/96</td><td class="note">intro: el cielo falta; el bloque que sube ya viene distinto</td></tr><tr><td>4 Nin Shogi</td><td>50.93%</td><td>52.49%</td>
       <td>3/96</td><td class="note">idéntico salvo una paleta de 8 entradas un paso adelantada</td></tr>
 </table>
 
@@ -44,9 +44,9 @@ porcentaje de píxeles distintos al mejor desfase de ±4 frames. Pincha una imag
 <p class="lede">Los dos juegos que se separan no fallan en el render: se les compara el estado completo en el
 mismo frame y lo que sale es que el juego va un paso por delante o por detrás en su propia animación.</p>
 <ul class="lede">
-  <li><b>Feda</b>: las 24 palabras de VRAM de $4090-$40A7 que faltan las sube el <i>mismo</i> DMA de 64 bytes
-  en los dos núcleos; lo que cambia es el búfer de origen. En el frame 1520, 12 KiB de $7E:2000-$4FFF tienen
-  bytes distintos, y en el 2400 los dos núcleos vuelven a coincidir. El fallo está aguas arriba de la DMA.</li>
+  <li><b>Feda</b>: el cielo se sube en trozos de 256 bytes desde $7E:3000-$4FFF entre los frames 1540 y 1560,
+  y ese bloque ya viene distinto: 11 KiB de $7E:2000-$4E0F difieren. En la referencia las dos mitades,
+  $2000-$2FFF y $3000-$3FFF, son idénticas; aquí no lo son. La DMA está bien, el dato que lee no.</li>
   <li><b>4 Nin Shogi</b>: VRAM, OAM, WRAM y los 64 registros $2100-$213F coinciden. Toda la diferencia es una
   paleta de ocho entradas ($80-$87) que el juego va rotando, y desde el frame 686 la nuestra va exactamente
   un paso por delante. Un fallo de ventana o de matemática de color habría movido el tablero; el tablero no se mueve.</li>
@@ -136,7 +136,7 @@ mismo frame y lo que sale es que el juego va un paso por delante o por detrás e
         </figure></div>
     </section><section>
       <h2>Feda: The Emblem of Justice (tr)</h2>
-      <p class="meta">media 29.37% · mediana 15.20% · 17/96 checkpoints por debajo del 0,5 % · intro: el cielo de VRAM falta; la DMA es la misma, el búfer no</p>
+      <p class="meta">media 29.37% · mediana 15.20% · 17/96 checkpoints por debajo del 0,5 % · intro: el cielo falta; el bloque que sube ya viene distinto</p>
       <div class="grid"><figure>
           <a href="img/feda_000900.png" target="_blank"><img loading="lazy" src="img/feda_000900.png"
              alt="Feda: The Emblem of Justice (tr) frame 900"></a>
